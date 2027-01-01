@@ -87,10 +87,13 @@ export function SyncIndicator() {
   const isError = syncStatus === 'error'
   const needsAttention = syncStatus === 'synced' && heldQueueCount > 0
   const syncedWarning = syncStatus === 'synced' && (partialLoad || needsAttention)
+  // Keep the live text stable through polling so TalkBack doesn't repeat a standing warning.
+  const announceWarning = syncedWarning || (isSyncing && (partialLoad || heldQueueCount > 0))
   const [turning, setTurning] = useState(false)
   // Keep the status dot independent of manual sync feedback.
   // The app's own problem stays visible meanwhile.
   const pulsing = compact && !isOffline && !isError && !syncedWarning && (isSyncing || !!systemProgress)
+  const statusLabel = pulsing ? t('statusSyncing') : needsAttention ? t('statusNeedsAttention') : syncedWarning ? t('statusSyncedWarning') : t(ariaLabels[syncStatus])
   const handleSync = useCallback(async () => {
     if (isSyncing || isOffline) return
     if (compact && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) setTurning(true)
@@ -181,10 +184,12 @@ export function SyncIndicator() {
         <div
           className={`h-2 w-2 rounded-full transition-all duration-300 ${pulsing ? busyDot : syncedWarning ? 'bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.45)]' : dotStyles[syncStatus]}`}
           role={isAndroidBundle ? 'img' : 'status'}
-          aria-label={pulsing ? t('statusSyncing') : needsAttention ? t('statusNeedsAttention') : syncedWarning ? t('statusSyncedWarning') : t(ariaLabels[syncStatus])}
+          aria-label={statusLabel}
         />
         {isAndroidBundle && <span role="status" className="sr-only">
-          {isError || isOffline ? t(ariaLabels[syncStatus]) : systemProgress && system(`status.${systemProgress}`)}
+          {isError || isOffline ? statusLabel
+            : announceWarning ? t(heldQueueCount > 0 ? 'statusNeedsAttention' : 'statusSyncedWarning')
+              : systemProgress && system(`status.${systemProgress}`)}
         </span>}
         {pendingQueueCount > 0 && (
           <span className="absolute -top-1.5 -right-1.5 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-amber-500 text-[8px] font-bold leading-none text-white">

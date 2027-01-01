@@ -18,10 +18,10 @@ export function ReferralSettings(props: { account: string; epoch: number }) {
     window.addEventListener('storage', read)
     return () => window.removeEventListener('storage', read)
   }, [])
-  return enabled && !open && !checking ? <ReferralCard {...props} /> : null
+  return enabled && !checking ? <ReferralCard {...props} totalsOnly={open} /> : null
 }
 
-function ReferralCard({ account, epoch }: { account: string; epoch: number }) {
+function ReferralCard({ account, epoch, totalsOnly }: { account: string; epoch: number; totalsOnly: boolean }) {
   const t = useTranslations('InviteFriend')
   const [summary, setSummary] = useState<ReferralSummary | null>(null)
   const [message, setMessage] = useState('')
@@ -40,7 +40,7 @@ function ReferralCard({ account, epoch }: { account: string; epoch: number }) {
     return () => { cancelled = true; mounted.current = false }
   }, [account, epoch])
 
-  if (!summary || (!summary.eligible && !summary.pendingCount && !summary.earnedCount)) return null
+  if (!summary || ((totalsOnly || !summary.eligible) && !summary.pendingCount && !summary.earnedCount)) return null
 
   async function createCode() {
     if (!ownsPage() || creating.current || !readReferralExperiment()) return
@@ -73,9 +73,9 @@ function ReferralCard({ account, epoch }: { account: string; epoch: number }) {
   const code = summary.code
   return <section aria-labelledby="referrals-title" className="space-y-3 rounded-xl border border-[rgb(var(--border))] p-4">
     <h2 id="referrals-title" className="font-semibold">{t('title')}</h2>
-    <p className="text-sm">{t('text')}</p>
+    {!totalsOnly && <p className="text-sm">{t('text')}</p>}
     <p className="text-sm">{t('counts', { pending: summary.pendingCount, earned: summary.earnedCount })}</p>
-    {summary.eligible && (code ? <>
+    {!totalsOnly && summary.eligible && (code ? <>
       <p className="text-sm">{t('code')} <code className="select-all">{code}</code></p>
       <div className="flex flex-wrap gap-2">
         <Button size="sm" onClick={() => void copy(code, true)}>{t('copyLink')}</Button>

@@ -721,7 +721,7 @@ describe('C3a CalendarImport reports only acknowledged events and retries only t
       expect(events[1]!.uid).not.toBe(events[0]!.uid)
     })
 
-    it('updates the displayed revision in place without creating a second event', async () => {
+    it.each(['unchanged', 'newer', 'pending'])('checks the displayed revision after a calendar refresh (%s)', async refresh => {
       useCalendarListStore.setState({ calendars: [{ id: 'cal-work', name: 'Work', color: '#123456', visible: true, accessLevel: 1 }] })
       const account = installCalendarAccount({ existing: [{ uid: 'cal-work', name: 'Work' }] })
       const { container } = await dropFiles([ics('Work', ['Original'])])
@@ -735,7 +735,15 @@ describe('C3a CalendarImport reports only acknowledged events and retries only t
       fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [ics('Work', ['Edited'])] } })
       fireEvent.click(await screen.findByRole('button', { name: 'Import 1 event' }))
       fireEvent.click(await screen.findByText('Update'))
+      const revision = refresh === 'unchanged' ? original.revision : refresh === 'newer' ? 'v2' : undefined
+      act(() => useCalendarStore.setState(({ events }) => ({ events: events.map(event => ({ ...event, revision })) })))
       fireEvent.click(screen.getByText('Update and import'))
+      if (refresh !== 'unchanged') {
+        await screen.findByText(/Imported 0 of 1 events/)
+        expect(updateItem).not.toHaveBeenCalled()
+        expect(account.batchCalls).toHaveLength(1)
+        return
+      }
       await screen.findByText('1 event imported')
       expect(updateItem).toHaveBeenCalledWith('calendar', original.id, expect.stringContaining('SUMMARY:Edited'),
         expect.objectContaining({ expectedRevision: 'v1' }))

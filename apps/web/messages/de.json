@@ -403,13 +403,13 @@
     "calendarHelp": {
       "google": "Öffne in Google Kalender Einstellungen → Importieren & Exportieren → Exportieren. Entpacke die ZIP-Datei und wähle unten die .ics-Dateien aus.",
       "apple": "Wähle auf dem Mac in Kalender einen Kalender aus. Gehe zu Ablage → Exportieren → Exportieren und wähle unten die .ics-Datei aus.",
-      "outlook": "Nutze den Microsoft-Import, falls verfügbar, oder speichere deinen Outlook-Kalender als .ics-Datei und wähle sie unten aus.",
+      "outlook": "Speichere deinen Outlook-Kalender als .ics-Datei und wähle sie unten aus.",
       "file": "Wähle die .ics-Dateien aus deiner bisherigen Kalender-App aus."
     },
     "contactsHelp": {
       "google": "Exportiere deine Google Kontakte als vCard und wähle unten die .vcf-Datei aus.",
       "apple": "Wähle in Kontakte auf dem Mac die Kontakte und dann Ablage → Exportieren → vCard exportieren. Wähle unten die .vcf-Datei aus.",
-      "outlook": "Nutze den Microsoft-Import, falls verfügbar, oder wähle eine vCard (.vcf). CSV-Dateien aus Outlook funktionieren hier nicht.",
+      "outlook": "Wähle eine vCard (.vcf). CSV-Dateien aus Outlook funktionieren hier nicht.",
       "file": "Wähle eine vCard (.vcf) aus deiner Kontakte-App aus."
     },
     "taskHelp": "Wähle eine .ics-Datei mit Aufgaben (VTODO) oder eine CSV-Datei aus Todoist. JSON-Dateien aus Google Tasks werden nicht unterstützt.",
@@ -1071,6 +1071,7 @@
     "timesInWithDevice": "Zeiten in {zone}, dieses Gerät: {device}"
   },
   "PrivateLinks": {
+    "unreadableChanges": "Nicht synchronisierte Linkänderungen konnten nicht gelesen werden. Lade die Verknüpfungen erneut. Unter Einstellungen → Experimentell kannst du alle nicht synchronisierten Linkänderungen verwerfen.",
     "link": "Verknüpfen",
     "links": "Verknüpfungen",
     "timeline": "Verlauf",
@@ -1251,6 +1252,7 @@
     "createQueueRefused": "Es wurde keine Notiz erstellt. Der Server war nicht erreichbar, und eine neue Notiz braucht eine Verbindung.",
     "createFailed": "Es wurde keine Notiz erstellt, weil das Speichern in deinem Konto fehlgeschlagen ist.",
     "createNotebookDeleted": "Es wurde keine Notiz erstellt: Dieses Notizbuch ist für dieses Konto nicht mehr verfügbar. Wähle ein anderes Notizbuch für die neue Notiz.",
+    "widgetNotebookUnavailable": "Es wurde keine Notiz erstellt. Du kannst diesem Notizbuch gerade keine Notizen hinzufügen.",
     "createUnavailable": "Es wurde keine Notiz erstellt. Dein Konto oder dieses Notizbuch ist auf dieser Seite nicht geladen. Lade die Seite neu, um sie wieder zu laden.",
     "createQueued": "Die Notiz ist noch nicht in deiner Liste. Sie ist auf diesem Gerät gespeichert und wird ohne Namen zu deinem Konto hinzugefügt, sobald du wieder verbunden bist.",
     "createNoSession": "Es wurde keine Notiz erstellt. Dein Konto ist auf dieser Seite noch nicht entsperrt. Wenn oben die Schaltfläche „Unlock now“ angezeigt wird, klicke darauf. Andernfalls lade die Seite neu.",

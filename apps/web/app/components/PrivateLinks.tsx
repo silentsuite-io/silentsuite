@@ -53,7 +53,7 @@ function Links({ kind, id, collection, disabled, beforeOpen }: Props & { collect
   const legacy = useTranslations('NoteContactLinks')
   const router = useRouter()
   const locale = useLocale()
-  const { status, refresh, offline } = useNoteContactLinkStore()
+  const { status, refresh, offline, unreadableChanges } = useNoteContactLinkStore()
   const state = useEtebaseStore()
   const writable = useAuthStore(s => s.canWrite())
   // Re-resolve names on edits and after sharing or list visibility changes.
@@ -165,8 +165,8 @@ function Links({ kind, id, collection, disabled, beforeOpen }: Props & { collect
             className="w-full bg-transparent py-3 text-base outline-none"/>
         </label>
         <p className={`mt-2 text-xs ${muted}`}>{legacy('privateLinks')}</p>
-        {status === 'error' && <button type="button" onClick={() => void refresh()}>{legacy('reloadLinks')}</button>}
-        {failed && <p role="alert">{t('failed')}</p>}
+        {status === 'error' && <button type="button" onClick={() => { setFailed(false); void refresh() }}>{legacy('reloadLinks')}</button>}
+        {(unreadableChanges || failed) && <p role="alert">{unreadableChanges ? t('unreadableChanges') : t('failed')}</p>}
         <div className="min-h-0 overflow-y-auto overscroll-contain">
         {selected.length > 0 && <><h3 className={`pt-4 text-xs ${muted}`}>{t('linked')}</h3>{selected.map(row => choice(row, true))}</>}
         {matches.length > 0 && <><h3 className={`pt-4 text-xs ${muted}`}>{t('add')}</h3>{matches.map(row => choice(row, false))}</>}

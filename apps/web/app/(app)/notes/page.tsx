@@ -1957,9 +1957,12 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
     onRequestedNoteTaken()
     const chosen = notebooks.find((notebook) => notebook.id === requestedNote.notebook)
     // A stale widget destination must never fall back to another, possibly shared, notebook.
-    if (requestedNote.notebook !== null && (!chosen || !acceptsNewNote(chosen))) return
+    if (requestedNote.notebook !== null && (!chosen || !acceptsNewNote(chosen))) {
+      showErrorToast(t('widgetNotebookUnavailable'))
+      return
+    }
     void handleCreate(chosen?.id)
-  }, [requestedNote, initializing, notesLoaded, onRequestedNoteTaken, notebooks, handleCreate, acceptsNewNote])
+  }, [requestedNote, initializing, notesLoaded, onRequestedNoteTaken, notebooks, handleCreate, acceptsNewNote, t])
 
   // Run once New note is on again, so it can take the focus.
   useEffect(() => {

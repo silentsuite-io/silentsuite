@@ -1211,6 +1211,29 @@ describe('Android Settings', () => {
     expect(replace).toHaveBeenCalledWith('/notes/')
   })
 
+  it('waits for the current Android command before allowing a theme change', async () => {
+    const bridge = new FakeBridge(command => {
+      if (command.operation === 'openNotificationSettings') return
+      const result = command.operation === 'readDeviceSettings' ? device
+        : command.operation === 'readAccountSettings' ? account : null
+      bridge.reply({ version: 1, id: command.id, ok: true, result })
+    })
+    install(bridge)
+    renderSettings('appearance')
+    const notifications = screen.getByRole('button', { name: 'Notifications' })
+    await waitFor(() => expect(notifications).toBeEnabled())
+    fireEvent.click(notifications)
+    const pending = bridge.commands.at(-1)!
+    expect(pending.operation).toBe('openNotificationSettings')
+    const theme = screen.getByRole('button', { name: 'Theme' })
+    expect(theme).toBeDisabled()
+    await act(async () => bridge.reply({ version: 1, id: pending.id, ok: true, result: null }))
+    expect(theme).toBeEnabled()
+    choose(theme, 'Dark')
+    expect(setTheme).toHaveBeenLastCalledWith('dark')
+    expect(bridge.commands.filter(command => command.operation === 'setTheme')).toHaveLength(1)
+  })
+
   it('sets the theme of the app and of Android with one choice, and of the app alone without Android', async () => {
     const view = renderSettings('appearance')
     expect(screen.getByRole('button', { name: 'Language' })).toBeDisabled()

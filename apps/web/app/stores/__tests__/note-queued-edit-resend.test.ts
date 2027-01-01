@@ -17,7 +17,7 @@ import { resetNoteLifecycle, settleNoteTextForCount, useNoteStore } from '../use
 import { useNotebookStore } from '../use-notebook-store'
 import { useAuthStore } from '../use-auth-store'
 import { _resetOwedReplayForTests, isFullRefreshPending, replayAfterServerAnswered, useSyncStore } from '../use-sync-store'
-import { Etebase, EtebaseRequest, deleteDatabase, installNoteAccount, makeSavedNote, queueGuard, serverText } from './web744-sdk-fixture'
+import { Etebase, EtebaseRequest, deleteDatabase, installNoteAccount, makeSavedNote, queueGuard, respond, serverText } from './web744-sdk-fixture'
 import { SharingServer } from './read-only-sharing-server'
 
 // An edit typed offline waits in the queue, and the reconnect replays it once. That replay can leave
@@ -72,12 +72,13 @@ describe('a waiting note edit after a replay that could not send it', () => {
     useNotebookStore.setState({ activeListId: 'all', lists: [{ id: collection.uid, name: 'Shared', color: '#fff', visible: true, accessLevel: 2 }] } as any)
     const at = new Date(1000)
     useNoteStore.setState({ notes: [{ id: item.uid, uid: item.uid, ...BASE, notebookId: collection.uid, created_at: at, updated_at: at, revision: item.etag }] } as any)
+    const original = useNoteStore.getState().notes[0]!
     server.offline = true
     expect(await useNoteStore.getState().updateNote(item.uid, { title: BASE.title, content: DRAFT }, { base: { ...BASE, revision: item.etag } })).toBe(true)
     server.offline = false
     // Typed offline: nothing is owed until the browser is back online.
     _resetOwedReplayForTests()
-    const note = { uid: item.uid as string, notebook: collection.uid as string, text: () => serverText(account, collection, item.uid) }
+    const note = { original, uid: item.uid as string, notebook: collection.uid as string, text: () => serverText(account, collection, item.uid) }
     return note
   }
 
@@ -295,6 +296,36 @@ describe('a waiting note edit after a replay that could not send it', () => {
     for (let n = 0; n < 6; n += 1) expect(await poll()).toBe(0)
     expect(server.requests.slice(before).filter((request) => request.status === 'network')).toHaveLength(3)
     expect(await queued()).toEqual(['waiting'])
+  })
+
+  it('keeps new typing over the first stale listing and sends it after three failed writes', async () => {
+    const note = await editTypedOffline()
+    let failures = 0
+    EtebaseRequest.default = async (url: string, options: unknown) => {
+      if (url.includes('item/transaction') && failures < 3) {
+        failures++
+        return respond(500, { detail: 'Server error' })
+      }
+      return server.handle(url, options)
+    }
+    await reconnect()
+    await poll()
+    // The editor has more typing on the waiting draft when the last write fails.
+    // A clean editor would already have switched back to the server's copy.
+    const unregister = noteStore.registerNoteEditor(note.uid, {
+      periodGen: () => 0, isClean: () => false, chainIdle: () => true,
+      base: () => ({ title: BASE.title, content: DRAFT, revision: null }), flushAndWait: async () => {},
+    })
+    await poll()
+    expect([failures, await queued()]).toEqual([3, ['retry-exhausted']])
+
+    expect(useNoteStore.getState().notes[0]?.content).toBe(DRAFT)
+    const newer = await typeMore(note.uid, DRAFT)
+    unregister()
+    useNoteStore.getState().syncFromRemote([note.original])
+    expect(useNoteStore.getState().notes[0]?.content).toBe(newer)
+    expect(await poll()).toBe(1)
+    expect([await note.text(), server.writes().length, await queued()]).toEqual([newer, 1, []])
   })
 
   it('holds the edit once the server answered the reconnect and two polls with an error', async () => {

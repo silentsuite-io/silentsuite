@@ -1,10 +1,10 @@
 'use client'
 
-import { useLocale, useTranslations } from 'next-intl'
+import { useTranslations } from 'next-intl'
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@silentsuite/ui'
 import { getAccountEpoch } from '@/app/lib/account-epoch'
-import { wholeEuros } from '@/app/lib/annual-offer-presentation'
+import { AffiliateRewards } from './rewards'
 import { createAuthenticatedPaymentFetch } from '@/app/lib/authenticated-payment-fetch'
 import { fetchAffiliate, readReferralExperiment, type AffiliateReward, type AffiliateSummary } from '@/app/lib/hosted-referrals'
 import { useAuthStore } from '@/app/stores/use-auth-store'
@@ -22,12 +22,9 @@ export default function AffiliatePage() {
 
 const card = 'space-y-4 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4'
 const muted = 'text-sm text-[rgb(var(--muted))]'
-const threshold = 5000
 
 function AffiliateSettings({ account, epoch }: { account: string; epoch: number }) {
   const t = useTranslations('AffiliatePage')
-  const locale = useLocale()
-  const euros = (minor: number) => wholeEuros(minor, 'EUR', locale === 'en' ? 'en-US' : locale)
   const [summary, setSummary] = useState<AffiliateSummary | null>(null)
   const [reward, setReward] = useState<AffiliateReward>('cash')
   const [accepted, setAccepted] = useState(false)
@@ -128,14 +125,7 @@ function AffiliateSettings({ account, epoch }: { account: string; epoch: number 
       </div>}
       {message && <p role="status" className="text-sm">{message}</p>}
     </section>
-    {link && <section aria-label={t('rewards')} className={card}>
-      <dl className="flex flex-wrap gap-6">
-        <div><dt className={muted}>{t('available')}</dt><dd className="text-xl font-semibold">{euros(summary.availableMinor)}</dd></div>
-        <div><dt className={muted}>{t('pending')}</dt><dd className="text-xl font-semibold">{euros(summary.pendingMinor)}</dd></div>
-      </dl>
-      <p className={muted}>{t('clears')}{summary.availableMinor < threshold && ` ${t('more', { amount: euros(threshold - summary.availableMinor) })}`}</p>
-      <p className="flex justify-between border-t border-[rgb(var(--border))] pt-3">{t.rich('earned', { count: summary.earnedMonths, b: (chunks) => <strong>{chunks}</strong> })}</p>
-    </section>}
+    {link && <AffiliateRewards summary={summary} />}
     <details className="text-sm">
       <summary className="cursor-pointer font-medium">{t('how')}</summary>
       <p className={muted}>{t('howText')}</p>

@@ -207,6 +207,46 @@ describe('SyncIndicator', () => {
     }
   })
 
+  it.each([
+    [true, 0, 'Sync status: synced with warning'],
+    [false, 1, 'Sync status: changes need your attention'],
+  ] as const)('keeps the Android warning unchanged through a poll (partial=%s, held=%s)', (partial, held, label) => {
+    native.android = true
+    mockSyncState.partialLoad = partial
+    mockSyncState.heldQueueCount = held
+    const view = renderWithIntl(<SyncIndicator />)
+    const live = screen.getByRole('status')
+    expect(live).toHaveTextContent(label)
+    const text = live.firstChild
+    for (const status of ['syncing', 'synced'] as const) {
+      mockSyncState.syncStatus = status
+      view.rerender(<SyncIndicator />)
+      expect(live).toHaveTextContent(label)
+      expect(live.firstChild).toBe(text)
+    }
+  })
+
+  it('announces Android sync warnings in the existing live region and clears them on recovery', () => {
+    native.android = true
+    const view = renderWithIntl(<SyncIndicator />)
+    const live = screen.getByRole('status')
+    expect(live).toBeEmptyDOMElement()
+    mockSyncState.partialLoad = true
+    view.rerender(<SyncIndicator />)
+    expect(live).toHaveTextContent('Sync status: synced with warning')
+    mockSyncState.heldQueueCount = 1
+    view.rerender(<SyncIndicator />)
+    expect(live).toHaveTextContent('Sync status: changes need your attention')
+    mockSyncState.syncStatus = 'error'
+    view.rerender(<SyncIndicator />)
+    expect(live).toHaveTextContent('Sync status: error')
+    mockSyncState.syncStatus = 'synced'
+    mockSyncState.heldQueueCount = 0
+    mockSyncState.partialLoad = false
+    view.rerender(<SyncIndicator />)
+    expect(live).toBeEmptyDOMElement()
+  })
+
   it('pulses the Android dot once for device and app sync, and says it once', async () => {
     native.android = true
     let label = 'SETTLING'

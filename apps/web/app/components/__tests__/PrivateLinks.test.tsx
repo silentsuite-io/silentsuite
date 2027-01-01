@@ -21,6 +21,32 @@ function Editor({ kind }: { kind: 'calendar' | 'tasks' }) {
   return open && <PrivateLinks kind={kind} id="source" collection="list" beforeOpen={close} />
 }
 
+it('explains unreadable changes in the picker and keeps retry available', async () => {
+  const history = window.history.state
+  useExperimentalStore.setState({ hydrated: true, privateLinksAccounts: ['account'] })
+  useEtebaseStore.setState({
+    accountFingerprint: 'account', itemCollectionMap: new Map([['source', 'list']]),
+    itemTypeMap: new Map([['source', 'tasks']]),
+  })
+  const store = links.useNoteContactLinkStore
+  const previous = store.getState()
+  const refresh = vi.fn(async () => store.setState({ unreadableChanges: false, status: 'ready' }))
+  store.setState({ status: 'error', unreadableChanges: true, refresh })
+  const view = render(<PrivateLinks kind="tasks" id="source" collection="list" />)
+  try {
+    fireEvent.click(screen.getByText('link'))
+    expect(screen.getByRole('alert').textContent).toBe('unreadableChanges')
+    fireEvent.click(screen.getByText('reloadLinks'))
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    expect(refresh).toHaveBeenCalledOnce()
+    fireEvent.click(screen.getByRole('button', { name: 'done' }))
+    await waitFor(() => expect(window.history.state).toEqual(history))
+  } finally {
+    view.unmount()
+    store.setState(previous, true)
+  }
+})
+
 it.each([['calendar', 'contacts'], ['tasks', 'notes']] as const)(
   'rewinds the Android %s editor before navigating to %s', async (kind, destination) => {
     window.history.replaceState({ page: kind }, '')

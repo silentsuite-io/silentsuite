@@ -868,7 +868,7 @@ export function AndroidSettingsControls({ topic, plan }: {
             disabled={busy || device?.appLanguage === undefined} options={androidAppLanguages}
             labels={{ system: t('followSystem'), en: 'English', de: 'Deutsch', it: 'Italiano', ru: 'Русский' }}
             onChange={language => void run({ operation: 'setAppLanguage', args: { language } })} />
-          <ChoiceRow label={t('theme')} value={themeModes.find(mode => mode === theme)} options={themeModes} labels={themeLabels} onChange={chooseTheme} />
+          <ChoiceRow label={t('theme')} value={themeModes.find(mode => mode === theme)} disabled={busy} options={themeModes} labels={themeLabels} onChange={chooseTheme} />
         </Group>
       )}
     </div>

@@ -403,13 +403,13 @@
     "calendarHelp": {
       "google": "In Google Calendar, apri Impostazioni → Importazione ed esportazione → Esporta. Estrai i file .ics dallo ZIP e selezionali qui sotto.",
       "apple": "Sul Mac, seleziona un calendario in Calendario, scegli File → Esporta → Esporta e seleziona il file .ics qui sotto.",
-      "outlook": "Usa l’importazione da Microsoft se disponibile, oppure salva il calendario di Outlook come file .ics e selezionalo qui sotto.",
+      "outlook": "Salva il calendario di Outlook come file .ics e selezionalo qui sotto.",
       "file": "Seleziona i file .ics della tua vecchia app di calendario."
     },
     "contactsHelp": {
       "google": "Esporta i contatti da Contatti Google come vCard e seleziona il file .vcf qui sotto.",
       "apple": "In Contatti sul Mac, scegli i contatti e poi File → Esporta → Esporta vCard. Seleziona il file .vcf qui sotto.",
-      "outlook": "Usa l’importazione da Microsoft se disponibile o scegli una vCard (.vcf). I file CSV di Outlook non sono supportati.",
+      "outlook": "Scegli una vCard (.vcf). I file CSV di Outlook non sono supportati.",
       "file": "Scegli una vCard (.vcf) dalla tua app dei contatti."
     },
     "taskHelp": "Scegli un file .ics con attività (VTODO) o un CSV esportato da Todoist. I file JSON di Google Tasks non sono supportati.",
@@ -1071,6 +1071,7 @@
     "timesInWithDevice": "Orari in {zone}, questo dispositivo: {device}"
   },
   "PrivateLinks": {
+    "unreadableChanges": "Impossibile leggere le modifiche ai collegamenti non sincronizzate. Prova a ricaricare i collegamenti. In Impostazioni → Sperimentali puoi eliminare tutte le modifiche ai collegamenti non sincronizzate.",
     "link": "Collega",
     "links": "Collegamenti",
     "timeline": "Cronologia",
@@ -1251,6 +1252,7 @@
     "createQueueRefused": "Nessuna nota è stata creata. Il server non è raggiungibile e una nuova nota richiede una connessione.",
     "createFailed": "Nessuna nota è stata creata perché il salvataggio nel tuo account non è riuscito.",
     "createNotebookDeleted": "Nessuna nota è stata creata: questo blocco appunti non è più disponibile per questo account. Scegli un altro blocco appunti per la nuova nota.",
+    "widgetNotebookUnavailable": "Nota non creata. Al momento non puoi aggiungere note a questo blocco appunti.",
     "createUnavailable": "Nessuna nota è stata creata. Il tuo account o questo blocco appunti non è caricato in questa pagina. Ricaricando la pagina vengono caricati di nuovo.",
     "createQueued": "La nota non è ancora nell'elenco. È salvata su questo dispositivo e viene aggiunta al tuo account alla riconnessione, senza un nome.",
     "createNoSession": "Nessuna nota è stata creata. Il tuo account non è ancora sbloccato in questa pagina. Se in alto è mostrato il pulsante «Unlock now», usalo. Altrimenti ricarica la pagina.",

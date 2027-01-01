@@ -486,7 +486,7 @@ function StepConfirmLinkEmail({
             type="checkbox"
             checked={rememberDevice}
             onChange={(e) => onRememberDeviceChange(e.target.checked)}
-            className="mt-0.5 h-4 w-4 accent-emerald-600 rounded border-[rgb(var(--border))] bg-[rgb(var(--surface))] text-[rgb(var(--primary-text))] focus:ring-[rgb(var(--focus-ring))] focus:ring-offset-0"
+            className="mt-0.5 h-4 w-4 accent-emerald-600 rounded border-[rgb(var(--border))] bg-[rgb(var(--surface))] text-[rgb(var(--primary-text))] focus-visible:ring-[rgb(var(--focus-ring))] focus-visible:ring-offset-0"
           />
           <span className="text-xs text-[rgb(var(--muted))] leading-relaxed">{t('remember')}</span>
         </label>
@@ -726,7 +726,7 @@ function StepCreateAccount({
               type="checkbox"
               checked={rememberDevice}
               onChange={(e) => onRememberDeviceChange(e.target.checked)}
-              className="mt-0.5 h-4 w-4 accent-emerald-600 rounded border-[rgb(var(--border))] bg-[rgb(var(--surface))] text-[rgb(var(--primary-text))] focus:ring-[rgb(var(--focus-ring))] focus:ring-offset-0"
+              className="mt-0.5 h-4 w-4 accent-emerald-600 rounded border-[rgb(var(--border))] bg-[rgb(var(--surface))] text-[rgb(var(--primary-text))] focus-visible:ring-[rgb(var(--focus-ring))] focus-visible:ring-offset-0"
             />
             <span className="text-xs text-[rgb(var(--muted))] leading-relaxed">{t('remember')}</span>
           </label>
@@ -2001,7 +2001,8 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
       prepareSignupDraft(context.email, context.wantsProductUpdates, context.rememberDevice)
       offerQuoteRef.current = null
       setQuoteNeedsProof(ownership.referralDays !== undefined || !!ownership.partnerBonus)
-      setReferralDeclined(context.hasReferral === true && (offer ?? ownership).referralDays === 0)
+      // Quotes may omit referral days both after a decline and for a valid member invitation.
+      setReferralDeclined(context.hasReferral === true && (offer?.referralDays ?? ownership.referralDays) === 0)
       setEmailOwnershipToken(ownership.emailOwnershipToken)
       setEmailOwnershipExpiresAt(ownership.expiresAt)
       setAnnualOffer(offer)
@@ -2339,7 +2340,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
     if (emailContinuationRef.current?.context.requestId !== annualOfferRequestId) return false
     // A quote that arrives expired (slow response or clock skew) would show and charge stale terms.
     if (canChoose && (!offer.premiumUpfront || !(Date.parse(offer.offer.expiresAt) > Date.now()))) throw new Error(r('premiumUnavailable'))
-    setReferralDeclined(emailContinuationRef.current.context.hasReferral === true && offer.referralDays === 0)
+    if (offer.referralDays !== undefined) setReferralDeclined(emailContinuationRef.current.context.hasReferral === true && offer.referralDays === 0)
     setAnnualOffer(offer)
     return true
   }
@@ -2408,7 +2409,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
       })
       if (continuation !== emailContinuationRef.current) return
       if (canChoose && !renewedOffer.premiumUpfront) throw new Error('Upfront Premium is unavailable.')
-      setReferralDeclined(emailContinuationRef.current?.context.hasReferral === true && renewedOffer.referralDays === 0)
+      if (renewedOffer.referralDays !== undefined) setReferralDeclined(emailContinuationRef.current?.context.hasReferral === true && renewedOffer.referralDays === 0)
       setAnnualOffer(renewedOffer)
       setAnnualOfferRequestId(renewedOffer.requestId)
       setProvisionError(r('termsReview'))
@@ -2976,8 +2977,10 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
     operationRef.current = true
     setProvisioning(true)
     try {
+      const context = emailContinuationRef.current?.context
+      const invited = context?.requestId === annualOfferRequestId && context.hasReferral === true
       saveEmailProofContext({ email: recoveredSignupEmail, requestId: annualOfferRequestId,
-        ...(annualOffer?.referralDays === 30 && { hasReferral: true }),
+        ...((invited || annualOffer?.referralDays === 30) && { hasReferral: true }),
         keepsRequestId: true,
         wantsProductUpdates, rememberDevice, returnTo, expiresAt: Date.now() + 15 * 60_000 })
       await requestSignupEmailOwnership({ fetcher: fetch, billingApiUrl: BILLING_API_URL,

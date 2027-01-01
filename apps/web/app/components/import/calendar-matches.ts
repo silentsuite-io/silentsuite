@@ -117,7 +117,10 @@ export function copyEvent(event: VEvent): VEvent {
 
 export async function replaceEvent(event: VEvent, original: StoredCalendarEvent) {
   const store = useCalendarStore.getState()
-  if (!original.calendarId || !store.events.includes(original)) return false
+  // A refresh can rebuild an unchanged event while the duplicate dialog is open.
+  const current = store.events.find(item => item.id === original.id)
+  if (!original.calendarId || !original.revision || current?.calendarId !== original.calendarId ||
+      current.uid !== original.uid || current.revision !== original.revision) return false
   const payload = vEventToImportEvent(withSeriesUid(event, original.uid), original.calendarId)
   // File exports can lose the property that links the event to its provider.
   const source = importSourceKeyOf(original.unknownProperties)

@@ -2,7 +2,7 @@
 
 import { edge, linkTargets, neighbours, privateLinksEnabled, refKey } from './private-links'
 import { useExperimentalStore } from './use-experimental-store'
-import { cachePairs, withLinkCopy, type Change, type Move } from '@/app/lib/note-contact-links/offline'
+import { cachePairs, UnreadableLinkChanges, withLinkCopy, type Change, type Move } from '@/app/lib/note-contact-links/offline'
 import { useMemo } from 'react'
 import { create } from 'zustand'
 import type { NoteContactPair, NoteContactRef, createNoteContactLinkTransport } from '@silentsuite/core'
@@ -37,6 +37,7 @@ interface LinkState {
   extra: readonly NoteContactPair[]
   offline: readonly NoteContactPair[] | null
   status: LinkStatus
+  unreadableChanges: boolean
   links: readonly NoteContactLink[]
   pairs: readonly NoteContactPair[]
   missing: ReadonlyMap<string, MissingPair>
@@ -197,14 +198,14 @@ async function publish(origin: LinkSession, pairs: readonly NoteContactPair[]): 
     if (absent && missingSide(pair) === side) missing.set(pairKey(pair), candidate)
   }
   assertCurrent(origin)
-  useNoteContactLinkStore.setState({ status: 'ready', pairs, links: projection(pairs), missing })
+  useNoteContactLinkStore.setState({ status: 'ready', unreadableChanges: false, pairs, links: projection(pairs), missing })
 }
 
 function reset(): void {
   if (!session) return
   session.moves.length = 0
   session = undefined
-  useNoteContactLinkStore.setState({ status: 'idle', extra: [], offline: null, pairs: emptyPairs, links: emptyLinks, missing: emptyMissing })
+  useNoteContactLinkStore.setState({ status: 'idle', unreadableChanges: false, extra: [], offline: null, pairs: emptyPairs, links: emptyLinks, missing: emptyMissing })
 }
 
 function enqueue<T>(origin: LinkSession, work: (transport: Transport) => Promise<T>): Promise<T> {
@@ -224,8 +225,8 @@ function enqueue<T>(origin: LinkSession, work: (transport: Transport) => Promise
   return next
 }
 
-function fail(origin: LinkSession): void {
-  if (isCurrent(origin)) useNoteContactLinkStore.setState({ status: 'error', missing: emptyMissing })
+function fail(origin: LinkSession, error?: unknown): void {
+  if (isCurrent(origin)) useNoteContactLinkStore.setState({ status: 'error', unreadableChanges: error instanceof UnreadableLinkChanges, missing: emptyMissing })
 }
 
 function syncGraph(origin: LinkSession, change?: Change, allowQueue = true): Promise<Result | 'queued'> {
@@ -254,7 +255,7 @@ function syncGraph(origin: LinkSession, change?: Change, allowQueue = true): Pro
         if (c.active) pairs.set(pairKey(c.pair), c.pair)
         else pairs.delete(pairKey(c.pair))
       }
-      useNoteContactLinkStore.setState({ offline: [...pairs.values()] })
+      useNoteContactLinkStore.setState({ offline: [...pairs.values()], unreadableChanges: false })
       return 'queued'
     }
 
@@ -305,7 +306,7 @@ function syncGraph(origin: LinkSession, change?: Change, allowQueue = true): Pro
   origin.tail = work.catch(() => undefined)
   return work.catch((error): Result => {
     if (error instanceof LinkUnavailable || !current()) return 'unavailable'
-    fail(origin)
+    fail(origin, error)
     return 'failed'
   })
 }
@@ -402,6 +403,7 @@ function mutation(
 
 export const useNoteContactLinkStore = create<LinkState>((_set, get) => ({
   status: 'idle',
+  unreadableChanges: false,
   extra: [],
   offline: null,
   pairs: emptyPairs,

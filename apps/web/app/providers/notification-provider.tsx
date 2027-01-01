@@ -238,7 +238,8 @@ export function NotificationProvider({ children, disabled = false }: { children:
     const worker = navigator.serviceWorker?.controller
     const version = ++revision.current
     if (worker) {
-      void sendReminderSchedule(worker, swAlarmData, () => revision.current === version, localeRef.current, snoozeMinutesRef.current).catch(() => {
+      void sendReminderSchedule(worker, swAlarmData, () => revision.current === version,
+        localeRef.current, snoozeMinutesRef.current, !notificationSoundRef.current).catch(() => {
         // The active page still owns its timers if the worker has gone away.
       })
       worker.postMessage({ type: 'SYNC_SNOOZES' })
@@ -300,7 +301,7 @@ export function NotificationProvider({ children, disabled = false }: { children:
   useEffect(() => {
     itemsRef.current = [...events, ...tasks]
     if (!disabled && permission === 'granted') schedule()
-  }, [disabled, events, tasks, permission, schedule, notificationSnoozeMinutes])
+  }, [disabled, events, tasks, permission, schedule, locale, notificationSound, notificationSnoozeMinutes])
 
   return (
     <NotificationContext.Provider value={{ permission, requestPermission }}>

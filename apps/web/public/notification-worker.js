@@ -6,6 +6,7 @@
     en: { 5: 'Snooze 5 min', 10: 'Snooze 10 min', 60: 'Snooze 1 hour', dismiss: 'Dismiss', body: 'Reminder' },
     de: { 5: '5 Min. schlummern', 10: '10 Min. schlummern', 60: '1 Std. schlummern', dismiss: 'Schließen', body: 'Erinnerung' },
     it: { 5: 'Rimanda di 5 min', 10: 'Rimanda di 10 min', 60: 'Rimanda di 1 ora', dismiss: 'Ignora', body: 'Promemoria' },
+    ru: { 5: 'Отложить на 5 мин', 10: 'Отложить на 10 мин', 60: 'Отложить на час', dismiss: 'Закрыть', body: 'Напоминание' },
   }
   let writes = Promise.resolve()
   let cleared = 0
@@ -82,7 +83,7 @@
     if (snoozeUntil !== undefined && !Number.isSafeInteger(snoozeUntil)) return null
     if (snoozeMinutes !== undefined && ![5, 10, 60].includes(snoozeMinutes)) return null
     if (fired !== undefined && typeof fired !== 'boolean') return null
-    const common = { id, triggerAt, ...(locale ? { locale } : {}),
+    const common = { id, triggerAt, ...(locale ? { locale } : {}), ...(raw.silent === true ? { silent: true } : {}),
       ...(snoozeMinutes ? { snoozeMinutes } : {}), ...(snoozeUntil ? { snoozeUntil } : {}), ...(fired ? { fired } : {}) }
     if (generation === undefined) return common
     if (typeof generation !== 'string' || !uuid.test(generation) || !Number.isSafeInteger(expires)
@@ -200,7 +201,8 @@
       body: `${labels.body} · ${time}`,
       icon: '/icon-192.png', badge: '/notification-badge.svg', tag: row.id,
       timestamp: when.getTime(), lang: row.locale ?? 'en', dir: 'auto',
-      renotify: true, requireInteraction: true, vibrate: [200, 100, 200],
+      renotify: true, requireInteraction: true,
+      ...(row.silent ? { silent: true } : { vibrate: [200, 100, 200] }),
       actions: actions.slice(0, Math.max(0, self.Notification?.maxActions ?? 2)),
       data: { alarmId: row.id, generation: row.generation },
     })

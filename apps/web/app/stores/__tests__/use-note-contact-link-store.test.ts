@@ -273,6 +273,7 @@ describe('private Notes and Contacts link session', () => {
     transport.read.mockRejectedValue(new Error('inventory unavailable'))
     await act(async () => { await useNoteContactLinkStore.getState().refresh() })
     expect(useNoteContactLinkStore.getState().status).toBe('error')
+    expect(useNoteContactLinkStore.getState().unreadableChanges).toBe(false)
     expect(result.current).toEqual([])
   })
 
@@ -416,6 +417,7 @@ describe('private links experiment', () => {
     await putKeptEntries([{ ...entry!, sealed: { iv: [0], ct: [1] } }], guard)
     useSyncStore.setState({ isOnline: true })
     expect(await setPrivateLink(task, event, false)).toBe('failed')
+    expect(useNoteContactLinkStore.getState().unreadableChanges).toBe(true)
     expect(transport.setLinked).not.toHaveBeenCalled()
     await putKeptEntries([entry!], guard)
     const hold = deferred<NoteContactPair[]>()
@@ -427,6 +429,7 @@ describe('private links experiment', () => {
     } finally { hold.resolve([]) }
     await replay
     expect(await getAll()).toEqual([])
+    expect(useNoteContactLinkStore.getState().unreadableChanges).toBe(false)
   })
 
   it('still reads and edits remote links with an unreadable snapshot after account takeover', async ({ onTestFinished }) => {

@@ -11,7 +11,7 @@ const nextPwaDefaults = (require('@ducanh2912/next-pwa') as { runtimeCaching: un
 type Rule = { urlPattern: RegExp | ((ctx: { url: URL; sameOrigin: boolean; request: Request }) => boolean) | string; handler: string; method?: string; options?: { cacheName?: string } }
 
 /** The options next.config.js hands to next-pwa, captured without building. */
-function pwaOptions(): { extendDefaultRuntimeCaching?: boolean; workboxOptions?: { importScripts?: string[]; runtimeCaching?: Rule[]; skipWaiting?: boolean; clientsClaim?: boolean; exclude?: RegExp[] } } {
+function pwaOptions(): { register?: boolean; extendDefaultRuntimeCaching?: boolean; workboxOptions?: { importScripts?: string[]; runtimeCaching?: Rule[]; skipWaiting?: boolean; clientsClaim?: boolean; exclude?: RegExp[] } } {
   const loader = Module as unknown as { _load: (request: string, ...rest: unknown[]) => unknown }
   const original = loader._load
   let captured: unknown
@@ -560,4 +560,8 @@ describe('pages of the signed-in app open offline from "app-shell"', () => {
     // Admin, signup and login sit outside the cached app pages.
     expect(readFileSync(path.join(__dirname, 'middleware.ts'), 'utf8')).toContain("matcher: ['/admin', '/admin/:path*', '/signup', '/login']")
   })
+})
+
+it('leaves registration to the guarded client call instead of also auto-registering', () => {
+  expect(pwaOptions().register).toBe(false)
 })
