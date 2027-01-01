@@ -204,7 +204,8 @@ class BridgeTray:
             for email in accounts:
                 # Resolve the DAV URL at click time so a stale pre-start menu
                 # never copies a URL that is no longer valid.
-                def _copy_dav(_icon=None, _item=None, _email=email):
+                # pystray accepts at most two positional arguments, including defaults.
+                def _copy_dav(_icon=None, _item=None, *, _email=email):
                     url = _account_dav_url(_email)
                     if url is not None:
                         self._copy_to_clipboard(url)
