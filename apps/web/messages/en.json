@@ -973,7 +973,11 @@
     "publicHolidaysNext": "Next: {name}, {date}",
     "publicHolidaysRegion": "State or region",
     "publicHolidaysMainland": "Mainland France and Corsica excluding Alsace-Moselle",
-    "publicHolidaysChoose": "Choose a region"
+    "publicHolidaysChoose": "Choose a region",
+    "calendarViewButtons": "Show view buttons on Calendar",
+    "calendarViewButtonsDescription": "On phones, buttons replace the view menu. On computers, Week and Month stay unchanged.",
+    "highlightHolidays": "Highlight public holidays",
+    "publicHolidaysRegionNeeded": "Choose a state or region to show holidays."
   },
   "Notifications": {
     "snooze10Minutes": "Snooze 10 min",

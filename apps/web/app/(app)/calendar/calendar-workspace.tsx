@@ -199,6 +199,8 @@ function CalendarPageBody() {
   const timeFormat = useTimeFormat()
   const firstDayOfWeek = usePreferencesStore((s) => s.firstDayOfWeek)
   const holidayRows = usePublicHolidays()
+  const showCalendarControls = usePreferencesStore((s) => s.showCalendarControls) === true
+  const highlightHolidays = usePreferencesStore(s => s.highlightHolidays === true)
   const years = holidayYears(holidayRows)
   const userTz = useUserTimezone()
 
@@ -222,6 +224,9 @@ function CalendarPageBody() {
   const phone = usePhoneLayout()
   const compactLayout = phone || isAndroidBundle
   const useMobileMenu = compactLayout || hasCustomViews
+  // The view buttons are opt-in on the phone: with the Settings switch off the
+  // compact menu keeps the page calm, with it on the buttons replace the menu.
+  const useMobileViewMenu = useMobileMenu && !showCalendarControls
   const mobileViews = [
     ['agenda', calendarText('agenda')], ['week', viewText('week')], ['month', viewText('month')],
     ['threeDay', calendarText('threeDays')], ['sevenDay', calendarText('sevenDays')],
@@ -584,8 +589,28 @@ function CalendarPageBody() {
     </div>
   ) : null
 
+  const mobileViewButtons = (
+    <div className="flex flex-wrap items-center gap-1 rounded-xl bg-[rgb(var(--surface))] p-1" role="group" aria-label={calendarText('mobileView')}>
+      {mobileViews.map(([view, label]) => (
+        <button
+          key={view}
+          type="button"
+          onClick={() => { setSelectedView(''); setMobileCalendarMode(view) }}
+          aria-pressed={!custom && mobileCalendarMode === view}
+          className={`max-md:min-h-[44px] grow whitespace-nowrap rounded-lg px-1 text-sm max-[380px]:px-0.5 max-[380px]:text-[0.625rem] font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[rgb(var(--focus-ring))] ${
+            !custom && mobileCalendarMode === view
+              ? 'bg-[rgb(var(--primary-strong))] text-white'
+              : 'text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] active:bg-[rgb(var(--surface))]'
+          }`}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  )
+
   return (
-    <div className={`flex h-full flex-col ${compactLayout ? 'gap-1 md:gap-3' : 'gap-3'}`}>
+    <div data-highlight-holidays={highlightHolidays || undefined} className={`flex h-full flex-col ${compactLayout ? 'gap-1 md:gap-3' : 'gap-3'}`}>
       {/* New events, edits and deletions are queued offline. Moving to another calendar and splitting a series are not. */}
       {!isOnline && (
         <div className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-400">
@@ -678,8 +703,8 @@ function CalendarPageBody() {
       </div>
 
       {/* Mobile toolbar */}
-      <div className={`flex md:hidden ${useMobileMenu ? 'shrink-0 flex-wrap items-center' : 'flex-col gap-2'}`}>
-        <div className={`flex items-center justify-between ${useMobileMenu ? 'max-w-full grow basis-[max-content]' : ''}`}>
+      <div className={`flex md:hidden ${useMobileViewMenu ? 'shrink-0 flex-wrap items-center' : useMobileMenu ? 'shrink-0 flex-col gap-1' : 'flex-col gap-2'}`}>
+        <div className={`flex items-center justify-between ${useMobileViewMenu ? 'max-w-full grow basis-[max-content]' : ''}`}>
           {useMobileMenu && (
             <h2 aria-live="polite" className="px-1 text-sm font-medium" title={customLabel ?? mobileDateLabel} aria-label={customLabel ?? mobileDateLabel}>
               {compactDateLabel}
@@ -708,8 +733,8 @@ function CalendarPageBody() {
             </button>
           </div>
         </div>
-        <div className={useMobileMenu ? 'max-w-full grow basis-[max-content]' : 'flex items-center gap-2 px-1'}>
-          {useMobileMenu ? (
+        <div className={useMobileViewMenu ? 'max-w-full grow basis-[max-content]' : useMobileMenu ? 'min-w-0' : 'flex items-center gap-2 px-1'}>
+          {useMobileViewMenu ? (
             <div className="relative">
               {/* Size the row for the selected label, not the longest option in the menu. */}
               <span aria-hidden="true" className="invisible block h-11 min-w-28 truncate border pl-3 pr-8 text-base font-medium">
@@ -742,6 +767,8 @@ function CalendarPageBody() {
               </select>
               <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-2 top-1/2 h-4 w-4 -translate-y-1/2 text-[rgb(var(--muted))]" />
             </div>
+          ) : useMobileMenu ? (
+            mobileViewButtons
           ) : (
             <h2 aria-live="polite" className="text-base font-semibold text-[rgb(var(--foreground))]">{customLabel ?? mobileDateLabel}</h2>
           )}
@@ -754,24 +781,24 @@ function CalendarPageBody() {
             </span>
           )}
         </div>
-        <CalendarTimezoneNote displayTz={userTz} refDate={currentDateForNote} compact={useMobileMenu} className={useMobileMenu ? 'basis-full px-1 py-1' : 'px-1'} />
-        {!useMobileMenu && <div className="flex flex-wrap items-center gap-1" role="group" aria-label={calendarText('mobileView')}>
-          {mobileViews.map(([view, label]) => (
-            <button
-              key={view}
-              type="button"
-              onClick={() => { setSelectedView(''); setMobileCalendarMode(view) }}
-              aria-pressed={!custom && mobileCalendarMode === view}
-              className={`max-md:min-h-[44px] grow rounded-md px-1 text-sm max-[380px]:text-xs font-medium transition-colors ${
-                !custom && mobileCalendarMode === view
-                  ? 'bg-[rgb(var(--primary-strong))] text-white'
-                  : 'text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] active:bg-[rgb(var(--surface))]'
-              }`}
+        <CalendarTimezoneNote displayTz={userTz} refDate={currentDateForNote} compact={useMobileMenu} className={useMobileViewMenu ? 'basis-full px-1 py-1' : useMobileMenu ? 'px-1 py-1' : 'px-1'} />
+        {!useMobileMenu && mobileViewButtons}
+        {showCalendarControls && hasCustomViews && (
+          <div className="flex items-center gap-2 px-1">
+            <label htmlFor="calendar-custom-view" className="text-sm font-medium text-[rgb(var(--foreground))]">
+              {customText('title')}
+            </label>
+            <select
+              id="calendar-custom-view"
+              value={custom?.name ?? ''}
+              onChange={event => setSelectedView(event.target.value)}
+              className="min-h-11 min-w-0 max-w-full flex-1 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-2 text-sm text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))]"
             >
-              {label}
-            </button>
-          ))}
-        </div>}
+              <option value="">{customText('title')}</option>
+              {views.map(view => <option key={view.name} value={view.name}>{view.name}</option>)}
+            </select>
+          </div>
+        )}
       </div>
 
       <ConnectedCalendarStatus />

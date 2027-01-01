@@ -4,7 +4,7 @@ import { usePreferencesStore } from '../use-preferences-store'
 
 function resetPreferencesStore() {
   usePreferencesStore.getState().resetSyncedPreferences()
-  usePreferencesStore.setState({ notificationSound: true, notificationSnoozeMinutes: 5 })
+  usePreferencesStore.setState({ notificationSound: true, notificationSnoozeMinutes: 5, showCalendarControls: false, holidayCountry: null, holidayRegion: null })
 }
 
 describe('usePreferencesStore synced preferences', () => {
@@ -49,6 +49,26 @@ describe('usePreferencesStore synced preferences', () => {
       dayStartHour: 7,
       dayEndHour: 23,
     })
+  })
+
+  it('keeps Calendar controls off by default, local to this device and persisted', async () => {
+    expect(usePreferencesStore.getInitialState()).toMatchObject({ showCalendarControls: false, highlightHolidays: false })
+    localStorage.setItem('silentsuite-preferences', JSON.stringify({ version: 3, state: { holidayCountry: 'DE', holidayRegion: 'BE' } }))
+    await usePreferencesStore.persist.rehydrate()
+    expect(usePreferencesStore.getState()).toMatchObject({
+      holidayCountry: 'DE', holidayRegion: 'BE', showCalendarControls: false, highlightHolidays: false,
+    })
+    usePreferencesStore.getState().setShowCalendarControls(true)
+    expect(usePreferencesStore.getState().showCalendarControls).toBe(true)
+    const serialized = serializePreferences(usePreferencesStore.getState().toSyncedPreferences())
+    expect(serialized).not.toContain('showCalendarControls')
+
+    const stored = localStorage.getItem('silentsuite-preferences')
+    expect(stored).toContain('"showCalendarControls":true')
+    usePreferencesStore.setState({ showCalendarControls: false })
+    localStorage.setItem('silentsuite-preferences', stored!)
+    await usePreferencesStore.persist.rehydrate()
+    expect(usePreferencesStore.getState().showCalendarControls).toBe(true)
   })
 
   it('keeps the existing 5 minute snooze by default and accepts only offered durations', () => {

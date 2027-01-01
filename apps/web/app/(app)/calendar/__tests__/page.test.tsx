@@ -57,6 +57,15 @@ const storeMock = vi.hoisted(() => ({
     user: { email: 'account-a@example.test' },
   },
   preferencesSyncState: { status: 'ready' as 'idle' | 'loading' | 'ready' | 'unavailable' | 'failed' },
+  preferencesState: {
+    dateFormat: 'system' as const,
+    firstDayOfWeek: 'monday' as const,
+    timeFormat: '24h' as const,
+    showCalendarControls: false,
+    holidayCountry: null as string | null,
+    holidayRegion: null as string | null,
+    setHolidayCountry: vi.fn(),
+  },
 }))
 
 vi.mock('@/app/stores/use-calendar-store', () => ({
@@ -76,7 +85,7 @@ vi.mock('@/app/stores/use-preferences-sync-store', () => ({
 }))
 
 vi.mock('@/app/stores/use-preferences-store', () => ({
-  usePreferencesStore: (selector: (state: { dateFormat: 'system'; firstDayOfWeek: 'monday' }) => unknown) => selector({ dateFormat: 'system', firstDayOfWeek: 'monday' }),
+  usePreferencesStore: (selector: (state: typeof storeMock.preferencesState) => unknown) => selector(storeMock.preferencesState),
 }))
 
 const holidays = vi.hoisted(() => ({ rows: [] as { date: string; name: string }[] }))
@@ -150,6 +159,10 @@ function resetCalendarMocks() {
   storeMock.authState.canWrite.mockReturnValue(true)
   timingMock.logCalendarPaintTiming.mockReset()
   storeMock.preferencesSyncState.status = 'ready'
+  storeMock.preferencesState.showCalendarControls = false
+  storeMock.preferencesState.holidayCountry = null
+  storeMock.preferencesState.holidayRegion = null
+  storeMock.preferencesState.setHolidayCountry.mockReset()
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => window.setTimeout(() => callback(Date.now()), 0))
   vi.stubGlobal('cancelAnimationFrame', (handle: number) => window.clearTimeout(handle))
 }
@@ -218,6 +231,10 @@ describe('CalendarPage calendar visibility', () => {
 
     storeMock.authState.user.email = 'account-b@example.test'
     storeMock.preferencesSyncState.status = 'ready'
+  storeMock.preferencesState.showCalendarControls = false
+  storeMock.preferencesState.holidayCountry = null
+  storeMock.preferencesState.holidayRegion = null
+  storeMock.preferencesState.setHolidayCountry.mockReset()
     rendered.rerender(<CalendarPage />)
     expect(screen.queryByTestId('collection-sheet')).not.toBeInTheDocument()
   })
@@ -527,6 +544,57 @@ describe('CalendarPage mobile reachability', () => {
       expect(screen.getByTestId('mobile-week-grid').closest('.mobile-calendar-grid-scroll')).not.toHaveClass('pb-20')
       fireEvent.change(picker, { target: { value: 'month' } })
       expect(screen.getByText('Dec 2026')).toBeInTheDocument()
+    } finally {
+      build.android = false
+      sessionStorage.removeItem('silentsuite-calendar-views')
+    }
+  })
+
+  it('keeps the view buttons off Calendar until the Settings switch is on, with no holiday picker there', () => {
+    build.android = true
+    calendarDomain('loaded')
+    try {
+      const { rerender } = renderWithIntl(<CalendarPage />)
+      expect(screen.getByRole('combobox', { name: messages.CalendarWorkspace.mobileView }).closest('.md\\:hidden')).toHaveClass('flex-wrap')
+      expect(screen.queryByRole('button', { name: '3 days' })).toBeNull()
+      expect(screen.queryByRole('combobox', { name: /Public holidays/ })).toBeNull()
+      expect(screen.queryByRole('combobox', { name: 'State or region' })).toBeNull()
+
+      storeMock.preferencesState.showCalendarControls = true
+      rerender(<CalendarPage />)
+      expect(screen.queryByRole('combobox', { name: messages.CalendarWorkspace.mobileView })).toBeNull()
+      for (const name of ['Agenda', 'Week', 'Month', '3 days', '7 days']) {
+        expect(screen.getByRole('button', { name })).toHaveAttribute('aria-pressed', name === 'Agenda' ? 'true' : 'false')
+      }
+      // Country and state are chosen once in Settings, so Calendar never
+      // shows that picker, even with the view buttons on.
+      expect(screen.queryByRole('combobox', { name: /Public holidays/ })).toBeNull()
+      expect(screen.queryByRole('combobox', { name: 'State or region' })).toBeNull()
+      expect(screen.queryByText('Choose a state or region to show holidays.')).toBeNull()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Month' }))
+      expect(screen.getByTestId('mobile-month-grid')).toBeInTheDocument()
+    } finally {
+      build.android = false
+    }
+  })
+
+  it('keeps named agendas reachable beside the opt-in view buttons', () => {
+    build.android = true
+    calendarDomain('loaded')
+    storeMock.preferencesState.showCalendarControls = true
+    useEtebaseStore.setState({ accountFingerprint: 'fp-a' })
+    sessionStorage.setItem('silentsuite-calendar-views', JSON.stringify({
+      fingerprint: 'fp-a', enabled: true, views: [{ name: 'Sprint', days: 14, calendars: [] }],
+    }))
+    try {
+      renderWithIntl(<CalendarPage />)
+      expect(screen.getByRole('button', { name: 'Agenda' })).toHaveAttribute('aria-pressed', 'true')
+      const custom = screen.getByRole('combobox', { name: 'Custom calendar views' })
+      fireEvent.change(custom, { target: { value: 'Sprint' } })
+      expect(screen.getByTestId('mobile-agenda')).toHaveAttribute('data-mode', '14')
+      fireEvent.click(screen.getByRole('button', { name: 'Week' }))
+      expect(screen.getByTestId('mobile-week-grid')).toBeInTheDocument()
     } finally {
       build.android = false
       sessionStorage.removeItem('silentsuite-calendar-views')

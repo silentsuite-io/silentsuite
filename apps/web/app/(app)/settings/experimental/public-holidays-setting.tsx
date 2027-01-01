@@ -3,35 +3,20 @@
 import { useMemo } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
-import { regions, isHolidayCountry, localDate, holidayYears } from '@/app/lib/public-holidays'
+import { localDate, holidayYears } from '@/app/lib/public-holidays'
 import { usePublicHolidays } from '@/app/lib/use-public-holidays'
 import { formatLocale } from '@/app/lib/date'
+import { PublicHolidayControls } from '@/app/components/public-holiday-controls'
 
 export function PublicHolidaysSetting() {
   const t = useTranslations('Navigation')
   const locale = useLocale()
-  const holidayCountry = usePreferencesStore((s) => s.holidayCountry)
-  const setHolidayCountry = usePreferencesStore((s) => s.setHolidayCountry)
-
-  const holidayRegion = usePreferencesStore(s => s.holidayRegion)
+  const showCalendarControls = usePreferencesStore((s) => s.showCalendarControls) === true
+  const setShowCalendarControls = usePreferencesStore((s) => s.setShowCalendarControls)
+  const highlightHolidays = usePreferencesStore(s => s.highlightHolidays === true)
+  const setHighlightHolidays = usePreferencesStore(s => s.setHighlightHolidays)
   const rows = usePublicHolidays()
   const years = holidayYears(rows)
-  const choices = isHolidayCountry(holidayCountry) ? Object.entries(regions[holidayCountry]) : []
-
-  // Country names in the user's language, sorted the way that language
-  // sorts, with the English name as fallback where Intl has no answer.
-  const holidayCountryOptions = useMemo(() => {
-    let displayNames: Intl.DisplayNames | null = null
-    try {
-      displayNames = new Intl.DisplayNames([formatLocale(locale) ?? 'en'], { type: 'region' })
-    } catch {
-      displayNames = null
-    }
-    const collator = new Intl.Collator(formatLocale(locale) ?? 'en')
-    return Object.keys(regions)
-      .map(code => ({ code, name: displayNames?.of(code) ?? code }))
-      .sort((a, b) => collator.compare(a.name, b.name))
-  }, [locale])
 
   const nextHoliday = useMemo(() => {
     const today = localDate(new Date())
@@ -46,30 +31,7 @@ export function PublicHolidaysSetting() {
 
   return (
     <section className="space-y-3 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4">
-      <label htmlFor="public-holidays-country" className="block text-sm font-semibold text-[rgb(var(--foreground))]">{t('publicHolidays')}</label>
-      <select
-        id="public-holidays-country"
-        aria-describedby="public-holidays-description"
-        value={holidayCountry ?? ''}
-        onChange={(e) => setHolidayCountry(isHolidayCountry(e.target.value) ? e.target.value : null)}
-        className="min-h-12 w-full min-w-0 rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-2 text-sm text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-emerald-500"
-      >
-        <option value="">{t('publicHolidaysNone')}</option>
-        {holidayCountryOptions.map((country) => (
-          <option key={country.code} value={country.code}>{country.name}</option>
-        ))}
-      </select>
-      {choices.length > 0 && (
-        <>
-          <label htmlFor="public-holidays-region" className="block text-sm font-medium">{t('publicHolidaysRegion')}</label>
-          <select id="public-holidays-region" required value={holidayRegion ?? ''}
-            onChange={event => setHolidayCountry(holidayCountry, event.target.value)}
-            className="min-h-12 w-full min-w-0 rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-2 text-sm text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-emerald-500" >
-            <option value="">{t('publicHolidaysChoose')}</option>
-            {choices.map(([code, name]) => <option key={code} value={code}>{code === 'MET' ? t('publicHolidaysMainland') : name}</option>)}
-          </select>
-        </>
-      )}
+      <PublicHolidayControls idPrefix="public-holidays" describedBy="public-holidays-description" />
       <p id="public-holidays-description" className="max-w-prose text-sm leading-6 text-[rgb(var(--foreground)/0.86)]">
         {years && `${years.label} · `}{t('publicHolidaysDescription')}
       </p>
@@ -79,6 +41,27 @@ export function PublicHolidaysSetting() {
         </p>
       )}
       {nextHoliday && <p className="text-sm font-semibold leading-6 text-[rgb(var(--foreground))]">{nextHoliday}</p>}
+      <label className="flex min-h-11 items-center justify-between gap-4 text-sm font-medium">
+        {t('highlightHolidays')}
+        <input type="checkbox" role="switch" className="h-5 w-5 shrink-0 accent-emerald-600"
+          checked={highlightHolidays} onChange={event => setHighlightHolidays(event.target.checked)} />
+      </label>
+      <div className="border-t border-[rgb(var(--border))] pt-3">
+        <label className="flex min-h-11 items-center justify-between gap-4 text-sm font-medium text-[rgb(var(--foreground))]">
+          {t('calendarViewButtons')}
+          <input
+            type="checkbox"
+            role="switch"
+            className="h-5 w-5 shrink-0 accent-emerald-600"
+            checked={showCalendarControls}
+            aria-describedby="calendar-view-buttons-description"
+            onChange={(event) => setShowCalendarControls(event.target.checked)}
+          />
+        </label>
+        <p id="calendar-view-buttons-description" className="max-w-prose text-sm leading-6 text-[rgb(var(--muted))]">
+          {t('calendarViewButtonsDescription')}
+        </p>
+      </div>
     </section>
   )
 }

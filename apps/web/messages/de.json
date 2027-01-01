@@ -973,7 +973,11 @@
     "publicHolidaysNext": "Als Nächstes: {name}, {date}",
     "publicHolidaysRegion": "Bundesland oder Region",
     "publicHolidaysMainland": "Frankreich und Korsika ohne Elsass-Mosel",
-    "publicHolidaysChoose": "Region wählen"
+    "publicHolidaysChoose": "Region wählen",
+    "calendarViewButtons": "Ansichtsschaltflächen im Kalender anzeigen",
+    "calendarViewButtonsDescription": "Auf dem Smartphone ersetzen die Schaltflächen das Ansichtsmenü. Am Computer bleiben Woche und Monat unverändert.",
+    "highlightHolidays": "Feiertage hervorheben",
+    "publicHolidaysRegionNeeded": "Wähle ein Bundesland oder eine Region, um Feiertage anzuzeigen."
   },
   "Notifications": {
     "snooze10Minutes": "10 Min. schlummern",

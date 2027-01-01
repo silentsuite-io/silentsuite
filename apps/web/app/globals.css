@@ -1445,3 +1445,109 @@ div:has(> main[data-android-shell] [data-opening]) > header .workspace-actions {
 }
 
 div:has(> [data-opening-agenda]) > header .workspace-status { visibility: hidden; }
+
+/* Holiday country picker motion: short, transform and opacity only. */
+@keyframes holiday-picker-in {
+  from { opacity: 0; transform: translateY(-4px) scale(.99); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes holiday-picker-in-up {
+  from { opacity: 0; transform: translateY(4px) scale(.99); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes holiday-picker-out {
+  from { opacity: 1; transform: translateY(0) scale(1); }
+  to { opacity: 0; transform: translateY(-3px) scale(.995); }
+}
+@keyframes holiday-picker-out-up {
+  from { opacity: 1; transform: translateY(0) scale(1); }
+  to { opacity: 0; transform: translateY(3px) scale(.995); }
+}
+@keyframes holiday-value-in {
+  from { opacity: 0; transform: translateY(3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes holiday-region-in {
+  from { opacity: 0; transform: translateY(-3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes holiday-region-out {
+  from { opacity: 1; transform: translateY(0); }
+  to { opacity: 0; transform: translateY(-3px); }
+}
+@keyframes holiday-chip-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.holiday-country-listbox {
+  transform-origin: top left;
+  animation: holiday-picker-in 160ms cubic-bezier(.2,.8,.2,1) both;
+  will-change: transform, opacity;
+}
+.holiday-country-listbox[data-opens-up="true"] {
+  transform-origin: bottom left;
+  animation-name: holiday-picker-in-up;
+}
+.holiday-country-listbox[data-closing="true"] {
+  pointer-events: none;
+  animation: holiday-picker-out 120ms cubic-bezier(.4,0,1,1) both;
+}
+.holiday-country-listbox[data-opens-up="true"][data-closing="true"] {
+  animation-name: holiday-picker-out-up;
+}
+.holiday-country-value {
+  animation: holiday-value-in 180ms cubic-bezier(.2,.8,.2,1) both;
+}
+.holiday-country-option {
+  transition: background-color 120ms ease, color 120ms ease, transform 120ms ease;
+}
+.holiday-country-option:hover,
+.holiday-country-option:focus {
+  transform: translateX(1px);
+}
+.holiday-country-option:active { transform: scale(.995); }
+.holiday-country-option [data-country-flag],
+.holiday-country-value [data-country-flag] {
+  transition: transform 140ms cubic-bezier(.2,.8,.2,1);
+}
+.holiday-country-option:hover [data-country-flag],
+.holiday-country-option:focus [data-country-flag] { transform: scale(1.05); }
+.holiday-region-control { animation: holiday-region-in 180ms cubic-bezier(.2,.8,.2,1) both; }
+.holiday-region-control[data-closing="true"] {
+  pointer-events: none;
+  animation: holiday-region-out 130ms cubic-bezier(.4,0,1,1) both;
+}
+[data-highlight-holidays] .holiday-agenda-line {
+  @apply rounded-md py-1.5;
+  background: rgb(var(--surface));
+}
+[data-highlight-holidays] .holiday-agenda-line::before {
+  content: '';
+  @apply h-1.5 w-1.5 shrink-0 rounded-full;
+  background: #64748b;
+}
+[data-highlight-holidays] .holiday-agenda-line,
+[data-highlight-holidays] .sx-silentsuite-calendar .sx__event.sx-cal-color-public-holidays {
+  animation: holiday-chip-in 200ms ease-out both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .holiday-country-listbox,
+  .holiday-country-value,
+  .holiday-region-control,
+  [data-highlight-holidays] .holiday-agenda-line,
+  [data-highlight-holidays] .sx-silentsuite-calendar .sx__event.sx-cal-color-public-holidays {
+    animation: none !important;
+  }
+  .holiday-country-option,
+  .holiday-country-option [data-country-flag],
+  .holiday-country-value [data-country-flag] {
+    transition: none !important;
+  }
+  .holiday-country-option:hover,
+  .holiday-country-option:focus,
+  .holiday-country-option:active,
+  .holiday-country-option:hover [data-country-flag],
+  .holiday-country-option:focus [data-country-flag] {
+    transform: none !important;
+  }
+}

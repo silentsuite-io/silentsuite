@@ -973,7 +973,11 @@
     "publicHolidaysNext": "Ближайший праздник: {name}, {date}",
     "publicHolidaysRegion": "Штат или регион",
     "publicHolidaysMainland": "Метрополия без Эльзаса и Мозеля",
-    "publicHolidaysChoose": "Выберите регион"
+    "publicHolidaysChoose": "Выберите регион",
+    "calendarViewButtons": "Показывать кнопки вида в календаре",
+    "calendarViewButtonsDescription": "На телефоне кнопки заменяют меню выбора вида. На компьютере остаются «Неделя» и «Месяц».",
+    "highlightHolidays": "Выделять праздники",
+    "publicHolidaysRegionNeeded": "Выберите штат или регион, чтобы показать праздники."
   },
   "Notifications": {
     "snooze10Minutes": "Отложить на 10 мин",
