@@ -7,13 +7,13 @@ struct SmallCalendar: View {
     let model: AppModel
     let state: WindowState
     /// Where the keys are, until one of them opens the day.
-    @State private var marked: Int?
+    @State private var cursor: Date?
     @FocusState private var hasFocus: Bool
 
     private var calendar: SystemCalendar { .current }
 
     var body: some View {
-        let days = state.sixWeeks
+        let days = state.sixWeeks(containing: cursor ?? state.date)
         VStack(spacing: 0) {
             head.padding(.bottom, 8)
             HStack(spacing: 0) {
@@ -35,7 +35,7 @@ struct SmallCalendar: View {
 
     private var head: some View {
         HStack(spacing: 2) {
-            Text(state.date, format: .dateTime.month(.wide).year())
+            Text(cursor ?? state.date, format: .dateTime.month(.wide).year())
                 .line(.xs, .medium)
                 .foregroundStyle(Look.foreground)
                 .accessibilityAddTraits(.isHeader)
@@ -51,11 +51,13 @@ struct SmallCalendar: View {
     }
 
     private func grid(_ days: [Date]) -> some View {
-        VStack(spacing: 0) {
+        let current = cursor ?? state.date
+        let marked = days.firstIndex { calendar.isDate($0, inSameDayAs: current) }
+        return VStack(spacing: 0) {
             ForEach(0..<6, id: \.self) { week in
                 HStack(spacing: 0) {
                     ForEach(week * 7..<week * 7 + 7, id: \.self) { index in
-                        DayCell(day: days[index], date: state.date, today: state.today,
+                        DayCell(day: days[index], date: state.date, month: current, today: state.today,
                                 isMarked: hasFocus && KeyUse.shared.isOn && index == marked,
                                 colors: model.colors(on: days[index], hiding: model.listChoices.hidden[.calendar] ?? [])) { open(days[index]) }
                     }
@@ -70,27 +72,24 @@ struct SmallCalendar: View {
         .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow, .return, .space], phases: [.down, .repeat]) { key in
             // With Command they are the keys of the calendar itself.
             guard key.modifiers.isDisjoint(with: [.command, .option, .control]) else { return .ignored }
-            let now = marked ?? 0
-            let next = switch key.key {
-            case .leftArrow: now - 1
-            case .rightArrow: now + 1
-            case .upArrow: now - 7
-            case .downArrow: now + 7
-            default: now
+            // A month can start in cell zero. Browse across either edge
+            // without moving the main calendar until Return or Space.
+            let step = switch key.key {
+            case .leftArrow: -1
+            case .rightArrow: 1
+            case .upArrow: -7
+            case .downArrow: 7
+            default: 0
             }
-            if next == now {
-                open(days[now])
-            } else if days.indices.contains(next) {
-                marked = next
+            if step == 0 {
+                open(current)
+            } else {
+                cursor = calendar.date(byAdding: .day, value: step, to: current)
             }
             return .handled
         }
-        .onChange(of: hasFocus) {
-            if !hasFocus { marked = days.firstIndex { calendar.isDate($0, inSameDayAs: state.date) } }
-        }
-        .onChange(of: state.date, initial: true) {
-            marked = days.firstIndex { calendar.isDate($0, inSameDayAs: state.date) }
-        }
+        .onChange(of: hasFocus) { if !hasFocus { cursor = nil } }
+        .onChange(of: state.date) { cursor = nil }
     }
 
     private func open(_ day: Date) {
@@ -103,6 +102,7 @@ private struct DayCell: View {
     @Environment(\.locale) private var locale
     let day: Date
     let date: Date
+    let month: Date
     let today: Date
     let isMarked: Bool
     let colors: [String]
@@ -113,7 +113,7 @@ private struct DayCell: View {
         let calendar = SystemCalendar.current
         let isToday = calendar.isDate(day, inSameDayAs: today)
         let isSelected = calendar.isDate(day, inSameDayAs: date)
-        let isInMonth = calendar.isDate(day, equalTo: date, toGranularity: .month)
+        let isInMonth = calendar.isDate(day, equalTo: month, toGranularity: .month)
         let radius = Look.Radius.base
         Text(day, format: .dateTime.day())
             .inter(.px11, isToday ? .bold : isSelected ? .medium : .normal)

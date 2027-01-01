@@ -1810,7 +1810,23 @@ final class ServerTests: AppTestCase {
         for keyboard in [true, false] {
             XCTAssertTrue(turnOn.wait(for: \.isHittable, toEqual: true, timeout: 10))
             XCTAssertTrue(turnOn.isEnabled)
-            turnOn.click()
+            if keyboard {
+                // Hiding the fingerprint above changes the position of this button.
+                // Exercise keyboard activation as well as keyboard cancellation.
+                func onSetup() -> Bool {
+                    app.debugDescription.split(separator: "\n").contains {
+                        $0.contains("identifier: 'two-factor-enable'") && $0.contains("Keyboard Focused")
+                    }
+                }
+                for _ in 0..<45 {
+                    if onSetup() { break }
+                    app.typeKey(.tab, modifierFlags: [])
+                }
+                guard onSetup() else { return XCTFail("Could not focus Turn on") }
+                app.typeKey(.space, modifierFlags: [])
+            } else {
+                turnOn.click()
+            }
             XCTAssertTrue(app.sheets.firstMatch.waitForExistence(timeout: 5), "Setup explanation did not open, keyboard cancel = \(keyboard)")
             XCTAssertTrue(cancelSetup.waitForExistence(timeout: 5))
             XCTAssertTrue(app.staticTexts["two-factor-sessions"].exists)

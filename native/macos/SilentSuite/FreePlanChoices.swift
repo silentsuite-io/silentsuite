@@ -12,6 +12,12 @@ struct FreePlanChoices: View {
 
     @FocusState private var focused: Control?
     @State private var restoreFocus: Control?
+    // AppKit can resign a disabled popup without clearing SwiftUI's focus binding.
+    // Only return to the same mounted control, never a popup from another window.
+    private final class Popup {
+        weak var button: NSPopUpButton?
+    }
+    @State private var popup = Popup()
 
     private var language: AppLanguage { state.language }
 
@@ -74,7 +80,7 @@ struct FreePlanChoices: View {
             }
         }
         .onChange(of: account.readFailed && !account.loading) { _, failed in
-            if failed { restoreFocus = nil }
+            if failed { restoreFocus = nil; popup.button = nil }
         }
         .task(id: readyID) {
             // The window is disabled during a write. Wait for the refreshed controls
@@ -87,7 +93,10 @@ struct FreePlanChoices: View {
             guard !Task.isCancelled, restoreFocus == target else { return }
             guard snapshot.id == readyID else { return }
             defer {
-                if !Task.isCancelled, restoreFocus == target { restoreFocus = nil }
+                if !Task.isCancelled, restoreFocus == target {
+                    restoreFocus = nil
+                    popup.button = nil
+                }
             }
             switch target {
             case .list(let id):
@@ -103,12 +112,19 @@ struct FreePlanChoices: View {
             // AppKit may still be resigning the previous, disabled menu control.
             await KeyUse.afterViewUpdate()
             guard !Task.isCancelled, snapshot.id == readyID, restoreFocus == target else { return }
+            if case .list = target, let button = popup.button, button.isEnabled,
+               let window = button.window, window.isKeyWindow, window.firstResponder !== button,
+               focused == nil || focused == target {
+                window.makeFirstResponder(button)
+            }
             if focused == nil { focused = target }
         }
     }
 
     private func choose(_ change: SettingsAccount.Change, from snapshot: SettingsAccount.Choices, control: Control) {
+        let sender = NSApp.keyWindow?.firstResponder as? NSPopUpButton
         guard account.choose(change, from: snapshot, model: model, state: state) else { return }
+        popup.button = sender
         // A menu takes keyboard focus away from its picker before calling the setter.
         restoreFocus = control
         focused = nil

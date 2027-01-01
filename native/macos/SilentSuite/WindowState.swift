@@ -276,7 +276,9 @@ final class WindowState {
     }
 
     /// The six weeks of the small calendar. Every view shows days of these.
-    var sixWeeks: [Date] {
+    var sixWeeks: [Date] { sixWeeks(containing: date) }
+
+    func sixWeeks(containing date: Date) -> [Date] {
         let month = calendar.dateInterval(of: .month, for: date)!.start
         let first = calendar.dateInterval(of: .weekOfYear, for: month)!.start
         return (0..<42).map { calendar.date(byAdding: .day, value: $0, to: first)! }

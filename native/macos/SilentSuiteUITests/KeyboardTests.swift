@@ -404,9 +404,11 @@ final class KeyboardTests: AppTestCase {
         }
         app.typeKey(.space, modifierFlags: [])
         XCTAssertNotEqual(pageTitle(app), title)
+        let nextMonth = pageTitle(app)
         // From the first of that month to the last week of the one before.
         app.typeKey(.tab, modifierFlags: [])
         app.typeKey(.leftArrow, modifierFlags: [])
+        XCTAssertEqual(pageTitle(app), nextMonth)
         app.typeKey(.return, modifierFlags: [])
         XCTAssertEqual(pageTitle(app), title)
     }
