@@ -207,6 +207,27 @@ describe('SyncIndicator', () => {
     }
   })
 
+  it('announces Android sync warnings in the existing live region and clears them on recovery', () => {
+    native.android = true
+    const view = renderWithIntl(<SyncIndicator />)
+    const live = screen.getByRole('status')
+    expect(live).toBeEmptyDOMElement()
+    mockSyncState.partialLoad = true
+    view.rerender(<SyncIndicator />)
+    expect(live).toHaveTextContent('Sync status: synced with warning')
+    mockSyncState.heldQueueCount = 1
+    view.rerender(<SyncIndicator />)
+    expect(live).toHaveTextContent('Sync status: changes need your attention')
+    mockSyncState.syncStatus = 'error'
+    view.rerender(<SyncIndicator />)
+    expect(live).toHaveTextContent('Sync status: error')
+    mockSyncState.syncStatus = 'synced'
+    mockSyncState.heldQueueCount = 0
+    mockSyncState.partialLoad = false
+    view.rerender(<SyncIndicator />)
+    expect(live).toBeEmptyDOMElement()
+  })
+
   it('pulses the Android dot once for device and app sync, and says it once', async () => {
     native.android = true
     let label = 'SETTLING'
