@@ -1579,6 +1579,7 @@
     "reminders": "Erinnerungen",
     "disableReminders": "Erinnerungen ausschalten",
     "calendarAppMissing": "Keine Kalender-App für Erinnerungen gefunden.",
+    "calendarRemindersUncertain": "Kalendererinnerungen werden möglicherweise nicht angezeigt.",
     "calendarNotificationsBlocked": "Aktiviere Benachrichtigungen für deine Kalender-App.",
     "enableReminders": "In SilentSuite benachrichtigen",
     "remindersBlocked": "Alte Kopien entfernen, um erinnert zu werden ({type})",

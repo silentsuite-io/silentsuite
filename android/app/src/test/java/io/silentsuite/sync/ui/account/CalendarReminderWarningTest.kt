@@ -8,13 +8,22 @@ import org.junit.Test
 
 class CalendarReminderWarningTest {
     @Test fun missingCalendarDoesNotRequireNotificationAccess() {
-        assertEquals("missing", calendarReminderWarning(emptySet(), 32) { error("No handler") })
-        assertNull(calendarReminderWarning(setOf("calendar"), 32) { error("Permission unavailable") })
+        assertEquals("missing", calendarReminderWarning(emptySet(), 32, { error("No handler") }) { error("No handler") })
+        assertNull(calendarReminderWarning(setOf("calendar"), 32, { true }) { error("Permission unavailable") })
     }
 
-    @Test fun everyPossibleHandlerMustBeBlocked() {
+    @Test fun permittedAlertReceiverWithoutACalendarToOpenDoesNotConfirmDelivery() {
+        val receivers = setOf("com.android.calendar", "com.android.providers.calendar")
+        assertEquals("uncertain", calendarReminderWarning(receivers, 37, { false }) { it != "com.android.calendar" })
+        assertEquals("uncertain", calendarReminderWarning(receivers, 32, { false }) { error("Permission unavailable") })
+        assertEquals("blocked", calendarReminderWarning(receivers, 33, { false }) { true })
+    }
+
+    @Test fun calendarAndAlertReceiverCanBeSeparatePackages() {
         val apps = setOf("calendar", "alerts")
-        assertNull(calendarReminderWarning(apps, 33) { it == "calendar" })
-        assertEquals("blocked", calendarReminderWarning(apps, 33) { true })
+        assertNull(calendarReminderWarning(apps, 33, { it == "calendar" }) { it == "calendar" })
+        assertNull(calendarReminderWarning(apps, 33, { it == "calendar" }) { it == "alerts" })
+        assertEquals("blocked", calendarReminderWarning(apps, 33, { true }) { true })
+        assertNull(calendarReminderWarning(setOf("calendar"), 33, { true }) { false })
     }
 }

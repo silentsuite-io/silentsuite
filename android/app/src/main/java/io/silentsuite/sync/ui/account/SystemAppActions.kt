@@ -49,17 +49,27 @@ internal object SystemAppActions {
         val main = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_CALENDAR)
         val reminder = Intent(CalendarContract.ACTION_EVENT_REMINDER,
             ContentUris.withAppendedId(CalendarContract.CONTENT_URI, System.currentTimeMillis()))
-        val handlers = (pm.queryIntentActivities(main, 0) + pm.queryIntentActivities(viewCalendar(), 0) +
-            pm.queryBroadcastReceivers(reminder, 0)).map { it.activityInfo.packageName }.toSet()
-        calendarReminderWarning(handlers, Build.VERSION.SDK_INT) {
+        val activities = pm.queryIntentActivities(main, PackageManager.GET_RESOLVED_FILTER) +
+            pm.queryIntentActivities(viewCalendar(), PackageManager.GET_RESOLVED_FILTER)
+        val handlers = (activities + pm.queryBroadcastReceivers(reminder, 0)).map { it.activityInfo.packageName }.toSet()
+        // Some calendars open via a calendar intent, others only via their own launcher.
+        fun canOpen(pkg: String) = activities.any {
+            it.activityInfo.packageName == pkg && it.activityInfo.exported &&
+                it.filter?.hasCategory(Intent.CATEGORY_DEFAULT) == true
+        } || pm.getLaunchIntentForPackage(pkg) != null
+        calendarReminderWarning(handlers, Build.VERSION.SDK_INT, ::canOpen) {
             pm.checkPermission(Manifest.permission.POST_NOTIFICATIONS, it) == PackageManager.PERMISSION_DENIED
         }
     }.getOrNull()
 
-    internal fun calendarReminderWarning(handlers: Set<String>, sdk: Int, denied: (String) -> Boolean): String? = when {
+    internal fun calendarReminderWarning(
+        handlers: Set<String>, sdk: Int, canOpen: (String) -> Boolean, denied: (String) -> Boolean,
+    ): String? = when {
         handlers.isEmpty() -> "missing"
         // Older versions cannot tell us whether another app's notifications are off.
         sdk >= 33 && handlers.all(denied) -> "blocked"
+        // A receiver can still post alerts without a calendar UI, even from a different package.
+        handlers.none(canOpen) -> "uncertain"
         else -> null
     }
 

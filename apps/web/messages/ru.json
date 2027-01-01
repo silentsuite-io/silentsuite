@@ -1579,6 +1579,7 @@
     "reminders": "Напоминания",
     "disableReminders": "Отключить напоминания",
     "calendarAppMissing": "Не найдено приложение календаря для напоминаний.",
+    "calendarRemindersUncertain": "Напоминания календаря могут не появиться.",
     "calendarNotificationsBlocked": "Включите уведомления для приложения календаря.",
     "enableReminders": "Уведомлять в SilentSuite",
     "remindersBlocked": "Чтобы получать напоминания, удалите старые копии ({type})",

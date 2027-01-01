@@ -1579,6 +1579,7 @@
     "reminders": "Promemoria",
     "disableReminders": "Disattiva promemoria",
     "calendarAppMissing": "Nessuna app calendario trovata per i promemoria.",
+    "calendarRemindersUncertain": "I promemoria del calendario potrebbero non apparire.",
     "calendarNotificationsBlocked": "Attiva le notifiche per l’app calendario.",
     "enableReminders": "Avvisami in SilentSuite",
     "remindersBlocked": "Rimuovi le vecchie copie per ricevere i promemoria ({type})",

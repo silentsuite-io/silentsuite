@@ -1800,6 +1800,9 @@ it('keeps the saved reminder switch reachable through enable and disable on the 
 
 it.each([
   ['androidOnly', 'ready', 'missing', 'No calendar app found for reminders.'],
+  ['androidOnly', 'ready', 'uncertain', 'Calendar reminders may not appear.'],
+  ['both', 'ready', 'uncertain', 'Calendar reminders may not appear.'],
+  ['webOnly', 'ready', 'uncertain', null],
   ['both', 'ready', 'blocked', 'Turn on notifications for your calendar app.'],
   ['webOnly', 'ready', 'missing', null],
   ['both', 'waiting', 'blocked', null],
@@ -1818,5 +1821,5 @@ it.each([
   renderSettings('appearance')
   expect(await screen.findByLabelText('Notify me in SilentSuite')).not.toBeChecked()
   if (expected) expect(screen.getByText(expected)).toBeInTheDocument()
-  else expect(screen.queryByText(/calendar app/i)).toBeNull()
+  else expect(screen.queryByText(/calendar app|calendar reminders may/i)).toBeNull()
 })
