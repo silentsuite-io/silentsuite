@@ -63,6 +63,10 @@ vi.mock('@/app/stores/use-preferences-sync-store', () => ({
   usePreferencesSyncStore: (selector: (state: { status: 'ready' }) => unknown) => selector({ status: 'ready' }),
 }))
 
+vi.mock('@/app/lib/use-public-holidays', () => ({
+  usePublicHolidays: () => [{ date: '2099-12-25', name: 'Christmas Day' }],
+}))
+
 vi.mock('@/app/lib/sync-timing', () => ({ logCalendarPaintTiming: vi.fn() }))
 
 vi.mock('@/app/components/PullToRefresh', () => ({
@@ -121,8 +125,8 @@ class RenderErrorBoundary extends Component<{ children: ReactNode }, { error: Er
 }
 
 function inlineSearchRoot() {
-  const input = screen.getByLabelText<HTMLInputElement>('Search events')
-  return { input, root: input.parentElement!.parentElement! }
+  const root = screen.getByRole('search')
+  return { input: within(root).getByRole('textbox'), root }
 }
 
 // React's reports for this failure class: an unstable useSyncExternalStore snapshot and the
@@ -186,6 +190,41 @@ describe('Calendar search on the real calendar store (#295)', () => {
     }
   }
 
+  it('restores a stored query without taking focus and keeps the field open when erased', () => {
+    useCalendarStore.setState({ searchQuery: 'standup' })
+    renderWithIntl(<CalendarPage />)
+    const { input } = inlineSearchRoot()
+    expect(input).toHaveValue('standup')
+    expect(input).not.toHaveFocus()
+
+    input.focus()
+    typeQuery('')
+    expect(input).toHaveFocus()
+    typeQuery('review')
+    expect(useCalendarStore.getState().searchQuery).toBe('review')
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect(screen.queryByRole('search')).toBeNull()
+    expect(useCalendarStore.getState().searchQuery).toBe('')
+  })
+
+  it('reveals the selected holiday by closing search and clearing the query', () => {
+    useCalendarStore.setState({ searchQuery: 'christmas' })
+    renderWithIntl(<CalendarPage />)
+    fireEvent.click(within(inlineSearchRoot().root).getByRole('button', { name: /Christmas Day/ }))
+    expect(useCalendarStore.getState().currentDate).toEqual(new Date(2099, 11, 25))
+    expect(useCalendarStore.getState().searchQuery).toBe('')
+    expect(screen.queryByRole('search')).toBeNull()
+  })
+
+  it('waits for the initial calendar before reporting no matches', () => {
+    useCalendarStore.setState({ events: [], searchQuery: 'standup' })
+    useEtebaseStore.setState({ applyingInitialCalendar: true })
+    renderWithIntl(<CalendarPage />)
+    expect(screen.queryByText('No results')).toBeNull()
+    act(() => useEtebaseStore.setState({ applyingInitialCalendar: false }))
+    expect(screen.getByText('No results')).toBeVisible()
+  })
+
   it('expands no search results while the query is empty (review fix: WEB-17)', () => {
     searchExpansion.inputs = []
     useCalendarStore.setState({
@@ -195,9 +234,10 @@ describe('Calendar search on the real calendar store (#295)', () => {
     expect(screen.getByTestId('mobile-agenda')).toBeInTheDocument()
     expect(searchExpansion.inputs).toEqual([])
 
+    fireEvent.click(screen.getByRole('button', { name: 'Search events' }))
     typeQuery('daily')
     expect(searchExpansion.inputs.length).toBeGreaterThan(0)
-    expect(within(inlineSearchRoot().root).getAllByRole('button')[0]).toHaveTextContent('Daily series')
+    expect(within(inlineSearchRoot().root).getByRole('button', { name: /Daily series/ })).toHaveTextContent('Daily series')
 
     searchExpansion.inputs = []
     typeQuery('  ')
@@ -213,11 +253,12 @@ describe('Calendar search on the real calendar store (#295)', () => {
     expect(renderFailures()).toEqual([])
 
     // A real typed query goes through the real setSearchQuery and getFilteredEvents.
+    fireEvent.click(screen.getByRole('button', { name: 'Search events' }))
     typeQuery('standup')
     expect(renderFailures(), 'typing a search query must not fail rendering').toEqual([])
     expect(useCalendarStore.getState().searchQuery).toBe('standup')
     const { root } = inlineSearchRoot()
-    const results = within(root).getAllByRole('button')
+    const results = within(root).getAllByRole('button', { name: /^(?!Close search$)/ })
     expect(results.map((button) => button.textContent)).toEqual([expect.stringContaining('Team standup')])
     expect(within(root).queryByText('Design review')).not.toBeInTheDocument()
 
@@ -225,7 +266,7 @@ describe('Calendar search on the real calendar store (#295)', () => {
     typeQuery('zzz-no-match')
     expect(within(inlineSearchRoot().root).getByText('No results')).toBeInTheDocument()
     typeQuery('')
-    expect(within(inlineSearchRoot().root).queryAllByRole('button')).toHaveLength(0)
+    expect(within(inlineSearchRoot().root).getByRole('button')).toHaveAccessibleName('Close search')
     expect(renderFailures()).toEqual([])
   })
 })

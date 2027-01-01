@@ -19,6 +19,7 @@ const billing = () => lines(path.join(work, 'logs', 'billing.jsonl')).filter(ent
 const sync = () => lines(path.join(work, 'logs', 'sync-a.jsonl'))
 const summary = () => billing().filter(entry => entry.path === '/subscription/summary').length
 const calendar = page => page.getByRole('button', { name: 'New event', exact: true }).filter({ visible: true }).first()
+const calendarSearchButton = page => page.getByRole('button', { name: 'Search events', exact: true }).filter({ visible: true })
 const calendarSearch = page => page.getByRole('textbox', { name: 'Search events' }).filter({ visible: true })
 const login = page => page.getByRole('button', { name: 'Log in', exact: true })
 const retry = page => page.getByRole('button', { name: 'Check again', exact: true })
@@ -272,7 +273,7 @@ try {
       fixtures.setBilling(state)
       const current = await open()
       await signIn(current.page, { email })
-      await calendarSearch(current.page).waitFor()
+      await calendarSearchButton(current.page).waitFor()
       assert.equal(new URL(current.page.url()).pathname.replace(/\/$/, ''), '/calendar')
       const session = await snapshot(current)
       assert(session.localAdmission)
@@ -338,6 +339,7 @@ try {
     await event(page, title)
     const firstAccountEvent = () => second(opt, 'find', HOSTED_SYNC, email, title).matches
     await waitFor(() => firstAccountEvent().length === 1, 'First account did not sync the event')
+    await calendarSearchButton(page).click()
     await calendarSearch(page).fill(title)
     await page.getByRole('button', { name: /Fixture event queued for deletion by the first account.*Fixture calendar/ }).click()
     // The production queue admits content-free deletes and refuses plaintext event creation.
@@ -371,6 +373,7 @@ try {
     assert(second(opt, 'edit', SYNC_A, email, original, edited).ok)
     await page.reload()
     await page.getByRole('button', { name: edited }).filter({ visible: true }).waitFor()
+    await calendarSearchButton(page).click()
     await calendarSearch(page).fill(edited)
     await page.getByRole('button', { name: /Synthetic desktop event edited by second client.*Fixture calendar/ }).waitFor()
     assert.equal(billing().length, start)

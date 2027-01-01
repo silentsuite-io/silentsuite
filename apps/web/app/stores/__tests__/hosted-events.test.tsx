@@ -185,6 +185,7 @@ it('keeps stale snapshots view-only, expires them and ignores a late page on sig
 it('edits from workspace search, keeps provider data separate and recovers a lost receipt without another write', async () => {
   renderWithIntl(<><HostedEvents /><CalendarWorkspace /></>)
   await waitFor(() => expect(view().events).toHaveLength(1))
+  fireEvent.click(screen.getByRole('button', { name: 'Search events' }))
   fireEvent.change(screen.getAllByRole('textbox', { name: 'Search events' })[0]!, { target: { value: 'Workshop' } })
   fireEvent.click(screen.getAllByRole('button', { name: /Workshop/ })[0]!)
   fireEvent.change(screen.getByRole('textbox', { name: 'Event title' }), { target: { value: 'Private edit' } })

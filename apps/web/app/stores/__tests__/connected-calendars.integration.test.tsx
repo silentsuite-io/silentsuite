@@ -277,6 +277,7 @@ it('edits a connected event through calendar search and keeps its chosen calenda
   useCalendarListStore.setState({ calendars: [{ id: 'personal', accessLevel: 1, color: '#334455', name: 'Personal', visible: true }], defaultCalendarId: 'personal' })
   useCalendarStore.setState({ events: [], selectedEventId: null, searchQuery: '' })
   const rendered = renderWithIntl(<CalendarWorkspace />)
+  fireEvent.click(screen.getByRole('button', { name: 'Search events' }))
   fireEvent.change(screen.getAllByRole('textbox', { name: 'Search events' })[0]!, { target: { value: 'wörkshop' } }) // accents are ignored
   fireEvent.click(screen.getAllByRole('button', { name: /Review the workshop agenda/ })[0]!)
   const dialog = within(screen.getByRole('dialog', { name: 'Edit event' }))

@@ -62,6 +62,7 @@ const storeMock = vi.hoisted(() => ({
     firstDayOfWeek: 'monday' as const,
     timeFormat: '24h' as const,
     showCalendarControls: false,
+    highlightHolidays: false,
     holidayCountry: null as string | null,
     holidayRegion: null as string | null,
     setHolidayCountry: vi.fn(),
@@ -160,6 +161,7 @@ function resetCalendarMocks() {
   timingMock.logCalendarPaintTiming.mockReset()
   storeMock.preferencesSyncState.status = 'ready'
   storeMock.preferencesState.showCalendarControls = false
+  storeMock.preferencesState.highlightHolidays = false
   storeMock.preferencesState.holidayCountry = null
   storeMock.preferencesState.holidayRegion = null
   storeMock.preferencesState.setHolidayCountry.mockReset()
@@ -212,6 +214,22 @@ describe('CalendarPage calendar visibility', () => {
 
     expect(screen.getByTestId('desktop-grid')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'New event' })).not.toBeInTheDocument()
+  })
+
+  it.each(['Escape', 'Close search'])('clears toolbar search and restores focus with %s', async action => {
+    renderWithIntl(<CalendarPage />)
+    const trigger = screen.getByRole('button', { name: 'Search events' })
+    expect(screen.queryByRole('textbox', { name: 'Search events' })).toBeNull()
+    fireEvent.click(trigger)
+    const input = screen.getByRole('textbox', { name: 'Search events' })
+    expect(input).toHaveFocus()
+    fireEvent.change(input, { target: { value: 'lunch' } })
+    expect(storeMock.calendarState.setSearchQuery).toHaveBeenCalledWith('lunch')
+    if (action === 'Escape') fireEvent.keyDown(input, { key: 'Escape' })
+    else fireEvent.click(screen.getByRole('button', { name: action }))
+    expect(storeMock.calendarState.setSearchQuery).toHaveBeenLastCalledWith('')
+    expect(screen.queryByRole('search')).toBeNull()
+    await waitFor(() => expect(trigger).toHaveFocus())
   })
 
   it('shows the New event button when the account can write', () => {
@@ -547,6 +565,22 @@ describe('CalendarPage mobile reachability', () => {
     } finally {
       build.android = false
       sessionStorage.removeItem('silentsuite-calendar-views')
+    }
+  })
+
+  it('only enables holiday highlighting around the phone agenda when switched on', () => {
+    build.android = true
+    calendarDomain('loaded')
+    try {
+      const { rerender } = renderWithIntl(<CalendarPage />)
+      const highlightedAgenda = () => screen.getByTestId('mobile-agenda').closest('[data-highlight-holidays]')
+      expect(highlightedAgenda()).toBeNull()
+
+      storeMock.preferencesState.highlightHolidays = true
+      rerender(<CalendarPage />)
+      expect(highlightedAgenda()).toHaveAttribute('data-highlight-holidays', 'true')
+    } finally {
+      build.android = false
     }
   })
 

@@ -381,7 +381,7 @@ it('offers public holidays in Experimental and starts with no country selected',
 
 it('keeps Calendar view buttons behind a Settings switch that starts off, with the holiday picker and hint in Settings', () => {
   renderSettings('en')
-  const highlight = screen.getByRole('switch', { name: 'Highlight public holidays' })
+  const highlight = screen.getByRole('switch', { name: 'Highlight holidays in Agenda on phones' })
   expect(highlight).not.toBeChecked()
   fireEvent.click(highlight)
   expect(usePreferencesStore.getState().highlightHolidays).toBe(true)
