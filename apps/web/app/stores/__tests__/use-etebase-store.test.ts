@@ -2998,6 +2998,45 @@ describe('useEtebaseStore item listing page cursor guard', () => {
     })
   })
 
+  it('overlaps a bounded set of task lists and keeps list and cursor order', async () => {
+    const { secureGet } = await import('@/app/lib/secure-storage')
+    vi.mocked(secureGet).mockResolvedValue('raw-session')
+    coreMock.restoreSession.mockResolvedValue({ id: 'account' })
+    coreMock.getAccountFingerprint.mockReturnValue('fingerprint')
+    const lists = Array.from({ length: 8 }, (_, i) => mockCollection(`list-${i}`))
+    coreMock.listCollections.mockImplementation(discovery(type => type === 'etebase.vtodo' ? lists : []))
+    coreMock.createCollection.mockImplementation(async (_account, type) => mockCollection(type))
+    let release!: () => void
+    const blocked = new Promise<void>(resolve => { release = resolve })
+    const requests: string[] = []
+    coreMock.listItems.mockImplementation(async (_account, { uid }, cursor) => {
+      if (!uid.startsWith('list-')) return { items: [], done: true }
+      requests.push(uid)
+      if (uid === 'list-0' && !cursor) {
+        await blocked
+        return { items: [{ uid }], stoken: 'next', done: false }
+      }
+      return { items: [{ uid: cursor ? `${uid}-${cursor}` : uid }], done: true }
+    })
+    coreMock.SyncEngine.mockImplementation(function (this: any) {
+      this.trackCollection = vi.fn()
+      this.onStokenAdvance = vi.fn()
+      this.start = vi.fn(async () => {})
+    })
+
+    const loading = useEtebaseStore.getState().initialize()
+    await vi.waitFor(() => expect(requests.length).toBeGreaterThan(0))
+    const initial = requests.length
+    release()
+    await loading
+
+    expect(initial).toBe(6)
+    expect(requests).toHaveLength(9)
+    expect([...useEtebaseStore.getState().itemCache.keys()]).toEqual([
+      'list-0', 'list-0-next', ...lists.slice(1).map(list => list.uid),
+    ])
+  })
+
   it.each([
     ['a repeated', 'same-stoken'],
     ['a missing', null],

@@ -478,7 +478,12 @@ async function loadInitialDomainItems(
   let itemCount = 0
   let pageCount = 0
 
-  for (const collection of typedCollections) {
+  // Many task lists are empty. Fetch their first pages together, but consume them
+  // in list order so equal-priority tasks and the offline snapshot stay ordered.
+  const batchSize = key === 'tasks' ? 6 : 1
+  const pageSize = key === 'tasks' ? 250 : 100
+  let firstPages: Awaited<ReturnType<EtebaseCore['listItems']>>[] = []
+  for (const [index, collection] of typedCollections.entries()) {
     let stoken: string | null = null
     let done = false
     const nextStoken = nextItemPageStoken()
@@ -486,8 +491,13 @@ async function loadInitialDomainItems(
 
     while (!done) {
       if (!notesAccess() || !androidDomainVisible(key)) return { itemCount, pageCount, seeds }
-      // Double the server default on cold opens. Photo-heavy pages can be large at the 500-item cap.
-      const response = await boundDownloadRequest(key, core.listItems(account, collection, stoken, 100))
+      if (batchSize > 1 && !stoken && index % batchSize === 0) {
+        firstPages = await Promise.all(typedCollections.slice(index, index + batchSize)
+          .map(list => core.listItems(account, list, null, pageSize)))
+      }
+      const response = !stoken && batchSize > 1
+        ? firstPages[index % batchSize]
+        : await boundDownloadRequest(key, core.listItems(account, collection, stoken, pageSize))
       assertCurrentAccountEpoch(accountEpoch)
       if (!notesAccess()) return { itemCount, pageCount, seeds }
       pageCount += 1

@@ -1050,8 +1050,12 @@ describe('TasksPage search and mobile editor', () => {
     storeMock.taskState.tasks = [taskFixture({ id: 'alpha', title: 'Alpha task' })]
     renderWithIntl(<TasksPage />)
 
-    // A row click keeps the inline panel.
+    // Older Safari must keep find-in-page working even for rows below the fold.
+    const row = screen.getByText('Alpha task').closest('.group')
+    expect(row).toHaveClass('supports-[anchor-name:--a]:[content-visibility:auto]')
+    expect(row).not.toHaveClass('[content-visibility:auto]')
     fireEvent.click(screen.getByText('Alpha task'))
+    expect(row).not.toHaveClass('supports-[anchor-name:--a]:[content-visibility:auto]')
     expect(screen.getByPlaceholderText('Add a description...')).toBeInTheDocument()
     expect(screen.queryByRole('dialog', { name: 'Edit Task' })).not.toBeInTheDocument()
 
