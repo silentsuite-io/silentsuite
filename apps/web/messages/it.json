@@ -1129,6 +1129,8 @@
     "untitled": "Senza titolo",
     "emptyNote": "Nota vuota",
     "preview": "Anteprima",
+    "previewMarkdown": "Mostra anteprima Markdown",
+    "returnToEditor": "Torna all’editor",
     "titlePlaceholder": "Titolo della nota",
     "titleLabel": "Titolo della nota",
     "bodyPlaceholder": "Scrivi in Markdown\u2026",

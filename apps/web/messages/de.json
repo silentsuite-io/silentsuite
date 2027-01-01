@@ -1129,6 +1129,8 @@
     "untitled": "Ohne Titel",
     "emptyNote": "Leere Notiz",
     "preview": "Vorschau",
+    "previewMarkdown": "Markdown-Vorschau anzeigen",
+    "returnToEditor": "Zurück zum Editor",
     "titlePlaceholder": "Titel der Notiz",
     "titleLabel": "Titel der Notiz",
     "bodyPlaceholder": "In Markdown schreiben…",

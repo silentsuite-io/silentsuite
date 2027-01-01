@@ -1481,9 +1481,12 @@ describe('NotesPage', () => {
       expect(within(screen.getByTestId('note-bar')).queryByRole('button', { name: 'Preview' })).toBeNull()
       expect(all[0]).toHaveClass('px-2')
       expect(all[0]).toHaveAccessibleName('Preview')
+      expect(all[0]).toHaveAttribute('title', 'Preview Markdown')
+      expect(all[0]!.closest('[data-testid="note-row-slot"]')?.parentElement).toContainElement(screen.getByRole('textbox', { name: 'Note title' }))
       expect(all[0]).not.toHaveTextContent('Preview')
       fireEvent.click(all[0]!)
       expect(all[0]).toHaveAttribute('aria-pressed', 'true')
+      expect(all[0]).toHaveAttribute('title', 'Return to editor')
     })
 
     /** A screen that starts below the breakpoint; the returned function crosses it. */
@@ -2109,7 +2112,7 @@ describe('NotesPage', () => {
       .sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1))
     afterEach(() => { listeners.clear() })
 
-    it('puts the notebook row above the title on a computer: notebook, Preview, menu, title, text', async () => {
+    it('keeps the keyboard order on a computer: notebook, Preview, menu, title, text', async () => {
       stubWidth(false)
       await open()
       chooseNoteAction('Move')

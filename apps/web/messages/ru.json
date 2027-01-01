@@ -1129,6 +1129,8 @@
     "untitled": "Без названия",
     "emptyNote": "Пустая заметка",
     "preview": "Предпросмотр",
+    "previewMarkdown": "Предпросмотр Markdown",
+    "returnToEditor": "Вернуться в редактор",
     "titlePlaceholder": "Заголовок заметки",
     "titleLabel": "Заголовок заметки",
     "bodyPlaceholder": "Пишите в формате Markdown…",

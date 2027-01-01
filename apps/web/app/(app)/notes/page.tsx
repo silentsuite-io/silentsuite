@@ -1251,6 +1251,7 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
       onClick={() => setPreview((value) => !value)}
       aria-pressed={preview}
       aria-label={t('preview')}
+      title={preview ? t('returnToEditor') : t('previewMarkdown')}
       className={`${NOTE_CONTROL} rounded-lg px-2 text-sm text-[rgb(var(--foreground))] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] ${
         preview
           ? 'bg-emerald-500/10'
@@ -1339,7 +1340,7 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
   // buttons drop below the picker instead of overlapping it. On a phone it stays on one line, unless Move or the
   // report link is shown: then it wraps, as it does from md up.
   const notebookRow = (
-    <div className={`flex flex-wrap items-center gap-x-2 gap-y-1 ${wrapsPickerRow ? '' : (onePane?.pickerRow ?? '')}`}>
+    <div className={`flex ${rowHost && !showMove && !wrapsPickerRow ? 'flex-nowrap' : 'flex-wrap'} items-center gap-x-2 gap-y-1 ${wrapsPickerRow ? '' : (onePane?.pickerRow ?? '')}`}>
       <div
         // The longer queued label goes under the picker when the row has no room beside it.
         className={`flex min-w-0 flex-1 basis-24 items-center gap-x-2 gap-y-1 ${saveState === 'queued' || wrapsPickerRow ? 'flex-wrap' : ''}`}
@@ -2165,7 +2166,7 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
     if (typeof document === 'undefined') return null
     const host = document.createElement('div')
     // An empty host (the closing view has no row) takes no space.
-    host.className = 'min-w-0 flex-1 empty:hidden'
+    host.className = 'min-w-0 max-w-[50%] empty:hidden'
     return host
   })
   // The height the row had the last time it was drawn, kept for the closing view (see ClosingNoteView). Zero until a row has been seen.
@@ -2217,6 +2218,7 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOnePane])
   const headingButtonHadFocus = useRef(false)
+  const desktopTitleRef = useRef<HTMLDivElement>(null)
   const headingRowRef = useRef<HTMLDivElement>(null)
   // The heading row's buttons hide when a closing save ends and the editor takes over. A button
   // that had focus would drop it to the page, so Back, in the bar on the same screen, takes it. The
@@ -2338,7 +2340,7 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
         </div>
         <div className={`ml-auto flex w-full min-w-0 items-center justify-end gap-1 md:gap-2 ${noteReplacesHeading ? layout.headingButtons : ''}`}>
           {!isPhone && !isAndroidBundle && !isLoading && visibleNotes.length > 0 && !(isOnePane && selectedNote) && <div
-            className="relative mr-auto min-w-0"
+            className="relative order-[-2] mr-auto min-w-0"
             style={{ width: isOnePane ? "100%" : listPane.width - 8 }}>
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[rgb(var(--muted))]" />
             <input
@@ -2375,6 +2377,8 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
               {renderNewNoteButton(headerCreateRef, focusHeaderNewNoteLost)}
             </FocusReporter>
           )}
+          {/* Keep the title after the toolbar actions in keyboard order. Enter moves into the body. */}
+          {selectedNote && <div ref={desktopTitleRef} className="relative order-[-1] ml-4 min-w-0 flex-1 empty:hidden" />}
         </div>
       </div>
 
@@ -2476,7 +2480,7 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
 
         <div className={`min-w-0 flex-1 max-md:pb-20 [[data-note-fit=on]_&]:pb-0 ${selectedNote ? 'flex' : layout.detailWhileClosed} min-h-0 flex-col gap-2`}>
           {/* The bar belongs to the page, so Back keeps focus when the editor is replaced. */}
-          {selectedNote && onePane && <NoteBar onePane={onePane} titleHost={titleHost} />}
+          {onePane && <NoteBar onePane={onePane} titleHost={titleHost} desktopTitleRef={desktopTitleRef} />}
           {selectedNote && closingNoteIds?.includes(selectedNote.id) ? (
             <ClosingNoteView note={selectedNote} titleHost={titleHost} rowHost={isOnePane ? null : rowHost} rowHeight={rowHeight} />
           ) : selectedNote && heldTextReopen === 'running' ? (

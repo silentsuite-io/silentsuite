@@ -1129,6 +1129,8 @@
     "untitled": "Untitled",
     "emptyNote": "Empty note",
     "preview": "Preview",
+    "previewMarkdown": "Preview Markdown",
+    "returnToEditor": "Return to editor",
     "titlePlaceholder": "Note title",
     "titleLabel": "Note title",
     "bodyPlaceholder": "Write in Markdown\u2026",
