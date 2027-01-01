@@ -72,9 +72,23 @@ final class ServerTests: AppTestCase {
                 showImportFiles(app)
             }
         }
+        // Checking the lists and scrolling after dismissal can move this
+        // button between mouse down and mouse up. Wait for the same frame.
+        var previous = CGRect.null
+        let deadline = Date().addingTimeInterval(10)
+        while Date() < deadline {
+            if choose.exists && choose.isEnabled && choose.isHittable {
+                let frame = choose.frame
+                if frame == previous && !frame.isEmpty { break }
+                previous = frame
+            } else {
+                previous = .null
+            }
+        }
+        XCTAssertTrue(choose.isHittable)
         choose.click()
         let open = app.sheets.buttons["Open"].firstMatch
-        XCTAssertTrue(open.waitForExistence(timeout: 10))
+        XCTAssertTrue(open.waitForExistence(timeout: 10), "Expected Open after choosing \(file.pathExtension)")
         app.typeKey("g", modifierFlags: [.command, .shift])
         app.typeText(file.path)
         app.typeKey(.return, modifierFlags: [])
@@ -1187,6 +1201,7 @@ final class ServerTests: AppTestCase {
         XCTAssertTrue(app.sheets.firstMatch.waitForNonExistence(timeout: 10))
         try review("Zinnia", matching: 0)
         confirm(saved: 1, skipped: 0)
+        XCTAssertTrue(text("4 tasks", in: app).waitForExistence(timeout: 60))
 
         try review("Zinnia care", matching: 1)
         app.radioButtons["Update"].click()
@@ -1199,6 +1214,7 @@ final class ServerTests: AppTestCase {
         // The second batch must continue without submitting the choice again.
         try review("Zinnia care", matching: 1, extra: 20)
         confirm(saved: 20, skipped: 1)
+        XCTAssertTrue(text("24 tasks", in: app).waitForExistence(timeout: 60))
         try review("Zinnia care", matching: 1)
         app.radioButtons["Update"].click()
         confirm(saved: 1, skipped: 0)

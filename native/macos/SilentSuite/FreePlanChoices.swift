@@ -12,12 +12,8 @@ struct FreePlanChoices: View {
 
     @FocusState private var focused: Control?
     @State private var restoreFocus: Control?
-    // AppKit can resign a disabled popup without clearing SwiftUI's focus binding.
-    // Only return to the same mounted control, never a popup from another window.
-    private final class Popup {
-        weak var button: NSPopUpButton?
-    }
-    @State private var popup = Popup()
+    @Namespace private var choices
+    @Environment(\.resetFocus) private var resetFocus
 
     private var language: AppLanguage { state.language }
 
@@ -79,8 +75,9 @@ struct FreePlanChoices: View {
                     .disabled(account.readFailed || !account.canChoose(snapshot, model, state))
             }
         }
+        .focusScope(choices)
         .onChange(of: account.readFailed && !account.loading) { _, failed in
-            if failed { restoreFocus = nil; popup.button = nil }
+            if failed { restoreFocus = nil }
         }
         .task(id: readyID) {
             // The window is disabled during a write. Wait for the refreshed controls
@@ -95,7 +92,6 @@ struct FreePlanChoices: View {
             defer {
                 if !Task.isCancelled, restoreFocus == target {
                     restoreFocus = nil
-                    popup.button = nil
                 }
             }
             switch target {
@@ -108,23 +104,17 @@ struct FreePlanChoices: View {
                       let row = rows.first(where: { $0.id == id }),
                       row.selected || rows.count(where: \.selected) < 10 else { return }
             }
-            focused = target
-            // AppKit may still be resigning the previous, disabled menu control.
+            // The popup gives up first responder when disabled. Reset the
+            // mounted scope, even when SwiftUI still reports the old focus.
+            resetFocus(in: choices)
             await KeyUse.afterViewUpdate()
             guard !Task.isCancelled, snapshot.id == readyID, restoreFocus == target else { return }
-            if case .list = target, let button = popup.button, button.isEnabled,
-               let window = button.window, window.isKeyWindow, window.firstResponder !== button,
-               focused == nil || focused == target {
-                window.makeFirstResponder(button)
-            }
             if focused == nil { focused = target }
         }
     }
 
     private func choose(_ change: SettingsAccount.Change, from snapshot: SettingsAccount.Choices, control: Control) {
-        let sender = NSApp.keyWindow?.firstResponder as? NSPopUpButton
         guard account.choose(change, from: snapshot, model: model, state: state) else { return }
-        popup.button = sender
         // A menu takes keyboard focus away from its picker before calling the setter.
         restoreFocus = control
         focused = nil
@@ -218,6 +208,7 @@ struct FreePlanChoices: View {
             .pickerStyle(.menu)
             .controlSize(.large)
             .focused($focused, equals: .list(group.id))
+            .prefersDefaultFocus(restoreFocus == .list(group.id), in: choices)
             .frame(minWidth: 0, maxWidth: .infinity, minHeight: 40)
             .contentShape(.rect)
             .overlay {
@@ -259,6 +250,7 @@ struct FreePlanChoices: View {
                         }
                         .toggleStyle(WebCheckbox())
                         .focused($focused, equals: .note(note.id))
+                        .prefersDefaultFocus(restoreFocus == .note(note.id), in: choices)
                         .accessibilityIdentifier("free-note-\(index)")
                         .disabled(!note.selected && selected.count >= 10)
                     }
