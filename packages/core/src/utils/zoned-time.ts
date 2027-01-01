@@ -39,12 +39,21 @@ export function isKnownTimeZone(timeZone: string): boolean {
   }
 }
 
+/** Read the wall-clock fields without passing the year through Date.UTC (which remaps years 0–99). */
+export function partsInZone(date: Date, timeZone: string) {
+  const parts = formatterFor(timeZone).formatToParts(date);
+  const p = (type: string) => parseInt(parts.find((x) => x.type === type)?.value ?? '0', 10);
+  const hour = p('hour');
+  return {
+    year: p('year'), month: p('month'), day: p('day'),
+    hour: hour === 24 ? 0 : hour, minute: p('minute'), second: p('second'),
+  };
+}
+
 /** Wall clock of instant `utcMs` in `timeZone`, as `Date.UTC(fields)` ms. Throws for unknown zones. */
 export function wallTimeInZone(timeZone: string, utcMs: number): number {
-  const parts = formatterFor(timeZone).formatToParts(new Date(utcMs));
-  const p = (type: string) => parseInt(parts.find((x) => x.type === type)?.value ?? '0', 10);
-  const hour = p('hour') === 24 ? 0 : p('hour'); // Intl midnight edge case
-  return Date.UTC(p('year'), p('month') - 1, p('day'), hour, p('minute'), p('second'));
+  const { year, month, day, hour, minute, second } = partsInZone(new Date(utcMs), timeZone);
+  return Date.UTC(year, month - 1, day, hour, minute, second);
 }
 
 /** Offset of `timeZone` from UTC at `utcMs`, in ms. Throws for zones Intl does not know. */
