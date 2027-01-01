@@ -376,6 +376,19 @@
     "offline": "Sei offline. Riconnettiti per caricare questo elenco.",
     "retry": "Riprova"
   },
+  "FirstCalendar": {
+    "title": "Importa il tuo calendario",
+    "phone": "Sul tuo telefono Android",
+    "computer": "Su questo computer",
+    "other": "Altra app",
+    "ics": "File (.ics)",
+    "create": "Crea un calendario",
+    "ready": "Il calendario è pronto",
+    "add": "Aggiungi un evento",
+    "google": "SilentSuite non può restare collegato a Google. Gli eventi vengono copiati una sola volta.",
+    "scan": "Scansiona il codice e installa SilentSuite. Accedi con lo stesso account e aggiungi un evento al calendario SilentSuite.",
+    "waiting": "In attesa del primo evento…"
+  },
   "ImportGuide": {
     "clearOrDelete": "Svuota o elimina elenchi",
     "clearOrDeleteHint": "Svuota un calendario, un elenco o una rubrica, oppure elimina le raccolte aggiuntive con tutto il loro contenuto.",

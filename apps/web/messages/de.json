@@ -376,6 +376,19 @@
     "offline": "Du bist offline. Stelle die Verbindung wieder her, um diese Liste zu laden.",
     "retry": "Erneut versuchen"
   },
+  "FirstCalendar": {
+    "title": "Deinen Kalender mitnehmen",
+    "phone": "Auf deinem Android-Smartphone",
+    "computer": "Auf diesem Computer",
+    "other": "Andere App",
+    "ics": "Datei (.ics)",
+    "create": "Neuen Kalender anlegen",
+    "ready": "Dein Kalender ist bereit",
+    "add": "Termin hinzufügen",
+    "google": "SilentSuite kann nicht dauerhaft mit Google verbunden bleiben. Deine Termine werden einmal kopiert.",
+    "scan": "Scanne den Code und installiere SilentSuite. Melde dich mit demselben Konto an und erstelle einen Termin in deinem SilentSuite-Kalender.",
+    "waiting": "Warten auf deinen ersten Termin…"
+  },
   "ImportGuide": {
     "clearOrDelete": "Listen leeren oder löschen",
     "clearOrDeleteHint": "Leere einen Kalender, eine Liste oder ein Adressbuch, oder lösche zusätzliche Sammlungen mit allem, was darin ist.",

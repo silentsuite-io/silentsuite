@@ -12,6 +12,7 @@ import { isSelfHosted } from '@/app/lib/self-hosted'
 import { isIOSStore } from '@/app/lib/ios-store'
 import type { GuideStep } from './import-guide'
 
+const FirstCalendar = lazy(() => import('./first-calendar'))
 const Guide = lazy(() => import('./import-guide').then(({ ImportGuide }) => ({ default: ImportGuide })))
 type Props = { manual?: boolean; children: ReactNode }
 
@@ -67,7 +68,8 @@ function Entry({ owner, manual, children }: Props & { owner: string }) {
   if (step) return (
     <div className="h-full min-h-0 overflow-y-auto p-3 md:p-6">
       <Suspense fallback={<p role="status">{t('title')}</p>}>
-        <Guide key={step} initial={step} onExit={status => { saveGuide(owner, status); setStep(null) }} />
+        {!manual ? <FirstCalendar close={() => { saveGuide(owner, 'closed'); setStep(null) }} /> :
+        <Guide key={step} initial={step} onExit={status => { saveGuide(owner, status); setStep(null) }} />}
       </Suspense>
     </div>
   )
