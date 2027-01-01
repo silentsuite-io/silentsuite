@@ -1071,6 +1071,7 @@
     "timesInWithDevice": "Orari in {zone}, questo dispositivo: {device}"
   },
   "PrivateLinks": {
+    "unreadableChanges": "Impossibile leggere le modifiche ai collegamenti non sincronizzate. Prova a ricaricare i collegamenti. In Impostazioni → Sperimentali puoi eliminare tutte le modifiche ai collegamenti non sincronizzate.",
     "link": "Collega",
     "links": "Collegamenti",
     "timeline": "Cronologia",

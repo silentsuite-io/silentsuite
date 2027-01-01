@@ -7,6 +7,8 @@ export interface Change { pair: Pair; active: boolean; legacy: boolean }
 export interface Move { domain: string; source: Ref; destination: Ref }
 export interface LinkCopy { moves: Move[]; pairs: readonly Pair[]; pending: Change[] }
 
+export class UnreadableLinkChanges extends Error {}
+
 const key = { collectionType: 'preferences', itemUid: 'private-links-v1' } as const
 const snapshot = 'private-link-snapshot'
 
@@ -48,6 +50,7 @@ export async function withLinkCopy<T>(
       for (const record of records) {
         const result = await openQueuePayload(record.sealed, name, epoch)
         // A newer write must never bypass earlier intent we could replay later.
+        if (record.type === 'private-links' && result.kind === 'unreadable') throw new UnreadableLinkChanges()
         if (record.type !== 'private-links' || result.kind !== 'opened' || !current()) throw new Error('Unavailable link changes')
         const payload: LinkCopy = JSON.parse(result.plaintext)
         for (const change of payload.pending) {

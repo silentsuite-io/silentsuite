@@ -1071,6 +1071,7 @@
     "timesInWithDevice": "Zeiten in {zone}, dieses Gerät: {device}"
   },
   "PrivateLinks": {
+    "unreadableChanges": "Nicht synchronisierte Linkänderungen konnten nicht gelesen werden. Lade die Verknüpfungen erneut. Unter Einstellungen → Experimentell kannst du alle nicht synchronisierten Linkänderungen verwerfen.",
     "link": "Verknüpfen",
     "links": "Verknüpfungen",
     "timeline": "Verlauf",

@@ -1071,6 +1071,7 @@
     "timesInWithDevice": "Times in {zone}, this device: {device}"
   },
   "PrivateLinks": {
+    "unreadableChanges": "Couldn’t read unsynced link changes. Try reloading links. You can discard all unsynced link changes in Settings → Experimental.",
     "link": "Link",
     "links": "Links",
     "timeline": "Timeline",
