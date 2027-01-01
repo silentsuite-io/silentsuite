@@ -18,7 +18,6 @@ import android.provider.ContactsContract.RawContacts
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
-import at.bitfire.vcard4android.AndroidContact
 import at.bitfire.vcard4android.Contact
 import com.etebase.client.Collection
 import io.silentsuite.sync.AccountSettings
@@ -31,6 +30,14 @@ import io.silentsuite.sync.resource.LocalAddress
 import io.silentsuite.sync.resource.LocalAddressBook
 import io.silentsuite.sync.resource.LocalContact
 import io.silentsuite.sync.resource.LocalGroup
+import io.silentsuite.sync.ui.etebase.CollectionLifecycleIdentity
+import io.silentsuite.sync.ui.importlocal.DuplicateChoice
+import io.silentsuite.sync.ui.importlocal.GuideFileAccess
+import io.silentsuite.sync.ui.importlocal.GuideImport
+import io.silentsuite.sync.ui.importlocal.ImportResult
+import io.silentsuite.sync.ui.importlocal.importFileEntries
+import io.silentsuite.sync.ui.importlocal.importGeneration
+import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -78,7 +85,101 @@ class RustContactSyncRuntimeTest {
         }
     }
 
+    private fun twoBooksConvergeAfterConcurrentChanges() {
+        val shared = fixture.newCollection(Constants.ETEBASE_TYPE_ADDRESS_BOOK)
+        // The group page comes before its member. Both devices must keep all links.
+        fixture.add(shared, group("G", "Member"), group("H", "Member"), group("I"), group("J"),
+            card("A", "CATEGORIES:Home"), card("B"), card("C"), card("D"), card("Member"))
+        val first = Side(false, shared)
+        val second = Side(true, shared)
+        fake.itemPageSize = 2
+        first.sync()
+        second.sync()
+        first.edit("A") { note = "First A" }
+        first.remove("B")
+        first.edit("C") { note = "First C" }
+        first.remove("D")
+        first.renameGroup("G", "First G")
+        first.removeGroup("H")
+        first.renameGroup("I", "First I")
+        first.removeGroup("J")
+        second.edit("A") { note = "Second A" }
+        second.edit("B") { note = "Second B" }
+        second.remove("C")
+        second.remove("D")
+        second.renameGroup("G", "Second G")
+        second.renameGroup("H", "Second H")
+        second.removeGroup("I")
+        second.removeGroup("J")
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, first.sync().outcome)
+        assertEquals(SyncManager.ProviderOutcome.FAILURE, second.sync().outcome)
+        second.rust = false
+        first.rust = true
+        // Complete the replay before sending groups whose membership was staged.
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, second.sync().outcome)
+        val expected = listOf("A", "A (conflict copy)", "B (conflict copy)", "C", "First G", "First I",
+            "Member", "Second G (conflict copy)", "Second H (conflict copy)")
+        for (side in listOf(second, first, second, first)) {
+            val result = side.sync()
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, result.outcome)
+            assertEquals(expected, result.names)
+            assertEquals(expected, result.rows.map { name(it.text) }.sorted())
+            assertTrue("NOTE:First A" in result.card("A"))
+            assertTrue("NOTE:Second A" in result.card("A (conflict copy)"))
+            assertTrue("CATEGORIES:Home" in result.card("A (conflict copy)"))
+            assertTrue("NOTE:Second B" in result.card("B (conflict copy)"))
+            for (group in listOf("First G", "Second G (conflict copy)", "Second H (conflict copy)")) {
+                assertEquals(listOf("MEMBER:Member"), result.members(group))
+                assertTrue("MEMBER:Member" in result.rows.single { name(it.text) == group }.text)
+            }
+            assertTrue(result.rows.none { it.pending || it.deleted })
+        }
+        assertTrue(second.sync().sent.isEmpty())
+    }
+
+    private fun restoredMembersSurvivePendingGroupRenames() {
+        for (deleted in listOf(false, true)) {
+            val sides = pair(card("Ada"), card("Grace"), group("Team", "Ada", "Grace"), group("Other", "Ada", "Grace"))
+            for (side in sides.toList()) {
+                assertEquals(SyncManager.ProviderOutcome.SUCCESS, side.sync().outcome)
+                if (deleted) side.remove("Ada") else side.edit("Ada") { note = "Phone" }
+                side.renameGroup("Team", "Phone team")
+                side.changeOnServer("Ada") { card("Ada", "NOTE:Remote") }
+                side.changeOnServer("Team") { it.replace("FN:Team", "FN:Remote team") }
+                assertEquals(SyncManager.ProviderOutcome.FAILURE, side.sync().outcome)
+
+                // This rename has no conflict of its own. Never send a partial member list.
+                side.renameGroup("Other", "Just renamed")
+                fixture.add(side.remote, card("Later"))
+                val restored = side.sync()
+                assertTrue(restored.rows.any { "NOTE:Remote" in it.text })
+                assertTrue(restored.rows.any { name(it.text) == "Later" })
+                assertTrue("MEMBER:Ada" in restored.members(if ("Other" in restored.names) "Other" else "Just renamed"))
+                side.sync() // Resolve the group once staged members have been merged.
+                val sent = side.sync()
+                assertEquals(SyncManager.ProviderOutcome.SUCCESS, sent.outcome)
+                val result = side.sync()
+                assertEquals(SyncManager.ProviderOutcome.SUCCESS, result.outcome)
+                assertTrue(result.sent.isEmpty())
+                val expected = listOf("Ada", "Grace", "Just renamed", "Later",
+                    "Phone team (conflict copy)", "Remote team")
+                assertEquals(if (deleted) expected else (expected + "Ada (conflict copy)").sorted(), result.names)
+                assertEquals(result.names, result.rows.map { name(it.text) }.sorted())
+                if (!deleted) assertTrue("NOTE:Phone" in result.card("Ada (conflict copy)"))
+                for (group in listOf("Remote team", "Phone team (conflict copy)", "Just renamed")) {
+                    val members = result.members(group)
+                    assertTrue(group, "MEMBER:Ada" in members && "MEMBER:Grace" in members)
+                    assertEquals(group, members, result.rows.single { name(it.text) == group }.text.lines()
+                        .filter { it.startsWith("MEMBER:") })
+                }
+            }
+        }
+    }
+
     @Test fun contactsLabelsAndGroupsTravelBothWaysTheSame() {
+        restoredMembersSurvivePendingGroupRenames()
+        aRestoredContactRejoinsUnchangedGroups()
+        twoBooksConvergeAfterConcurrentChanges()
         fake.itemPageSize = 3
         val (kotlin, rust) = pair(card("Ada", "CATEGORIES:Home,Work", "TEL;TYPE=cell:+15550100"), card("Grace"),
             card("Removed"), card("Removed elsewhere"), group("Team", "Ada", "Grace"))
@@ -91,6 +192,7 @@ class RustContactSyncRuntimeTest {
 
         for (side in listOf(kotlin, rust)) {
             side.renameGroup("Work", "Office")
+            side.checkRetainedLabel()
             side.leave("Grace", "Team")
             side.insert("New", "Home")
             side.join("New", "Team")
@@ -219,21 +321,40 @@ class RustContactSyncRuntimeTest {
             it.join("Edited", "Team")
             it.leave("Edited", "Other")
         }
-        assertEquals(SyncManager.ProviderOutcome.SUCCESS, kept.outcome)
-        assertTrue(kept.completed)
+        assertEquals(SyncManager.ProviderOutcome.FAILURE, kept.outcome)
+        assertFalse(kept.completed)
         assertEquals(emptyList<Int>(), kept.sent)
         val next = both(kotlin, rust)
         assertEquals(SyncManager.ProviderOutcome.SUCCESS, next.outcome)
         assertTrue("NOTE:Meanwhile" in next.card("Edited"))
-        assertTrue("NOTE:Still wanted" in next.card("Edited and gone"))
-        assertEquals(listOf("MEMBER:Edited", "MEMBER:Untouched"), next.members("Team"))
+        assertFalse("Edited and gone" in next.names)
+        assertTrue("NOTE:Still wanted" in next.card("Edited and gone (conflict copy)"))
         assertTrue("NOTE:From the server" in next.card("Team"))
-        assertEquals(emptyList<String>(), next.members("Other"))
-        assertTrue(next.rows.none { it.pending })
+        // Group changes wait until the replay has restored membership baselines.
+        assertTrue("MEMBER:Edited" in next.rows.single { name(it.text) == "Team" }.text)
+        assertFalse("MEMBER:Edited" in next.rows.single { name(it.text) == "Other" }.text)
     }
 
     /** Rust learns with each page which contacts have changes on the phone. These changes come after that. */
     @Test fun editsAfterThePageWasReadAreKept() {
+        val removed = pair(card("Before"))
+        both(removed.first, removed.second)
+        for (side in removed.toList()) {
+            side.changeOnServer("Before") { it.replace("FN:Before", "FN:Other device") }
+            val stopped = fixture.atLog("Updating local address book resource", 1, {
+                side.remove("Before")
+            }) { side.sync() }
+            assertEquals(SyncManager.ProviderOutcome.FAILURE, stopped.outcome)
+            assertTrue(stopped.rows.single().deleted)
+            // The first conditional deletion establishes the conflict. Only the
+            // confirmed edit on the other device can restore the deleted original.
+            assertEquals(SyncManager.ProviderOutcome.FAILURE, side.sync().outcome)
+            val restored = side.sync()
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, restored.outcome)
+            assertEquals(listOf("Other device"), restored.names)
+            assertFalse(restored.rows.single().deleted)
+        }
+
         val (kotlin, rust) = pair(card("First"), card("Edited"), card("Edited and gone"))
         both(kotlin, rust)
         for (side in listOf(kotlin, rust)) {
@@ -249,13 +370,15 @@ class RustContactSyncRuntimeTest {
             }) { side.sync() }
         }
         assertEquals(kept[0], kept[1])
-        assertEquals(SyncManager.ProviderOutcome.SUCCESS, kept[0].outcome)
+        assertEquals(SyncManager.ProviderOutcome.FAILURE, kept[0].outcome)
         assertEquals(listOf("Edited", "Edited and gone"), kept[0].rows.filter { it.pending }.map { name(it.text) }.sorted())
         val next = both(kotlin, rust)
         assertTrue("NOTE:From the server" in next.card("First"))
-        assertTrue("NOTE:Meanwhile" in next.card("Edited"))
-        assertTrue("NOTE:Still wanted" in next.card("Edited and gone"))
-        assertTrue(next.rows.none { it.pending })
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, next.outcome)
+        assertTrue("NOTE:From the server" in next.card("Edited"))
+        assertFalse("Edited and gone" in next.names)
+        assertTrue("NOTE:Meanwhile" in next.card("Edited (conflict copy)"))
+        assertTrue("NOTE:Still wanted" in next.card("Edited and gone (conflict copy)"))
     }
 
     /** The first side always syncs with Kotlin. The other two switch after every sync, one the other way round. */
@@ -482,6 +605,32 @@ class RustContactSyncRuntimeTest {
         }
     }
 
+    private fun aRestoredContactRejoinsUnchangedGroups() {
+        for (side in pair(card("Ada"), card("Grace"), group("Team", "Ada", "Grace"), group("Other", "Ada")).toList()) {
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, side.sync().outcome)
+            val manager = fixture.items(side.remote)
+            // Keep a live snapshot, as an editor that was offline during deletion would.
+            val original = fake.itemUids(side.remote.uid).map { manager.fetch(it) }.single {
+                name(String(it.content, Charsets.UTF_8)) == "Ada"
+            }
+            side.removeOnServer("Ada")
+            val removed = side.sync()
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, removed.outcome)
+            assertFalse(removed.rows.any { name(it.text) == "Ada" })
+            manager.batch(arrayOf(original.apply { setContent(card("Ada", "NOTE:Back")) }))
+            val restored = side.sync()
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, restored.outcome)
+            assertTrue(restored.rows.any { "NOTE:Back" in it.text })
+            for (group in listOf("Team", "Other")) {
+                val members = restored.rows.single { name(it.text) == group }.text.lines().filter { it.startsWith("MEMBER:") }
+                assertTrue("MEMBER:Ada" in restored.members(group))
+                assertEquals(group, restored.members(group), members)
+            }
+            assertTrue(restored.sent.isEmpty())
+            assertTrue(side.sync().sent.isEmpty())
+        }
+    }
+
     @Test fun aReadOnlyAddressBookGetsTheServersContactsBack() {
         val (kotlin, rust) = pair(card("Changed", "CATEGORIES:Home"), card("Removed"), group("Team", "Changed"))
         val before = both(kotlin, rust)
@@ -500,9 +649,27 @@ class RustContactSyncRuntimeTest {
         fun contacts(result: Result) = result.rows.filterNot { "KIND:group" in it.text }
         assertEquals(contacts(before), contacts(after))
         assertTrue(after.rows.none { it.pending || it.deleted })
+        for (side in listOf(kotlin, rust)) {
+            fake.setAccessLevel(side.remote.uid, 1L)
+            side.changeOnServer("Changed") { "not a vCard" }
+            fake.setAccessLevel(side.remote.uid, 0L)
+            assertEquals(1, side.sync().failed)
+            side.edit("Changed") { note = "Local" }
+            fake.setAccessLevel(side.remote.uid, 1L)
+            side.changeOnServer(null) { card("Changed", "NOTE:Owner") }
+            fake.setAccessLevel(side.remote.uid, 0L)
+            val repaired = side.sync()
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, repaired.outcome)
+            assertTrue(repaired.sent.isEmpty())
+            assertTrue(repaired.rows.any { "NOTE:Owner" in it.text })
+            assertTrue(repaired.rows.none { it.pending || it.deleted })
+        }
     }
 
     @Test fun moreChangesThanOneBatchHoldsAreAllSent() {
+        val existing = pair(card("Ada"), card("Grace"), group("Team", "Grace")).first
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, existing.sync().outcome)
+        existing.checkImportedMemberships()
         val (kotlin, rust) = pair()
         both(kotlin, rust)
         val names = (10..42).map { "Contact $it" }
@@ -540,8 +707,59 @@ class RustContactSyncRuntimeTest {
         assertEquals(filled.rows.size + 1, shown.rows.size)
     }
 
+    private fun aGuardedReplacementCannotYieldHalfway() {
+        val (kotlin, rust) = pair(card("Large", "NOTE:Before"), card("Later"))
+        both(kotlin, rust)
+        val addresses = Array(550) { "EMAIL:address$it@example.invalid" }
+        for (side in listOf(kotlin, rust)) {
+            side.changeOnServer("Large") { card("Large", "NOTE:After", *addresses) }
+            side.changeOnServer("Later") { card("Later", "NOTE:Still moving") }
+        }
+        fake.itemPageSize = 1
+        val partial = both(kotlin, rust)
+        assertTrue("later contact was blocked", partial.rows.any { "NOTE:Still moving" in it.text })
+        val large = partial.rows.single { name(it.text) == "Large" }.text
+        // Providers can have different atomic operation limits. Either all
+        // email rows and the new revision commit, or the old contact survives.
+        if (partial.outcome == SyncManager.ProviderOutcome.SUCCESS) {
+            assertTrue("NOTE:After" in large)
+            assertEquals(addresses.size, large.lines().count { it.startsWith("EMAIL") })
+        } else {
+            assertEquals(SyncManager.ProviderOutcome.FAILURE, partial.outcome)
+            assertEquals(1, partial.failed)
+            assertTrue("NOTE:Before" in large)
+            assertTrue("EMAIL" !in large)
+        }
+        for (side in listOf(kotlin, rust)) side.changeOnServer("Large") { card("Large", "NOTE:Smaller") }
+        val fixed = both(kotlin, rust)
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, fixed.outcome)
+        assertEquals(0, fixed.failed)
+        assertTrue(fixed.rows.any { "NOTE:Smaller" in it.text })
+        assertTrue(both(kotlin, rust).sent.isEmpty())
+    }
+
     /** Times whole first downloads. `-e listingEvents 500` sets the size. See [RustSyncFixture.timedOrder]. */
+    private fun aLargeGroupSurvivesTheFirstDownloadAndNextSync() {
+        val members = Array(230) { "Contact $it" }
+        val book = fixture.newCollection(Constants.ETEBASE_TYPE_ADDRESS_BOOK)
+        fixture.add(book, *members.map { card(it) }.toTypedArray(), group("Team", *members))
+        for (rust in listOf(false, true)) {
+            val side = Side(rust, book)
+            repeat(2) {
+                val result = side.sync()
+                assertEquals(SyncManager.ProviderOutcome.SUCCESS, result.outcome)
+                assertTrue(result.sent.isEmpty())
+                val team = result.rows.single { name(it.text) == "Team" }
+                assertFalse(team.pending)
+                assertEquals(members.map { "MEMBER:$it" }.sorted(),
+                    team.text.lines().filter { it.startsWith("MEMBER:") })
+            }
+        }
+    }
+
     @Test fun aLargeAddressBookMatchesAndReportsItsTimes() {
+        aLargeGroupSurvivesTheFirstDownloadAndNextSync()
+        aGuardedReplacementCannotYieldHalfway()
         val count = InstrumentationRegistry.getArguments().getString("listingEvents")?.toInt() ?: 60
         val remote = fixture.newCollection(Constants.ETEBASE_TYPE_ADDRESS_BOOK)
         fixture.add(remote, *Array(count) { card("Contact $it", "TEL;TYPE=cell:+1555$it", "CATEGORIES:Label ${it % 5}") })
@@ -575,7 +793,7 @@ class RustContactSyncRuntimeTest {
         private val settings = AccountSettings(context, account)
         private val cache = EtebaseLocalCache.getInstance(context, account.name)
         private val book: LocalAddressBook
-        val batchPath = Regex(Regex.escape("collection/${remote.uid}/item/batch/"))
+        val batchPath = Regex(Regex.escape("collection/${remote.uid}/item/transaction/"))
         val listingPath = Regex(Regex.escape("collection/${remote.uid}/item/"))
         var lastMs = 0L
             private set
@@ -667,6 +885,43 @@ class RustContactSyncRuntimeTest {
             }))
         }
 
+        fun checkImportedMemberships() = runBlocking {
+            val generation = checkNotNull(AccountManager.get(context).getUserData(account, AccountSettings.KEY_CREATION_ID))
+            val identity = CollectionLifecycleIdentity.existing(account, generation, remote.uid, Constants.ETEBASE_TYPE_ADDRESS_BOOK)
+            val target = GuideImport.Target(remote.uid, "Personal", checkNotNull(book.importGeneration(context)), false)
+            suspend fun importCards(text: String, choice: DuplicateChoice) = text.byteInputStream().reader().use {
+                importFileEntries(context, identity, null, it, ImportResult(), { choice }, { _, _ -> },
+                    guide = GuideFileAccess(target, { true }, { true }))
+            }
+            val grace = id("Grace")
+            val originalGroup = groupId("Team")
+            val missing = group("Team", "Ada", "Missing")
+            for (choice in listOf(DuplicateChoice.UPDATE, DuplicateChoice.COPY)) {
+                val refused = importCards(missing, choice)
+                assertEquals(1L, refused.failed)
+                assertFalse(refused.changed)
+                assertEquals(listOf(grace), book.findGroupById(originalGroup).getMembers())
+            }
+            val incomplete = importCards(group("New", "Ada", "Missing"), DuplicateChoice.SKIP)
+            assertEquals(1L, incomplete.failed)
+            assertFalse(incomplete.changed)
+            val copied = importCards(group("Team", "Ada") + card("Ada", "NOTE:New member"), DuplicateChoice.COPY)
+            assertEquals(2L, copied.added)
+            val member = book.findAllContacts().single { it.contact?.note == "New member" }
+            val copy = book.findAll().filterIsInstance<LocalGroup>().single { it.id != originalGroup }
+            assertEquals(listOf(checkNotNull(member.id)), copy.getMembers())
+            assertEquals(listOf(grace), book.findGroupById(originalGroup).getMembers())
+        }
+
+        fun checkRetainedLabel() {
+            try {
+                assertTrue(book.hasPendingLabelEdits())
+                assertTrue(book.keepUnsentChanges(context))
+            } finally {
+                cancelUnsentChanges(context)
+            }
+        }
+
         fun checkPendingRepair(title: String) {
             val group = book.findGroupById(groupId(title))
             group.stagePendingMembers(Contact())
@@ -723,12 +978,14 @@ class RustContactSyncRuntimeTest {
         }
 
         /** As a contact from before labels were stored, whose revision is no longer in the cache. */
-        fun forgetLabels(name: String) = assertEquals(1, provider.update(
-            book.syncAdapterURI(ContentUris.withAppendedId(RawContacts.CONTENT_URI, id(name))),
-            ContentValues().apply {
-                putNull(LocalContact.COLUMN_CATEGORIES)
-                put(AndroidContact.COLUMN_ETAG, "older")
-            }, null, null))
+        fun forgetLabels(name: String) {
+            // Evict the cache without inventing a different applied revision on the phone.
+            val uid = requireNotNull(find(name).fileName)
+            synchronized(cache) { cache.itemUnset(fixture.items(remote), remote.uid, uid) }
+            assertEquals(1, provider.update(
+                book.syncAdapterURI(ContentUris.withAppendedId(RawContacts.CONTENT_URI, id(name))),
+                ContentValues().apply { putNull(LocalContact.COLUMN_CATEGORIES) }, null, null))
+        }
     }
 
     private fun pair(vararg contents: String): Pair<Side, Side> {

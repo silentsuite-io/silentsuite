@@ -150,6 +150,7 @@ constructor(protected val context: Context, protected val account: Account, prot
         private set
 
     private var localDeleted: List<T> = emptyList()
+    private lateinit var conditional: ConditionalUploads
     private var uploads = UploadRun()
     private val replayUploads = HashMap<String, String>()
     private lateinit var uploaded: CalendarUploadReport<Pair<Item, UploadedChange>>
@@ -192,7 +193,15 @@ constructor(protected val context: Context, protected val account: Account, prot
 
     enum class ProviderOutcome { SUCCESS, SKIPPED, FAILURE, CANCELLED }
 
+    protected open val uploadGeneration: String? get() = accountCreationId
+
+    protected open fun uploadDestinationCurrent() = true
+
     fun performSync(): ProviderOutcome {
+        val owner = SyncRunGuard(context, account, accountCreationId, ::uploadDestinationCurrent)
+        conditional = ConditionalUploads(etebaseLocalCache, itemMgr, cachedCollection.col.uid, uploadGeneration, owner) {
+            localCollection!!.findByFilename(it)
+        }
         uploads = UploadRun()
         replayUploads.clear()
         uploaded = CalendarUploadReport(serviceType)
@@ -225,7 +234,18 @@ constructor(protected val context: Context, protected val account: Account, prot
             blocked = synchronized(etebaseLocalCache) { etebaseLocalCache.failedItems(cachedCollection.col.uid) }
             unresolved.clear()
             unresolved.addAll(blocked)
-            val rebuild = replayFromStart(sharedToken)
+            if (!discardsLocalChanges()) {
+                conditional.recover({ localCollection!!.findDeleted() }) { item ->
+                    synchronized(etebaseLocalCache) { cacheUpload(item) }
+                    uploaded.record {
+                        item to UploadedChange(item.uid, if (item.isDeleted) null else item.contentString, UploadBase.Unknown)
+                    }
+                }
+                uploaded.complete().takeIf { it.isNotEmpty() }?.let { afterUpload(it) }
+                uploaded = CalendarUploadReport(serviceType)
+                resolveConflicts()
+            }
+            val rebuild = replayFromStart(sharedToken) || conditional.needsReplay
             firstDownload = sharedToken == null || rebuild
             retryOnly = retryingItems && !rebuild
             replaying = rebuild || retryingItems
@@ -281,7 +301,7 @@ constructor(protected val context: Context, protected val account: Account, prot
 
                 SystemSyncPolicy.checkRun()
                 stoken = itemList.stoken
-                if (stoken != null && unresolved.isEmpty() && !retryingItems) {
+                if (stoken != null && conditional.held.isEmpty() && unresolved.isEmpty() && !retryingItems) {
                     synchronized(etebaseLocalCache) {
                         etebaseLocalCache.collectionSaveStoken(cachedCollection.col.uid, stoken)
                     }
@@ -302,6 +322,7 @@ constructor(protected val context: Context, protected val account: Account, prot
                 return failUnresolved(unresolved.size)
             }
             postProcess()
+            conditional.requireResolved()
             SystemSyncPolicy.checkRun()
             if (Thread.interrupted())
                 throw InterruptedException()
@@ -329,6 +350,15 @@ constructor(protected val context: Context, protected val account: Account, prot
             notificationManager.setThrowable(e, authority)
             notificationManager.setAccount(account, accountCreationId)
             notificationManager.notify(syncErrorTitle, context.getString(syncPhase))
+            return ProviderOutcome.FAILURE
+        } catch (_: PendingConflict) {
+            // Android retries soft errors. Count the skipped rows separately so
+            // the dashboard does not mistake a local hold for a network outage.
+            syncResult.stats.numSkippedEntries += conditional.held.size.coerceAtLeast(1).toLong()
+            syncResult.stats.numIoExceptions++
+            // SyncResult takes seconds since the epoch, not a duration.
+            syncResult.delayUntil = maxOf(syncResult.delayUntil,
+                System.currentTimeMillis() / 1000 + Constants.DEFAULT_RETRY_DELAY)
             return ProviderOutcome.FAILURE
         } catch (e: IOException) {
             Logger.log.log(Level.WARNING, "I/O exception during sync, trying again later", e)
@@ -393,6 +423,7 @@ constructor(protected val context: Context, protected val account: Account, prot
     }
 
     private fun finished(): ProviderOutcome {
+        conditional.finishReplay()
         if (numDiscarded > 0) {
             notifyDiscardedChange()
         }
@@ -404,6 +435,9 @@ constructor(protected val context: Context, protected val account: Account, prot
 
     /** What [performSync]'s loops read and write, for [RustSync]. It keeps no state of its own. */
     internal inner class RemoteSync(val sharedToken: String?, val rebuild: Boolean) {
+        val writes get() = conditional
+        fun dirty(limit: Int) = eligibleDirty(limit, emptySet())
+        fun deleted() = eligibleDeleted()
         val manager get() = this@SyncManager
         val local get() = localCollection!!
         val items get() = itemMgr
@@ -421,28 +455,35 @@ constructor(protected val context: Context, protected val account: Account, prot
         }
 
         fun fetch(stoken: String?): ItemListResponse = itemMgr.list(FetchOptions().stoken(stoken))
-        fun hasPendingChange(item: Item) = hasLocalChange(item)
+        fun hasPendingChange(item: Item) = pendingAfterDeletionRepair(item).also {
+            // Rust can skip a pending tombstone without asking us to apply it.
+            if (it && item.isDeleted) protectPending(item)
+        }
         fun persistUpload(item: Item) = synchronized(etebaseLocalCache) { cacheUpload(item) }
 
         /** False for an item that cannot be stored. */
         fun apply(item: Item) = applyRemoteItem(item)
 
-        /** Cache [item] as the base of the local change's upload, without touching the row. */
-        fun keepLocalChange(item: Item) = persistItem(item)
+        fun keepLocalChange(item: Item) {
+            protectPending(item)
+        }
 
         fun markFailed(uid: String, failed: Boolean) = synchronized(etebaseLocalCache) {
             etebaseLocalCache.markFailed(cachedCollection.col.uid, uid, failed)
         }
 
         fun saveToken(token: String) = synchronized(etebaseLocalCache) {
-            etebaseLocalCache.collectionSaveStoken(cachedCollection.col.uid, token)
+            if (conditional.held.isEmpty()) etebaseLocalCache.collectionSaveStoken(cachedCollection.col.uid, token)
         }
 
         fun discarded(count: Int) {
             numDiscarded += count
         }
 
-        fun postProcess() = this@SyncManager.postProcess()
+        fun postProcess() {
+            this@SyncManager.postProcess()
+            conditional.requireResolved()
+        }
         fun complete(token: String?) = onListingCompleted(token)
     }
 
@@ -492,6 +533,37 @@ constructor(protected val context: Context, protected val account: Account, prot
     }
 
     protected abstract fun processItem(item: Item)
+
+    protected open fun conflictDestinationCurrent() = true
+
+    protected open fun validConflict(item: Item, row: LocalResource<*>): Boolean = false
+
+    private fun resolveConflicts() {
+        if (conditional.held.isEmpty() || !conflictDestinationCurrent()) return
+        val deleted = localCollection!!.findDeleted().mapNotNull { it.fileName }.toSet()
+        // Restore contacts first. A group can reference a contact on a later page.
+        val pending = conditional.held.sortedBy { localCollection!!.findByFilename(it) is LocalGroup }
+        for (uid in pending) {
+            if (uid in blocked || !conflictDestinationCurrent()) continue
+            SystemSyncPolicy.checkRun()
+            try {
+                conditional.resolve(uid, uid in deleted, { item, row ->
+                    conflictDestinationCurrent() && hasLocalChange(item) && validConflict(item, row)
+                }, ::reserveCreate) { item ->
+                    if (!conflictDestinationCurrent()) throw PendingConflict()
+                    processItem(item)
+                }
+            } catch (_: at.bitfire.ical4android.ProviderRowTooLargeException) {
+                // Keep the detached plan for a smaller revision without stopping later pages.
+            } catch (_: at.bitfire.vcard4android.ProviderRowTooLargeException) {
+                // The same provider limit applies to contacts.
+            } catch (_: InvalidRemoteItem) {
+                // A broken original cannot replace a readable phone edit.
+            } catch (_: PendingConflict) {
+                // A later edit invalidated the provider guard.
+            }
+        }
+    }
 
     private fun persistItem(item: Item) {
         synchronized(etebaseLocalCache) {
@@ -544,12 +616,11 @@ constructor(protected val context: Context, protected val account: Account, prot
                 continue
 
             if (item.isDeleted && item.uid in blocked) {
-                // Only writable address books can detach the phone edit before applying a deletion.
+                // Address books handle the edit when applying the deletion.
                 if ((serviceType != CollectionInfo.Type.ADDRESS_BOOK || discardsLocalChanges()) &&
-                    hasLocalChange(item)) continue
-            } else if (keepsLocalChange(item)) {
+                    pendingAfterDeletionRepair(item)) continue
+            } else if (item.isDeleted && (protectPending(item) || keepsLocalChange(item))) {
                 // Neither applied nor cached: the cached copy stays the base of the local change's upload.
-                Logger.log.info("Keeping a local change over a server deletion for the next upload")
                 continue
             }
             if (!applyRemoteItem(item)) {
@@ -562,8 +633,24 @@ constructor(protected val context: Context, protected val account: Account, prot
         }
     }
 
+    /** Pending edits keep their applied revision. A different listing cannot advance the cursor. */
+    private fun protectPending(item: Item): Boolean {
+        // Keep listing later pages even when this UID cannot advance. Neither engine
+        // saves a cursor past the first unresolved change.
+        if (item.uid in conditional.held) return true
+        if (discardsLocalChanges() || retrying(item) || !hasLocalChange(item)) return false
+        val row = localCollection!!.findByFilename(item.uid) ?: throw PendingConflict()
+        if (row.providerRevision() != item.etag || item.isDeleted) {
+            conditional.defer(row)
+            return true
+        }
+        // A replay may need the unchanged contact's labels or group membership baseline.
+        return serviceType != CollectionInfo.Type.ADDRESS_BOOK
+    }
+
     /** Stores and caches [item]. False for an item that cannot be stored; other failures throw. */
     private fun applyRemoteItem(item: Item): Boolean {
+        if (protectPending(item)) return true
         try {
             processItem(item)
         } catch (e: Exception) {
@@ -571,9 +658,22 @@ constructor(protected val context: Context, protected val account: Account, prot
                 e !is at.bitfire.vcard4android.ProviderRowTooLargeException) throw e
             return false
         }
-        persistItem(item)
+        if (!protectPending(item)) persistItem(item)
         return true
     }
+
+    // Both listing engines skip a failed calendar tombstone while its original
+    // still has a pending edit. Preserve that edit before the skip decision.
+    private fun pendingAfterDeletionRepair(item: Item): Boolean {
+        if (item.isDeleted && retrying(item)) {
+            // A read-only edit has no upload base to protect. Apply the owner's deletion.
+            if (discardsLocalChanges() && item.verify()) return false
+            if (!discardsLocalChanges() && item.uid !in conditional.held) prepareFailedDeletion(item)
+        }
+        return hasLocalChange(item)
+    }
+
+    protected open fun prepareFailedDeletion(item: Item) {}
 
     protected open fun hasLocalChange(item: Item): Boolean = false
 
@@ -599,6 +699,7 @@ constructor(protected val context: Context, protected val account: Account, prot
 
     private fun cacheUpload(item: Item) {
         etebaseLocalCache.itemSet(itemMgr, cachedCollection.col.uid, item)
+        Logger.log.info("Cached confirmed upload")
         if (replaying && serviceType != CollectionInfo.Type.ADDRESS_BOOK && !item.isDeleted)
             replayUploads[item.uid] = item.etag
     }
@@ -609,13 +710,14 @@ constructor(protected val context: Context, protected val account: Account, prot
         if (chunk.isEmpty())
             return
         SystemSyncPolicy.checkRun()
-        itemMgr.batch(chunk.map { it.item }.toTypedArray())
+        conditional.send(chunk.map { it.item })
+        val confirmed = chunk.filterNot { it.item.uid in conditional.held }
         // Finish bookkeeping for the batch already admitted, including confirmed deletions.
         // Pausing waits for this adapter's lease before returning success.
 
         synchronized(etebaseLocalCache) {
             val colUid = cachedCollection.col.uid
-            for (pushed in chunk) {
+            for (pushed in confirmed) {
                 val item = pushed.item
                 cacheUpload(item)
                 // The confirmed revision is cached, so the pending create can be retired.
@@ -623,9 +725,10 @@ constructor(protected val context: Context, protected val account: Account, prot
             }
         }
 
-        for (pushed in chunk) {
+        for (pushed in confirmed) {
             pushed.delete?.invoke()
             pushed.upload?.let { uploads.record(pushed.item.uid, pushed.item.etag, it) }
+            if (pushed.item.uid !in uploads.deferred) conditional.retire(pushed.item.uid)
             uploaded.record {
                 pushed.item to UploadedChange(pushed.item.uid,
                     if (pushed.item.isDeleted) null else pushed.upload?.content, pushed.base)
@@ -642,21 +745,22 @@ constructor(protected val context: Context, protected val account: Account, prot
     /** The item to upload for [local], and what that upload replaces on the server. */
     private fun prepareLocalItem(colUid: String, local: T): Pair<Item, UploadBase> {
         val fileName = local.fileName
-        val cacheItem = if (fileName != null) etebaseLocalCache.itemGet(itemMgr, colUid, fileName) else null
-        // A new item whose upload was never confirmed: the server may have it or not. Uploading the
-        // same item again (a batch does not check revisions) updates it or creates it, never a second one.
-        val pending = if (cacheItem == null && fileName != null) etebaseLocalCache.pendingCreateLoad(colUid, fileName) else null
+        val cacheItem = fileName?.let(conditional::load)
+        val pending = if (cacheItem == null && fileName != null) synchronized(etebaseLocalCache) {
+            etebaseLocalCache.pendingCreateLoad(colUid, fileName)
+        } else null
         val item: Item
         val base: UploadBase
         if (cacheItem != null) {
             item = cacheItem.item
             base = if (item.isDeleted) UploadBase.None else UploadBase.Content(cacheItem.content)
-            itemUpdateMtime(item)
+            if (!item.isDeleted) itemUpdateMtime(item)
         } else if (pending != null) {
             item = itemMgr.cacheLoad(pending)
             base = UploadBase.Unknown
             itemUpdateMtime(item)
         } else {
+            if (fileName != null) throw PendingConflict()
             base = UploadBase.None
             val uid = local.uuid ?: UUID.randomUUID().toString()
             item = reserveCreate(uid)
@@ -680,49 +784,96 @@ constructor(protected val context: Context, protected val account: Account, prot
         val result = ArrayList<PushItem>(MAX_PUSH)
         val colUid = cachedCollection.col.uid
 
-        synchronized(etebaseLocalCache) {
-            for (local in localDeleted) {
-                SystemSyncPolicy.checkRun()
-                val (item, base) = prepareLocalItem(colUid, local)
+        for (local in localDeleted) {
+            SystemSyncPolicy.checkRun()
+            val (item, base) = prepareLocalItem(colUid, local)
+            if (!item.isDeleted) {
                 item.setContent(local.content)
                 item.delete()
-                result += PushItem(item, upload = null, base = base, delete = { local.delete() })
-
-                if (result.size == MAX_PUSH)
-                    return result
             }
+            result += PushItem(item, upload = null, base = base, delete = { local.deleteConfirmed() })
 
-            for (local in localDirty) {
-                SystemSyncPolicy.checkRun()
-                val (item, base) = prepareLocalItem(colUid, local)
-                val upload = try {
-                    local.captureUpload(item.uid)
-                } catch (e: Exception) {
-                    Logger.log.warning("Failed preparing local ${resourceType(local)} resource")
-                    throw e
-                } ?: continue
-                item.setContent(upload.content)
-                result += PushItem(item, upload, base)
+            if (result.size == MAX_PUSH)
+                return result
+        }
 
-                if (result.size == MAX_PUSH)
-                    return result
-            }
+        for (local in localDirty) {
+            SystemSyncPolicy.checkRun()
+            val (item, base) = prepareLocalItem(colUid, local)
+            if (item.isDeleted) throw PendingConflict()
+            val upload = try {
+                local.captureUpload(item.uid)
+            } catch (e: Exception) {
+                Logger.log.warning("Failed preparing local ${resourceType(local)} resource")
+                throw e
+            } ?: continue
+            conditional.remember(item.uid, upload.claim)
+            item.setContent(upload.content)
+            result += PushItem(item, upload, base)
+
+            if (result.size == MAX_PUSH)
+                return result
         }
 
         return result
     }
 
-    /**
-     */
+    private fun recoverUnsent(row: LocalResource<*>, file: String, revision: String?, deleted: Boolean): Boolean {
+        // Older importers put the logical UID in the filename until the first upload.
+        // LocalGroup.uuid prefers the filename, so read the actual vCard UID here.
+        if (revision == null) {
+            val logical = if (row is LocalGroup) row.contact?.uid else row.uuid
+            if (logical != file) return false
+            if (deleted) row.deleteConfirmed() else row.prepareForUpload(reserveCreate(file).uid, file)
+            return true
+        }
+        // A missing file alone is ambiguous. A matching source revision in another
+        // calendar of this account identifies a move that retained the old sync ID.
+        if (row !is LocalEvent) return false
+        val moved = synchronized(etebaseLocalCache) {
+            etebaseLocalCache.collections(colMgr, type = Constants.ETEBASE_TYPE_CALENDAR).any { source ->
+                source.uid != cachedCollection.col.uid &&
+                    etebaseLocalCache.itemEtag(colMgr.getItemManager(source), source.uid, file) == revision
+            }
+        }
+        if (!moved) return false
+        if (deleted) {
+            row.deleteConfirmed()
+            return true
+        }
+        row.detachForRepair(file, row.uuid ?: UUID.randomUUID().toString(), requireLive = true, moved = true) {
+            reserveCreate(it).uid
+        }
+        return true
+    }
+
+    // Rows newly held while checking bases still occupied slots in the query.
+    // Refill those slots so a full page of unknown bases cannot starve the next row.
+    private fun eligibleDirty(limit: Int, deferred: Set<String>): List<T> {
+        while (true) {
+            SystemSyncPolicy.checkRun()
+            val before = conditional.held.size
+            val rows = localCollection!!.findDirty(limit + before)
+            val eligible = rows.filterNot { row ->
+                row.fileName?.let { it in blocked || it in deferred ||
+                    (!discardsLocalChanges() && conditional.waiting(row, false, ::recoverUnsent)) } == true
+            }
+            if (conditional.held.size == before || rows.size < limit + before) return eligible
+        }
+    }
+
     @Throws(CalendarStorageException::class, ContactsStorageException::class, FileNotFoundException::class)
     protected open fun prepareLocal() {
         localDeleted = processLocallyDeleted()
-        localDirty = localCollection!!.findDirty(MAX_PUSH + uploads.deferred.size + blocked.size)
-            .filterNot { local -> local.fileName?.let { it in uploads.deferred || it in blocked } == true }
+        localDirty = eligibleDirty(MAX_PUSH + uploads.deferred.size + blocked.size, uploads.deferred)
         // This is done after fetching the local dirty so all the ones we are using will be prepared
         prepareDirty()
     }
 
+
+    private fun eligibleDeleted() = localCollection!!.findDeleted().filterNot { row ->
+        row.fileName in blocked || (!discardsLocalChanges() && conditional.waiting(row, true, ::recoverUnsent))
+    }
 
     /**
      * Delete unpublished locally deleted, and return the rest.
@@ -730,7 +881,7 @@ constructor(protected val context: Context, protected val account: Account, prot
      */
     @Throws(CalendarStorageException::class, ContactsStorageException::class)
     private fun processLocallyDeleted(): List<T> {
-        val localList = localCollection!!.findDeleted().filterNot { local -> local.fileName?.let { it in blocked } == true }
+        val localList = eligibleDeleted()
         val ret = ArrayList<T>(localList.size)
 
         val readOnly = discardsLocalChanges()

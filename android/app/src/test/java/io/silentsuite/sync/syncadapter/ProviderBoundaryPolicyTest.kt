@@ -40,6 +40,13 @@ class ProviderBoundaryPolicyTest {
         assertEquals(1, retries)
     }
 
+    @Test fun `skipped provider edits use soft retry without blaming the network`() {
+        val before = SyncCompletionSnapshot(0, 0, 0, 0, false, false, skipped = 1)
+        val held = before.copy(io = 1, skipped = 2)
+        assertEquals(CompletedOutcome.PROVIDER_FAILURE, classifyCompletedOutcome(before, held, true))
+        assertEquals(CompletedOutcome.NETWORK_FAILURE, classifyCompletedOutcome(held, held.copy(io = 2), true))
+    }
+
     @Test fun `outer completion recording preserves known failure despite cancellation`() {
         val before = SyncCompletionSnapshot(0, 0, 0, 0, false, false)
         val cancelledAfterIoFailure = SyncCompletionSnapshot(0, 1, 0, 0, false, true)

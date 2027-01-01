@@ -596,7 +596,9 @@ abstract class AndroidEvent(
      * @throws CalendarStorageException when the calendar provider doesn't return a result row
      * @throws RemoteException on calendar provider errors
      */
-    fun update(event: Event): Uri {
+    fun update(event: Event): Uri = update(event, emptyList())
+
+    fun update(event: Event, guards: List<CpoBuilder>): Uri {
         this.event = event
         val existingId = requireNotNull(id)
 
@@ -612,7 +614,7 @@ abstract class AndroidEvent(
 
         if (rebuild) {  // delete whole event and insert updated event
             // Preflight the replacement together with the deletes before touching the old event.
-            val batch = BatchOperation(calendar.provider)
+            val batch = BatchOperation(calendar.provider, atomic = guards.isNotEmpty()).also { batch -> guards.forEach { batch.enqueue(it) } }
             deleteExceptions(batch)
             batch.enqueue(CpoBuilder.newDelete(eventSyncURI()))
             id = null
@@ -624,7 +626,7 @@ abstract class AndroidEvent(
 
         } else {        // update event
             // remove associated rows which are added later again
-            val batch = BatchOperation(calendar.provider)
+            val batch = BatchOperation(calendar.provider, atomic = guards.isNotEmpty()).also { batch -> guards.forEach { batch.enqueue(it) } }
             deleteExceptions(batch)
             batch   .enqueue(CpoBuilder
                             .newDelete(calendar.remindersSyncUri())
@@ -651,8 +653,11 @@ abstract class AndroidEvent(
      *
      * @throws RemoteException on calendar provider errors
      */
-    fun delete(): Int {
-        val batch = BatchOperation(calendar.provider)
+    fun delete(): Int = delete(emptyList())
+
+    fun delete(guards: List<CpoBuilder>): Int {
+        val batch = BatchOperation(calendar.provider, atomic = guards.isNotEmpty())
+        guards.forEach { batch.enqueue(it) }
 
         // remove exceptions of event, too (CalendarProvider doesn't do this)
         deleteExceptions(batch)

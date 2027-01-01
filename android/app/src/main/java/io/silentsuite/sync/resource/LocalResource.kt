@@ -16,6 +16,7 @@ import java.util.UUID
 class UploadSnapshot(
     val content: String,
     val isPending: () -> Boolean,
+    val claim: String? = null,
     val acknowledge: (String) -> Boolean,
 )
 
@@ -31,15 +32,23 @@ interface LocalResource<in TData: Any> {
 
     fun delete(): Int
 
+    /** Remove only the tombstone that was sent. An undo during the upload must survive. */
+    fun deleteConfirmed()
+
     fun prepareForUpload(fileName: String, uid: String)
 
     /** Claim the current live row and read its payload for this specific item. */
-    fun captureUpload(itemUid: String): UploadSnapshot?
+    fun captureUpload(itemUid: String, resume: String? = null): UploadSnapshot?
 
     fun clearDirty(eTag: String?)
 
     fun resetDeleted()
 }
+
+/** Bind a remote write to the revision read before decoding, including legacy nulls. */
+internal fun revisionSelection(column: String, revision: String?, where: String, args: Array<String>) =
+    if (revision == null) "$where AND $column IS NULL" to args
+    else "$where AND $column=?" to (args + revision)
 
 internal const val UPLOAD_MARKER_PREFIX = "silentsuite.upload.v1."
 internal const val UPLOAD_MARKER_PATTERN = "$UPLOAD_MARKER_PREFIX*"
@@ -63,8 +72,11 @@ internal class MarkerUpload<T>(
     private val failure: () -> Exception,
     private val allowLegacyContactHash: Boolean = false,
 ) {
-    fun claim(): String? {
+    fun claim(resume: String? = null): String? {
         val before = read() ?: return null
+        if (resume != null) return resume.takeIf {
+            it.startsWith(UPLOAD_MARKER_PREFIX) && it == before.marker && !before.dirty
+        }
         if (!isPendingUpload(before.dirty, before.marker))
             return null
         val previous = before.marker

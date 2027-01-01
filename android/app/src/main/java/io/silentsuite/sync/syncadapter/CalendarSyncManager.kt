@@ -214,8 +214,25 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
         return keep
     }
 
+    override fun prepareFailedDeletion(item: Item) {
+        val local = localCollection!!.findByFilename(item.uid) ?: return
+        if (local.eTag == null || local.id?.let { localCalendar().hasPendingUpload(it) } != true) return
+        if (!item.verify()) return
+        SystemSyncPolicy.checkRun()
+        // The failed ID stays blocked until the deletion is cached. On restart
+        // the detached series is already under its reserved ID, exceptions included.
+        local.detachForRepair(item.uid) { uid -> reserveCreate(uid).uid }
+        Logger.log.info("Detached pending conflict")
+    }
+
     override fun hasLocalChange(item: Item): Boolean =
         localCollection!!.findByFilename(item.uid)?.id?.let { localCalendar().hasPendingUpload(it) } == true
+
+    override fun validConflict(item: Item, row: io.silentsuite.sync.resource.LocalResource<*>): Boolean {
+        if (row !is LocalEvent) return false
+        if (!item.isDeleted) decodeRemoteItem { Event.eventsFromReader(StringReader(item.contentString)) }
+        return true
+    }
 
     override fun processItem(item: Item) {
         val local = localCollection!!.findByFilename(item.uid)
@@ -232,8 +249,8 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
             if (canReuse(item) && !birthdaysActive && local != null && local.eTag == item.etag) return
             val inputReader = StringReader(String(item.content))
             val event = decodeRemoteItem { Event.eventsFromReader(inputReader) }
-            if (repair && local != null && local.id?.let { localCalendar().hasPendingUpload(it) } == true) {
-                if (discardsLocalChanges()) throw InvalidRemoteItem()
+            if (repair && !discardsLocalChanges() && local != null &&
+                local.id?.let { localCalendar().hasPendingUpload(it) } == true) {
                 if (local.eTag == item.etag) return
                 local.detachForRepair(item.uid) { uid -> reserveCreate(uid).uid }
                 processEvent(item, event, null)
@@ -251,7 +268,7 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
         } else {
             if (local != null) {
                 Logger.log.info("Removing local event resource which has been deleted on the server")
-                local.delete()
+                if (discardsLocalChanges()) local.delete() else local.delete(local.downloadGuards())
             } else {
                 Logger.log.warning("Tried deleting a non-existent local event resource")
             }
@@ -296,8 +313,9 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
         // delete local event, if it exists
         if (localEvent != null) {
             Logger.log.info("Updating local event resource")
+            val guards = if (discardsLocalChanges()) emptyList() else localEvent.downloadGuards()
             localEvent.eTag = item.etag
-            localEvent.update(newData)
+            localEvent.update(newData, guards)
             syncResult.stats.numUpdates++
         } else {
             Logger.log.info("Adding local event resource")
@@ -314,7 +332,7 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
 internal enum class ReplayLocalChange {
     /** Apply and cache the listed item as usual. */
     APPLY,
-    /** Keep the local event; cache the server's revision, which the local upload then replaces. */
+    /** Keep the local event without advancing its upload base. */
     SKIP_APPLY,
     /** Keep the local event and don't cache a server deletion, so the cached live revision stays the upload's base. */
     SKIP_APPLY_AND_CACHE

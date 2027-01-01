@@ -592,10 +592,13 @@ open class AndroidContact(
         return resultUri
     }
 
-    open fun update(contact: Contact): Uri {
+    open fun update(contact: Contact): Uri = update(contact, null)
+
+    protected fun update(contact: Contact, guard: BatchOperation.CpoBuilder?): Uri {
         this.contact = contact
 
-        val batch = BatchOperation(addressBook.requireProvider())
+        val batch = BatchOperation(addressBook.requireProvider(), atomic = guard != null)
+        if (guard != null) batch.enqueue(guard)
         val uri = rawContactSyncURI()
         val builder = BatchOperation.CpoBuilder.newUpdate(uri)
         buildContact(builder, true)

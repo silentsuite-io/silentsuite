@@ -29,6 +29,8 @@ class LocalTask : AndroidTask, LocalResource<Task> {
     }
 
     private var saveAsDirty = false // When true, the resource will be saved as dirty
+    internal var deleted = false
+        private set
     private var pending = false // Whether the row had a change to upload when it was read
 
     override var fileName: String? = null
@@ -61,6 +63,7 @@ class LocalTask : AndroidTask, LocalResource<Task> {
         id = values.getAsLong(TaskContract.Tasks._ID)
         fileName = values.getAsString(TaskContract.Tasks._SYNC_ID)
         eTag = values.getAsString(COLUMN_ETAG)
+        deleted = (values.getAsInteger(Tasks._DELETED) ?: 0) != 0
         pending = isPendingUpload((values.getAsInteger(Tasks._DIRTY) ?: 0) != 0, values.getAsString(COLUMN_UPLOAD))
     }
 
@@ -91,6 +94,8 @@ class LocalTask : AndroidTask, LocalResource<Task> {
     }
 
     fun addAsDirty(): Uri {
+        // The import UID belongs to the data. Sync reserves the server item separately.
+        fileName = null
         saveAsDirty = true
         return this.add()
     }
@@ -107,13 +112,80 @@ class LocalTask : AndroidTask, LocalResource<Task> {
         this.fileName = fileName
     }
 
+    /** Change only the identity and title, preserving task properties and completion. */
+    internal fun detachForConflict(itemUid: String, logical: String, copy: String) {
+        val client = taskList.provider.client
+        val uri = taskList.tasksSyncUri()
+        val (where, args) = revisionSelection(COLUMN_ETAG, eTag,
+            "${Tasks._ID}=? AND ${Tasks.LIST_ID}=? AND ${Tasks._SYNC_ID}=? AND " +
+                "${Tasks._DELETED}=0 AND ${pendingUpload(Tasks._DIRTY, COLUMN_UPLOAD)}",
+            arrayOf(requireNotNull(id).toString(), taskList.id.toString(), itemUid, UPLOAD_MARKER_PATTERN))
+        val cursor = client.query(uri, arrayOf(Tasks.TITLE), where, args, null) ?: return
+        val title = cursor.use {
+            if (!it.moveToFirst()) return
+            it.getString(0)
+        }
+        val same = if (title == null) "${Tasks.TITLE} IS NULL" else "${Tasks.TITLE}=?"
+        val values = ContentValues().apply {
+            put(Tasks._SYNC_ID, copy)
+            put(COLUMN_UID, logical)
+            putNull(COLUMN_ETAG)
+            putNull(COLUMN_UPLOAD)
+            put(Tasks.TITLE, title.orEmpty() + " (conflict copy)")
+            put(Tasks._DIRTY, 1)
+        }
+        if (client.update(uri, values, "$where AND $same", if (title == null) args else args + title) != 1)
+            throw CalendarStorageException("The task changed during conflict recovery")
+    }
+
+    private fun cleanSelection() = revisionSelection(
+        COLUMN_ETAG, eTag,
+        "${Tasks._ID}=? AND ${Tasks._SYNC_ID}=? AND ${Tasks._DELETED}=0 AND ${Tasks.LIST_ID}=? AND ${cleanUpload(Tasks._DIRTY, COLUMN_UPLOAD)}",
+        arrayOf(requireNotNull(id).toString(), requireNotNull(fileName), taskList.id.toString(), UPLOAD_MARKER_PATTERN)
+    )
+
+    internal fun deleteClean() {
+        val (where, args) = cleanSelection()
+        if (taskList.provider.client.delete(taskList.tasksSyncUri(), where, args) != 1)
+            throw java.io.IOException("The row changed during download")
+    }
+
+    internal fun downloadGuards(): List<BatchOperation.CpoBuilder> {
+        val (where, args) = cleanSelection()
+        return listOf(BatchOperation.CpoBuilder.newAssert(taskList.tasksSyncUri(), 1).withSelection(where, args))
+    }
+
+    override fun deleteConfirmed() {
+        val row = requireNotNull(id).toString()
+        val revision = eTag
+        val base = if (revision == null) "${COLUMN_ETAG} IS NULL" else "${COLUMN_ETAG}=?"
+        val where = "${Tasks._ID}=? AND ${Tasks._SYNC_ID}=? AND ${Tasks._DELETED}!=0 AND ${Tasks.LIST_ID}=? AND $base"
+        val identity = arrayOf(row, requireNotNull(fileName), taskList.id.toString())
+        val args = if (revision == null) identity else identity + revision
+        if (taskList.provider.client.delete(taskList.tasksSyncUri(), where, args) != 1)
+            throw java.io.IOException("The deleted row changed during upload")
+    }
+
     /**
      * Puts a live copy in the place of this deleted row. OpenTasks and Tasks.org refuse any change of _DELETED.
      * A local change that wasn't uploaded stays marked, so a read-only list still gets the server's task back.
      */
-    override fun resetDeleted() {
+    override fun resetDeleted() = replaceDeleted(pending)
+
+    // Failed rows miss the ordinary deletion reset. Use the decoded owner revision
+    // directly so the restored task and its properties become visible together.
+    internal fun restoreReadOnly(data: Task) {
+        if (!deleted) {
+            update(data)
+            return
+        }
+        task = data
+        replaceDeleted(false)
+    }
+
+    private fun replaceDeleted(dirty: Boolean) {
         requireNotNull(task)
-        saveAsDirty = pending
+        saveAsDirty = dirty
         val batch = BatchOperation(taskList.provider.client, atomic = true)
         val copy = BatchOperation.CpoBuilder.newInsert(taskList.tasksSyncUri())
         buildTask(copy, false)
@@ -123,9 +195,10 @@ class LocalTask : AndroidTask, LocalResource<Task> {
         batch.enqueue(BatchOperation.CpoBuilder.newDelete(taskSyncURI()))
         batch.commit()
         id = ContentUris.parseId(requireNotNull(batch.getResult(index)?.uri))
+        deleted = false
     }
 
-    override fun captureUpload(itemUid: String): UploadSnapshot? {
+    override fun captureUpload(itemUid: String, resume: String?): UploadSnapshot? {
         val rowId = requireNotNull(id)
         // The guard selects the row by _id on the task-list URI, not on taskSyncURI(): the task
         // provider bundled with Tasks.org joins a task-id URI and a selection without a space
@@ -136,13 +209,13 @@ class LocalTask : AndroidTask, LocalResource<Task> {
             arrayOf(rowId.toString(), taskList.id.toString(), itemUid),
             COLUMN_UPLOAD, Tasks._DIRTY, COLUMN_ETAG,
         ) { CalendarStorageException("The task provider rejected the upload guard") }
-        val marker = guard.claim() ?: return null
+        val marker = guard.claim(resume) ?: return null
         val fresh = (taskList as LocalTaskList).findById(rowId)
         val data = requireNotNull(fresh.task)
         data.sequence = (data.sequence ?: -1) + 1
         val content = fresh.content
         val cleanValues = ContentValues(1).apply { put(COLUMN_SEQUENCE, data.sequence) }
-        return UploadSnapshot(content, { (taskList as LocalTaskList).hasPendingChange(rowId) }) { etag -> guard.acknowledge(marker, etag, cleanValues) }
+        return UploadSnapshot(content, { (taskList as LocalTaskList).hasPendingChange(rowId) }, marker) { etag -> guard.acknowledge(marker, etag, cleanValues) }
     }
 
     override fun clearDirty(eTag: String?) {

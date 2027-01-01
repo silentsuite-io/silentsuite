@@ -160,15 +160,22 @@ internal object RustSync {
                         (local as? LocalCalendar)?.processDirtyExceptions()
                         contacts?.settleLocalGroups()
                     }
-                    13 -> offer(local.findDeleted())
-                    14 -> offer(local.findDirty(argument.toInt()).filterNot {
+                    13 -> offer(sync.deleted())
+                    14 -> offer(sync.dirty(argument.toInt()).filterNot {
                         contacts?.waitsForServer(it as LocalAddress) == true
                     })
-                    15 -> synchronized(sync.cache) { sync.cache.itemGet(sync.items, sync.collection, name(argument)) }?.let {
+                    15 -> (if (sync.discardsChanges)
+                        synchronized(sync.cache) { sync.cache.itemGet(sync.items, sync.collection, name(argument)) }
+                    else sync.writes.load(name(argument)))?.let {
                         answer = store(Stored(it.item, if (it.item.isDeleted) UploadBase.None else UploadBase.Content(it.content),
                             it.content))
                     }
-                    16 -> row(argument).delete()
+                    16 -> row(argument).let {
+                        if (it.fileName !in sync.writes.held) {
+                            if (sync.discardsChanges) it.delete() else it.deleteConfirmed()
+                            it.fileName?.let(sync.writes::retire)
+                        }
+                    }
 
                     17 -> (sync.manager as? CalendarSyncManager)?.inviteAttendees(row(argument) as? LocalEvent ?: broken("an invitation without an event"))
                     18 -> synchronized(sync.cache) { sync.cache.pendingCreateLoad(sync.collection, name(argument)) }?.let {
@@ -183,23 +190,31 @@ internal object RustSync {
                     }
                     21 -> item(second).item.let { row(first).prepareForUpload(it.uid, checkNotNull(it.meta.name)) }
                     22 -> item(second).let { stored ->
+                        if (stored.item.isDeleted) throw PendingConflict()
                         row(first).captureUpload(stored.item.uid)?.let {
+                            sync.writes.remember(stored.item.uid, it.claim)
                             stored.fill(it.content)
                             // Rust keeps the claim for the whole run, so do not keep its content too.
-                            claimed += UploadSnapshot("", it.isPending, it.acknowledge)
+                            val uid = stored.item.uid
+                            claimed += UploadSnapshot("", it.isPending) { etag ->
+                                uid !in sync.writes.held && it.acknowledge(etag).also { accepted -> if (accepted) sync.writes.retire(uid) }
+                            }
                             answer = claimed.size.toLong()
                         }
                     }
                     23 -> item(second).let {
-                        it.fill(row(first).content)
-                        it.item.delete()
+                        if (!it.item.isDeleted) {
+                            it.fill(row(first).content)
+                            it.item.delete()
+                        }
                         sync.stats.numDeletes++
                     }
                     24 -> batch += item(argument)
                     25 -> {
-                        sync.items.batch(batch.map { it.item }.toTypedArray())
+                        sync.writes.send(batch.map { it.item })
                         for (stored in batch) {
                             describe(stored.item)
+                            if (stored.item.uid in sync.writes.held) continue
                             report.record {
                                 stored.item to UploadedChange(stored.item.uid,
                                     if (stored.item.isDeleted) null else stored.content, stored.base)
@@ -207,11 +222,13 @@ internal object RustSync {
                         }
                         batch.clear()
                     }
-                    26 -> sync.persistUpload(item(argument).item)
-                    27 -> synchronized(sync.cache) { sync.cache.pendingCreateRemove(sync.collection, name(argument)) }
+                    26 -> item(argument).item.let { if (it.uid !in sync.writes.held) sync.persistUpload(it) }
+                    27 -> if (name(argument) !in sync.writes.held) synchronized(sync.cache) { sync.cache.pendingCreateRemove(sync.collection, name(argument)) }
                     28 -> if (claim(first).acknowledge(name(second))) answer = 1
                     29 -> if (claim(argument).isPending()) answer = 1
-                    30 -> report.complete().takeIf { it.isNotEmpty() }?.let(sync.manager::afterUpload)
+                    30 -> {
+                        report.complete().takeIf { it.isNotEmpty() }?.let(sync.manager::afterUpload)
+                    }
 
                     31 -> if (row(argument).uuid != null) answer = 1
                     32 -> row(argument).resetDeleted()

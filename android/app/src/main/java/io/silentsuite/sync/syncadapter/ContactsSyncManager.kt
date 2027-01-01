@@ -200,7 +200,7 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
         // A filename, not an eTag, marks them: an upload whose dirty flag could not be cleared afterwards
         // leaves the filename without an eTag. A filename assigned before a failed upload only defers
         // that group's creation to the next ordinary run.
-        is LocalGroup -> keepsLocalEditsOfThisRun && (local.fileName != null || local.hasStagedMembers())
+        is LocalGroup -> (keepsLocalEditsOfThisRun && local.fileName != null) || local.hasStagedMembers()
         // Until its labels have a safe basis.
         is LocalContact -> local.id?.let { it in heldIds } == true
         else -> false
@@ -266,7 +266,7 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
     override fun postProcess() {
         super.postProcess()
         /* VCard4 group handling: there are group contacts and individual contacts */
-        if (keepsLocalEditsOfThisRun) {
+        if (!discardsLocalChanges()) {
             if (!exactDestinationCurrent()) {
                 // The pending lists stay for the next run; this run certifies nothing.
                 Logger.log.info("Not merging memberships into an address book whose generation changed during this run")
@@ -398,8 +398,7 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
     private fun exactDestinationCurrent(): Boolean = destination?.let { destinationStillCurrent(it) } ?: true
 
     /**
-     * On a writable replay, a server deletion of a row with a local change still to upload leaves the
-     * row and the cached copy alone, so the next run uploads the local change (local wins).
+     * Keep the phone edit until the original and its pending copy can be reconciled.
      */
     override fun keepsLocalChange(item: Item): Boolean {
         if (!item.isDeleted || !keepsLocalEditsOfThisRun)
@@ -490,6 +489,30 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
     override fun hasLocalChange(item: Item): Boolean =
         localCollection!!.findByFilename(item.uid)?.let(::isDirty) == true
 
+    // A native address book can be recreated while its main account stays signed in.
+    override val uploadGeneration: String?
+        get() = destination?.let { it.mainCreationId + "\u0000" + it.creationId }
+
+    // A legacy book without a captured identity still uses its full replay.
+    // Once captured, neither the native nor the main account may be replaced.
+    override fun uploadDestinationCurrent() = destination?.let(::destinationStillCurrent) != false
+
+    override fun conflictDestinationCurrent() = destination?.let(::destinationStillCurrent) == true
+
+    override fun validConflict(item: Item, row: io.silentsuite.sync.resource.LocalResource<*>): Boolean {
+        if (!item.isDeleted) {
+            val card = decodeRemoteItem { Contact.fromReader(StringReader(item.contentString), null) }
+            if (card.group != (row is LocalGroup)) return false
+        }
+        // Uncertified labels cannot safely be put on a live copy. A deleted
+        // original has no live label projection to recover.
+        return when (row) {
+            is LocalContact -> item.isDeleted || row.labelsKnownOrDeleted()
+            is LocalGroup -> !row.hasStagedMembers()
+            else -> false
+        }
+    }
+
     override fun processItem(item: Item) {
         val local = localCollection!!.findByFilename(item.uid)
 
@@ -523,8 +546,7 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
                 listedUnusableIds += local.id!!
         }
 
-        if (retrying(item) && local != null && isDirty(local)) {
-            if (discardsLocalChanges()) throw InvalidRemoteItem()
+        if (retrying(item) && !discardsLocalChanges() && local != null && isDirty(local)) {
             when {
                 local is LocalContact && (item.isDeleted || contact?.group == false) -> {
                     if (!item.isDeleted && local.eTag == item.etag) return
@@ -556,14 +578,39 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
         }
 
         if (contact != null) {
+            if (!replaying && local == null && !contact.group)
+                stageGroupsForRestoredContact(item, contact)
             processContact(item, contact, local)
         } else {
             if (local != null) {
                 Logger.log.info("Removing local record which has been deleted on the server")
-                local.delete()
+                when {
+                    discardsLocalChanges() -> local.delete()
+                    local is LocalContact -> local.deleteClean()
+                    local is LocalGroup -> local.deleteClean()
+                    else -> throw PendingConflict()
+                }
             } else {
                 Logger.log.warning("Tried deleting a non-existent local contact resource")
             }
+        }
+    }
+
+    // A restored contact gets a new raw ID. An incremental page omits unchanged groups.
+    // Stage before inserting so a stopped download can retry the same membership merge.
+    private fun stageGroupsForRestoredContact(item: Item, contact: Contact) {
+        val uid = contact.uid ?: return
+        val collection = cachedCollection.col.uid
+        if (synchronized(etebaseLocalCache) { etebaseLocalCache.itemEtag(itemMgr, collection, item.uid) } == null)
+            return
+        for (group in localAddressBook().findAllGroups()) {
+            val file = group.fileName ?: continue
+            val revision = group.eTag ?: continue
+            val cached = synchronized(etebaseLocalCache) { etebaseLocalCache.itemGet(itemMgr, collection, file) } ?: continue
+            if (cached.item.isDeleted || cached.item.etag != revision) continue
+            val card = Contact.fromReader(StringReader(cached.content), null).singleOrNull() ?: continue
+            if (card.group && uid in card.members && !group.hasStagedMembers())
+                group.stagePendingMembers(card, fromCache = true)
         }
     }
 
@@ -577,18 +624,25 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
             if (local is LocalGroup && newData.group) {
                 // update group
                 val group: LocalGroup = local
-                group.eTag = item.etag
-                group.update(newData)
+                if (discardsLocalChanges()) {
+                    group.eTag = item.etag
+                    group.update(newData)
+                } else group.updateClean(newData, item.etag)
                 syncResult.stats.numUpdates++
 
             } else if (local is LocalContact && !newData.group) {
                 // update contact
                 val contact: LocalContact = local
-                contact.eTag = item.etag
-                contact.update(newData)
+                if (discardsLocalChanges()) {
+                    contact.eTag = item.etag
+                    contact.update(newData)
+                } else contact.updateClean(newData, item.etag)
                 syncResult.stats.numUpdates++
 
             } else {
+                // Replacing a type takes two provider writes. A concurrent edit between
+                // them cannot safely be discarded on a writable address book.
+                if (!discardsLocalChanges()) throw PendingConflict()
                 // Insert the replacement before deleting the old type so an oversized row leaves it intact.
                 val replacement = processContact(item, newData, null)
                 local.delete()

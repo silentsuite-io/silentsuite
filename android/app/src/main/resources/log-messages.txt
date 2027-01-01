@@ -39,6 +39,7 @@ Birthdays reconcile stopped: {c}
 Birthdays source changed during the pass; reading it again
 Birthdays write met a newer calendar; reading everything again
 Built task object
+Cached confirmed upload
 Calendar sync complete
 Calendar sync skipped: no valid URI
 Calendar wake registration failed: {c}
@@ -119,7 +120,9 @@ Deleting empty group
 Deleting obsolete local address book
 Deleting obsolete local calendar
 Deleting obsolete local task list
+Detached pending conflict
 DetectConfigurationFragment: loading
+Dispatching conditional uploads
 Downloading photo
 Error when creating ORGANIZER mailto URI, ignoring
 Event/task without duration; can't calculate END-related alarm
@@ -259,9 +262,11 @@ Removing event colors
 Removing local event resource which has been deleted on the server
 Removing local record which has been deleted on the server
 Removing local task resource which has been deleted on the server
+Restored conflict original
 Restoring locally deleted {c} resource on a read only collection
 Restoring locally modified {c} resource on a read only collection
 Retired Birthdays calendar: not synced, kept read-only and hidden
+Retiring confirmed upload
 Rewriting weeks as days in duration
 Running sync for address book
 Running {n} operations ({n} .. {n})

@@ -1727,7 +1727,8 @@ class WebAppActivityRuntimeTest {
                 assertEquals(SystemSyncPolicy.Result.WAITING,
                     policy.setMode(account, row.creationId, calendar, SystemSyncPolicy.Mode.ANDROID_ONLY))
                 fun availability() = settings().getJSONObject("integrations").getJSONObject("calendar").getString("availability")
-                assertEquals("waiting", availability())
+                // Android cannot finish enabling Calendar until the user grants access.
+                assertEquals("permissionRequired", availability())
                 scenario.moveToState(Lifecycle.State.STARTED)
                 assertEquals(0, ContentResolver.getIsSyncable(account, authority))
                 SystemSyncPolicy.permissionGrantedForTesting = { true }

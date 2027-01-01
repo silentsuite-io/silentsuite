@@ -125,19 +125,38 @@ class TasksSyncManager(
         return cached.item.etag
     }
 
+    override fun prepareFailedDeletion(item: Item) {
+        val local = localCollection!!.findByFilename(item.uid) ?: return
+        if (local.eTag == null || local.id?.let { localTaskList().hasPendingChange(it) } != true) return
+        if (!item.verify()) return
+        SystemSyncPolicy.checkRun()
+        if (local.deleted) local.deleteConfirmed()
+        else {
+            val logical = java.util.UUID.randomUUID().toString()
+            local.detachForConflict(item.uid, logical, reserveCreate(logical).uid)
+        }
+    }
+
     override fun hasLocalChange(item: Item): Boolean =
         localCollection!!.findByFilename(item.uid)?.id?.let { localTaskList().hasPendingChange(it) } == true
+
+    override fun validConflict(item: Item, row: io.silentsuite.sync.resource.LocalResource<*>): Boolean {
+        if (row !is LocalTask) return false
+        if (!item.isDeleted) decodeRemoteItem { Task.tasksFromReader(StringReader(item.contentString)) }
+        return true
+    }
 
     override fun processItem(item: Item) {
         val local = localCollection!!.findByFilename(item.uid)
 
         if (keepStoredRevision(item, local?.eTag) { local?.id?.let { localTaskList().hasPendingChange(it) } == true })
             return
-        if (replayLocalChange(item, local) == ReplayLocalChange.SKIP_APPLY) {
+        val restoring = retrying(item) && discardsLocalChanges()
+        if (!restoring && replayLocalChange(item, local) == ReplayLocalChange.SKIP_APPLY) {
             Logger.log.info("Keeping a local change made during this listing for the next upload")
             return
         }
-        if (replayKeepsStoredRevision(replaying, populated, item.isDeleted, local?.eTag, item.etag)) {
+        if (!restoring && replayKeepsStoredRevision(replaying, populated, item.isDeleted, local?.eTag, item.etag)) {
             // Once the list is populated, a listing from the start only fills in what it missed.
             return
         }
@@ -158,7 +177,7 @@ class TasksSyncManager(
         } else {
             if (local != null) {
                 Logger.log.info("Removing local task resource which has been deleted on the server")
-                local.delete()
+                if (discardsLocalChanges()) local.delete() else local.deleteClean()
             } else {
                 Logger.log.warning("Tried deleting a non-existent local task resource")
             }
@@ -170,8 +189,14 @@ class TasksSyncManager(
         // delete local Task, if it exists
         if (localTask != null) {
             Logger.log.info("Updating local task resource")
-            localTask.eTag = item.etag
-            localTask.update(newData)
+            if (discardsLocalChanges()) {
+                localTask.eTag = item.etag
+                localTask.restoreReadOnly(newData)
+            } else {
+                val guards = localTask.downloadGuards()
+                localTask.eTag = item.etag
+                localTask.update(newData, guards)
+            }
             syncResult.stats.numUpdates++
         } else {
             Logger.log.info("Adding local task resource")

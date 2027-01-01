@@ -60,7 +60,9 @@ internal suspend fun <S, D : LocalResource<*>> importBatch(
         lookup(uid).map { it.target() }
     }, choose)
     prepare(plan)
-    rows.forEachIndexed { index, row ->
+    var processed = 0
+    for (index in plan.writeOrder(rows.indices)) {
+        val row = rows[index]
         coroutineContext.ensureActive()
         if (!stillCurrent()) throw DeviceImporter.StaleRoute()
         try {
@@ -74,6 +76,7 @@ internal suspend fun <S, D : LocalResource<*>> importBatch(
                 // Skipping every duplicate must not leave an interrupted import marker.
                 if (!beforeWrite()) throw DeviceImporter.StaleRoute()
                 write(row, writeUid, existing)
+                plan.written(writeUid)
                 if (existing == null) result.added++ else result.updated++
             }
         } catch (e: DeviceImporter.StaleRoute) {
@@ -86,6 +89,10 @@ internal suspend fun <S, D : LocalResource<*>> importBatch(
             Logger.log.warning("Import entry failed: ${e.javaClass.name}")
             result.failed++
         }
-        progress(index + 1, rows.size)
+        progress(++processed, rows.size)
+    }
+    if (processed < rows.size) {
+        result.failed += (rows.size - processed).toLong()
+        progress(rows.size, rows.size)
     }
 }

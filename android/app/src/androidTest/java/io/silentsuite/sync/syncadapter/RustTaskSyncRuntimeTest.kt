@@ -17,6 +17,11 @@ import io.silentsuite.sync.EtebaseLocalCache
 import io.silentsuite.sync.notes.FakeEtebaseServer
 import io.silentsuite.sync.resource.LocalTask
 import io.silentsuite.sync.resource.LocalTaskList
+import io.silentsuite.sync.ui.importlocal.DuplicateChoice
+import io.silentsuite.sync.ui.importlocal.ImportResult
+import io.silentsuite.sync.ui.importlocal.importBatch
+import io.silentsuite.sync.ui.importlocal.importMatches
+import kotlinx.coroutines.runBlocking
 import net.fortuna.ical4j.model.property.Status
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.dmfs.tasks.contract.TaskContract
@@ -24,6 +29,7 @@ import org.dmfs.tasks.contract.TaskContract.TaskLists
 import org.dmfs.tasks.contract.TaskContract.Tasks
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -65,7 +71,41 @@ class RustTaskSyncRuntimeTest {
         }
     }
 
+    private fun twoListsConvergeAfterConcurrentChanges() {
+        val shared = fixture.newCollection(Constants.ETEBASE_TYPE_TASKS)
+        fixture.add(shared, todo("A"), todo("B"), todo("C"), todo("D"))
+        val first = Side(true, shared)
+        val second = Side(false, shared)
+        first.sync()
+        second.sync()
+        first.edit("A") { summary = "First A" }
+        first.remove("B")
+        first.edit("C") { summary = "First C" }
+        first.remove("D")
+        second.edit("A") { summary = "Second A"; status = Status.VTODO_COMPLETED }
+        second.edit("B") { summary = "Second B" }
+        second.remove("C")
+        second.remove("D")
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, first.sync().outcome)
+        assertEquals(SyncManager.ProviderOutcome.FAILURE, second.sync().outcome)
+        val expected = listOf("First A", "First C", "Second A (conflict copy)", "Second B (conflict copy)")
+        for (side in listOf(second, first, second, first)) {
+            val result = side.sync()
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, result.outcome)
+            assertEquals(expected, result.titles)
+            assertEquals(expected, result.rows.map { title(it.text) }.sorted())
+            assertTrue("STATUS:COMPLETED" in result.rows.single { title(it.text) == expected[2] }.text)
+            assertTrue(result.rows.none { it.pending || it.deleted })
+        }
+        assertTrue(second.sync().sent.isEmpty())
+    }
+
     @Test fun tasksTravelBothWaysTheSame() {
+        for ((index, side) in pair(todo("Parent"), todo("Child")).toList().withIndex()) {
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, side.sync().outcome)
+            side.rejectCopiedParent(childFirst = index == 0)
+        }
+        twoListsConvergeAfterConcurrentChanges()
         fake.itemPageSize = 3
         val (kotlin, rust) = pair(todo("Changed"), todo("Done"), todo("Removed"), todo("Removed elsewhere"),
             todo("Detailed", "DUE;VALUE=DATE:20300305", "PRIORITY:1", "CATEGORIES:Home", "DESCRIPTION:Two pages"))
@@ -75,6 +115,7 @@ class RustTaskSyncRuntimeTest {
 
         for (side in listOf(kotlin, rust)) {
             side.edit("Changed") { summary = "Changed on the phone" }
+            side.checkRetainedEdit()
             side.edit("Done") { status = Status.VTODO_COMPLETED }
             side.remove("Removed")
             side.insert("New")
@@ -94,7 +135,28 @@ class RustTaskSyncRuntimeTest {
         assertEquals("nothing is sent or applied again", sent.copy(sent = emptyList()), both(kotlin, rust))
     }
 
+    private fun aDeletedUnreadableTaskKeepsOnlyTheLiveEdit() {
+        for (side in pair(todo("Edit"), todo("Remove")).toList()) {
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, side.sync().outcome)
+            val manager = fixture.items(side.remote)
+            val ids = fake.itemUids(side.remote.uid)
+            manager.batch(ids.map { manager.fetch(it).apply { setContent("invalid") } }.toTypedArray())
+            assertEquals(2, side.sync().failed)
+            side.edit("Edit") { summary = "Phone" }
+            side.remove("Remove")
+            manager.batch(ids.map { manager.fetch(it).apply { delete() } }.toTypedArray())
+            val repaired = side.sync()
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, repaired.outcome)
+            assertEquals(0, repaired.failed)
+            val sent = side.sync()
+            assertEquals(listOf("Phone (conflict copy)"), sent.titles)
+            assertEquals(sent.titles, sent.rows.map { title(it.text) })
+            assertTrue(side.sync().sent.isEmpty())
+        }
+    }
+
     @Test fun anUnreadableTaskDoesNotStopLaterPagesAndIsRetriedAfterRepair() {
+        aDeletedUnreadableTaskKeepsOnlyTheLiveEdit()
         fake.itemPageSize = 1
         val (kotlin, rust) = pair("unreadable", todo("Later"))
         val partial = both(kotlin, rust)
@@ -205,6 +267,24 @@ class RustTaskSyncRuntimeTest {
     }
 
     @Test fun editsDuringAListingFromTheStartAreKept() {
+        val migration = pair(todo("Before"))
+        both(migration.first, migration.second)
+        for (side in migration.toList()) {
+            side.forgetListing()
+            val stopped = fixture.atLog("Updating local task resource", 1, {
+                side.edit("Before") {
+                    summary = "Finished during update"
+                    status = Status.VTODO_COMPLETED
+                }
+            }) { side.sync() }
+            assertEquals(SyncManager.ProviderOutcome.FAILURE, stopped.outcome)
+            assertFalse(stopped.completed)
+            val rebuilt = side.sync()
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, rebuilt.outcome)
+            assertEquals(listOf("Finished during update"), rebuilt.titles)
+            assertTrue("STATUS:COMPLETED" in rebuilt.server.single())
+        }
+
         val (kotlin, rust) = pair(todo("Edited"), todo("Edited and gone"), todo("Untouched"))
         both(kotlin, rust)
         for (side in listOf(kotlin, rust)) {
@@ -215,13 +295,15 @@ class RustTaskSyncRuntimeTest {
             it.edit("Edited") { summary = "Edited meanwhile" }
             it.edit("Edited and gone") { summary = "Still wanted" }
         }
-        assertEquals(SyncManager.ProviderOutcome.SUCCESS, kept.outcome)
-        assertTrue(kept.completed)
+        assertEquals(SyncManager.ProviderOutcome.FAILURE, kept.outcome)
+        assertFalse(kept.completed)
         assertEquals(setOf("Edited meanwhile" to true, "Still wanted" to true, "Untouched" to false),
             kept.rows.map { title(it.text) to it.pending }.toSet())
         val next = both(kotlin, rust)
-        assertEquals(listOf("Edited meanwhile", "Still wanted", "Untouched"), next.titles)
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, next.outcome)
+        assertEquals(listOf("Edited meanwhile", "Still wanted (conflict copy)", "Untouched"), next.titles)
         assertTrue(next.rows.none { it.pending })
+        assertTrue(both(kotlin, rust).sent.isEmpty())
     }
 
     @Test fun aReadOnlyListGetsTheServersTasksBack() {
@@ -235,6 +317,27 @@ class RustTaskSyncRuntimeTest {
         }
         assertEquals(before, both(kotlin, rust))
         assertTrue(before.rows.none { it.pending })
+        for (side in listOf(kotlin, rust)) {
+            val items = fixture.items(side.remote)
+            val ids = fake.itemUids(side.remote.uid).associateBy { title(String(items.fetch(it).content, Charsets.UTF_8)) }
+            fake.setAccessLevel(side.remote.uid, 1L)
+            items.batch(ids.values.map { items.fetch(it).apply { setContent("unreadable") } }.toTypedArray())
+            fake.setAccessLevel(side.remote.uid, 0L)
+            assertEquals(2, side.sync().failed)
+            side.edit("Kept") { summary = "Phone" }
+            side.remove("Also kept")
+            fake.setAccessLevel(side.remote.uid, 1L)
+            items.batch(arrayOf(items.fetch(ids.getValue("Kept")).apply { setContent(todo("Owner")) },
+                items.fetch(ids.getValue("Also kept")).apply { setContent(todo("Restored")) }))
+            fake.setAccessLevel(side.remote.uid, 0L)
+            val repaired = side.sync()
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, repaired.outcome)
+            assertEquals(listOf("Owner", "Restored"), repaired.rows.map { title(it.text) }.sorted())
+            assertTrue(repaired.rows.none { it.deleted })
+            assertTrue(repaired.sent.isEmpty())
+            assertTrue(repaired.rows.none { it.pending })
+            assertTrue(side.sync().sent.isEmpty())
+        }
     }
 
     /** Times whole first downloads. `-e listingEvents 500` sets the size. */
@@ -271,7 +374,7 @@ class RustTaskSyncRuntimeTest {
         private val cache = EtebaseLocalCache.getInstance(context, account.name)
         val failed get() = synchronized(cache) { cache.failedItems(remote.uid) }
         private val list: LocalTaskList
-        val batchPath = Regex(Regex.escape("collection/${remote.uid}/item/batch/"))
+        val batchPath = Regex(Regex.escape("collection/${remote.uid}/item/transaction/"))
         val listingPath = Regex(Regex.escape("collection/${remote.uid}/item/"))
         var lastResult = SyncResult()
             private set
@@ -322,6 +425,56 @@ class RustTaskSyncRuntimeTest {
         fun edit(title: String, change: Task.() -> Unit) {
             val row = find(title)
             row.updateAsDirty(checkNotNull(row.task).apply(change))
+        }
+
+        fun checkRetainedEdit() {
+            try {
+                assertTrue(list.keepUnsentChanges(context))
+            } finally {
+                cancelUnsentChanges(context)
+            }
+        }
+
+        fun rejectCopiedParent(childFirst: Boolean) = runBlocking {
+            val parentUid = checkNotNull(find("Parent").uuid)
+            val childUid = checkNotNull(find("Child").uuid)
+            val parent = Task().apply { uid = parentUid; summary = "Copy parent" }
+            val child = Task.tasksFromReader(todo("Copy child", "RELATED-TO;RELTYPE=PARENT:$parentUid").reader())
+                .single().apply { uid = childUid }
+            val other = Task().apply { uid = "independent"; summary = "Independent" }
+            val tasks = if (childFirst) listOf(child, other, parent) else listOf(parent, child, other)
+            val result = ImportResult()
+            var rejected = false
+            importBatch(tasks, result, { requireNotNull(it.uid) }, list::importMatches,
+                choose = { DuplicateChoice.COPY }, stillCurrent = { true }, progress = { _, _ -> },
+                prepare = { it.remapTaskLinks(tasks) }) { task, target, _ ->
+                if (task === parent) {
+                    rejected = true
+                    throw java.io.IOException("Test provider rejected the parent")
+                }
+                task.uid = target
+                LocalTask(list, task, target, null).addAsDirty()
+            }
+            assertTrue(rejected)
+            assertEquals(listOf("Child", "Independent", "Parent"), list.findAll().mapNotNull { it.task?.summary }.sorted())
+            assertEquals(2L, result.failed)
+            assertEquals(1L, result.added)
+
+            // Re-read the same two source tasks for a successful retry, with the child first.
+            val retry = Task.tasksFromReader(todo("Copy child", "RELATED-TO:$parentUid").reader())
+                .single().apply { uid = childUid }
+            val pair = listOf(retry, parent)
+            val success = ImportResult()
+            importBatch(pair, success, { requireNotNull(it.uid) }, list::importMatches,
+                choose = { DuplicateChoice.COPY }, stillCurrent = { true }, progress = { _, _ -> },
+                prepare = { it.remapTaskLinks(pair) }) { task, target, _ ->
+                task.uid = target
+                LocalTask(list, task, target, null).addAsDirty()
+            }
+            assertEquals(2L, success.added)
+            val saved = checkNotNull(find("Copy parent").uuid)
+            assertTrue(saved != parentUid)
+            assertEquals(saved, checkNotNull(find("Copy child").task).relatedTo.single().value)
         }
 
         fun seedStoredRevision() {
