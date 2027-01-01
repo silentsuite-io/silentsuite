@@ -1905,3 +1905,70 @@ describe('saving a scoped recurring edit', () => {
     return expect.objectContaining({ revision })
   }
 })
+
+describe('Duplicate event', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.createEvent.mockResolvedValue('saved')
+  })
+
+  it('prefills a new event from the original without its repeat rule', async () => {
+    const original = makeEvent({
+      title: 'Team standup',
+      location: 'Room 2',
+      description: 'Bring notes',
+      recurrenceRule: 'FREQ=WEEKLY',
+      categories: ['Work'],
+    })
+    renderWithIntl(<EventDialog mode="create" duplicateOf={original} onClose={mocks.onClose} />)
+
+    expect(screen.getByRole('dialog', { name: 'Duplicate event' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Event title')).toHaveValue('Team standup')
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+
+    await waitFor(() => expect(mocks.createEvent).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'Team standup',
+      location: 'Room 2',
+      description: 'Bring notes',
+      startDate: original.startDate,
+      endDate: original.endDate,
+      recurrenceRule: null,
+      calendarId: 'cal-a',
+    })))
+    expect(mocks.updateEvent).not.toHaveBeenCalled()
+  })
+
+  it('offers Duplicate while editing and asks before dropping unsaved edits', async () => {
+    const onDuplicate = vi.fn()
+    renderWithIntl(<EventDialog mode="edit" event={makeEvent()} onDuplicate={onDuplicate} onClose={mocks.onClose} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Duplicate event' }))
+    expect(onDuplicate).toHaveBeenCalledOnce()
+
+    fireEvent.change(screen.getByLabelText('Event title'), { target: { value: 'Unsaved rename' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Duplicate event' }))
+    expect(onDuplicate).toHaveBeenCalledOnce()
+    fireEvent.click(await screen.findByRole('button', { name: 'Discard' }))
+    expect(onDuplicate).toHaveBeenCalledTimes(2)
+  })
+
+  it('selects the calendar the main form would offer', async () => {
+    // A writable original keeps its calendar, even when it is not the default.
+    renderWithIntl(<EventDialog mode="create" duplicateOf={makeEvent({ calendarId: 'cal-b' })} onClose={mocks.onClose} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+    await waitFor(() => expect(mocks.createEvent).toHaveBeenCalledWith(expect.objectContaining({ calendarId: 'cal-b' })))
+  })
+
+  it('falls back to the default calendar for a read-only original', async () => {
+    const original = mocks.calendars
+    mocks.calendars = original.map((calendar) => (calendar.id === 'cal-b' ? { ...calendar, accessLevel: 0 } : calendar))
+    onTestFinished(() => { mocks.calendars = original })
+    renderWithIntl(<EventDialog mode="create" duplicateOf={makeEvent({ calendarId: 'cal-b' })} onClose={mocks.onClose} />)
+
+    // The picker offers only calendars that take new events, as in the main form,
+    // and the default one is the selection from the start.
+    expect(screen.queryByRole('button', { name: 'Family' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+    await waitFor(() => expect(mocks.createEvent).toHaveBeenCalledWith(expect.objectContaining({ calendarId: 'cal-a' })))
+  })
+})

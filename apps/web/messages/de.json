@@ -1959,6 +1959,8 @@
     "confirmDeleteMessage": "„{title}“ löschen? Das kann nicht rückgängig gemacht werden.",
     "deleteEventHeading": "Termin löschen",
     "deleteEventDescription": "Diesen Termin aus dem ausgewählten Kalender entfernen.",
+    "duplicateEvent": "Termin duplizieren",
+    "duplicateEventDescription": "Einen neuen Termin mit diesen Angaben beginnen. Wiederholung und Gäste werden nicht übernommen.",
     "deleteEvent": "Termin löschen",
     "unsafeSplit": "Nichts gespeichert. Beim Teilen dieser Serie könnte sich ein Termin ändern oder verschwinden. Bearbeite einzelne Termine oder brich ab, um die Serie unverändert zu lassen.",
     "reopenToEdit": "Termin nicht gespeichert. Kopiere deine Änderungen und öffne den Termin erneut, bevor du ihn weiter bearbeitest.",

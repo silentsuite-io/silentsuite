@@ -9,7 +9,7 @@ import { ChevronDown, ChevronLeft, ChevronRight, PanelRightOpen, Search as Searc
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
 import { useTimeFormat } from '@/app/hooks/use-time-format'
 import { addMonths, formatDate, formatLocale, startOfWeek, getWeekNumber } from '@/app/lib/date'
-import { useCalendarStore } from '@/app/stores/use-calendar-store'
+import { useCalendarStore, type StoredCalendarEvent } from '@/app/stores/use-calendar-store'
 import { useCalendarListStore } from '@/app/stores/use-calendar-list-store'
 import { useShownCalendars, useShownEventsOf } from '@/app/lib/birthday-calendar/shown'
 import { useCalendarViews } from '@/app/hooks/use-calendar-views'
@@ -167,6 +167,7 @@ interface CreateDialogState {
   startDate: Date
   endDate: Date
   allDay: boolean
+  duplicateOf?: StoredCalendarEvent
 }
 
 function CalendarPageBody() {
@@ -503,6 +504,29 @@ function CalendarPageBody() {
       : undefined),
     [selectedEventId, events, openEventDeleted],
   )
+
+  const handleDuplicateEvent = useCallback(() => {
+    if (!selectedEvent) return
+    // Duplicate the occurrence that was opened: a series member copies its own date and time,
+    // never the series rule or its guests.
+    const shift = eventInstanceDate && selectedEvent.recurrenceRule
+      ? eventInstanceDate.getTime() - selectedEvent.startDate.getTime() : 0
+    const duplicateOf = shift ? {
+      ...selectedEvent,
+      startDate: eventInstanceDate!,
+      endDate: new Date(selectedEvent.endDate.getTime() + shift),
+    } : selectedEvent
+    setSelectedEvent(null)
+    setEventInstanceDate(undefined)
+    setEventDropped(undefined)
+    setCreateDialog({
+      startDate: duplicateOf.startDate,
+      endDate: duplicateOf.endDate,
+      allDay: duplicateOf.allDay,
+      duplicateOf,
+    })
+  }, [selectedEvent, eventInstanceDate, setSelectedEvent])
+
 
   /** The time a new event starts from: now, on the shown day in a one-day view. */
   function newEventNow(): Date {
@@ -952,6 +976,7 @@ function CalendarPageBody() {
           startDate={createDialog.startDate}
           endDate={createDialog.endDate}
           allDay={createDialog.allDay}
+          duplicateOf={createDialog.duplicateOf}
           onClose={handleCreateDialogClose}
         />
       )}
@@ -965,6 +990,7 @@ function CalendarPageBody() {
           instanceDate={eventInstanceDate}
           startDate={eventDropped?.startDate}
           endDate={eventDropped?.endDate}
+          onDuplicate={handleDuplicateEvent}
           onClose={handleEventDetailClose}
         />
       )}
