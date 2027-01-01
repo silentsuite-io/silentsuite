@@ -689,6 +689,33 @@ class LostBatchAnswerDuplicateRuntimeTest {
         }
     }
 
+    @Test fun anUnavailableCalendarKeepsItsSyncedEventsWhileAnotherCalendarOpens() {
+        val (account, work, local) = syncedEmptyCalendar("unavailable-calendar")
+        insertAsCalendarApp(local, "Already synced")
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, sync(account, local))
+        val before = localRows(local).single()
+        assertEquals(0L, before.dirty)
+
+        val client = checkNotNull(provider)
+        val manager = server.collectionManager
+        val home = manager.create(Constants.ETEBASE_TYPE_CALENDAR, ItemMetadata().apply { name = "Home" }, "")
+        manager.upload(home)
+        val cache = EtebaseLocalCache.getInstance(context, account.name)
+        val readable = synchronized(cache) {
+            cache.collectionSet(manager, home)
+            cache.collectionGet(manager, home.uid)
+        }
+        val inventory = reconcileLocalCalendars(context, client, account, AccountSettings(context, account),
+            listOf(readable), setOf(work.uid))
+        assertEquals(before, localRows(local).single())
+        assertEquals(listOf(home.uid), calendarsToSync(account, client, inventory).map { it.name })
+        assertEquals(1, inventory.unavailableCount)
+
+        val recovered = updateLocalCalendars(context, client, account, AccountSettings(context, account))
+        assertTrue(work.uid in recovered.synced)
+        assertEquals(before, localRows(local).single())
+    }
+
     @Test fun nativeCalendarSyncReminderAndWidgetReadWithWebCalendarOffAndOn() {
         // The OkHttp interceptor owns every request to this fixture, including requests using the hosted URI.
         fake = FakeEtebaseServer("https://server.silentsuite.io/")
