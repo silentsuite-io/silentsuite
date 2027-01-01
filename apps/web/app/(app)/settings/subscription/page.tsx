@@ -360,6 +360,7 @@ function HostedSubscriptionPage() {
   const [offerQuote, setOfferQuote] = useState<{ offer: AnnualOffer; owner: OperationOwner; sequence: number } | null>(null)
   const [showCancelDialog, setShowCancelDialog] = useState(false)
   const [cancelledHere, setCancelledHere] = useState(false)
+  const [invoiceState, setInvoiceState] = useState<'idle' | 'opening' | 'failed'>('idle')
   const [cancelling, setCancelling] = useState(false)
   const [cancelError, setCancelError] = useState<{ owner: OperationOwner; message: string } | null>(null)
   const [keeping, setKeeping] = useState<'idle' | 'busy' | 'delayed'>('idle')
@@ -680,6 +681,43 @@ function HostedSubscriptionPage() {
     setShowPlanSelection(false)
   }
 
+  // Check only in Settings, without putting a payment link in account state.
+  // Stripe can retry in the meantime, so opening the invoice checks again.
+  const [openRenewal, setOpenRenewal] = useState<SubscriptionData | null>(null)
+  useEffect(() => {
+    if (!pageOwned || data?.status !== 'past_due' || data.capabilities?.canCancelNow !== true
+      || data.capabilities.canRetryPayment || cancelledHere) return
+    let current = true
+    const read = createAuthenticatedPaymentFetch(principal.id, principal.epoch, () => current)
+    void read(`${BILLING_API_URL}/subscription/renewal-invoice?preview=1`, {
+      method: 'POST', credentials: 'include', cache: 'no-store',
+    }).then(async res => {
+      if (res.ok && (await res.json()).available === true && current && captureOwner()) setOpenRenewal(data)
+    }).catch(() => { /* Keep cancellation available when Stripe cannot confirm an open invoice. */ })
+    return () => { current = false }
+  }, [pageOwned, data, principal, cancelledHere, captureOwner])
+
+  async function openRenewalInvoice() {
+    if (!captureOwner() || invoiceState === 'opening') return
+    setInvoiceState('opening')
+    try {
+      const res = await createAuthenticatedPaymentFetch(principal.id, principal.epoch)(`${BILLING_API_URL}/subscription/renewal-invoice`, {
+        method: 'POST', credentials: 'include', cache: 'no-store',
+      })
+      const url = res.ok ? (await res.json()).url : null
+      if (!captureOwner()) return
+      if (typeof url !== 'string' || !url.startsWith('https://invoice.stripe.com/i/')) {
+        setOpenRenewal(null)
+        setInvoiceState('failed')
+        return
+      }
+      window.location.assign(url)
+      setInvoiceState('idle')
+    } catch {
+      if (captureOwner()) setInvoiceState('failed')
+    }
+  }
+
   async function handleCancel() {
     const owner = captureOwner()
     if (!owner) return
@@ -861,6 +899,8 @@ function HostedSubscriptionPage() {
     && !capabilities.canStartPaidSubscription
   const endedHere = pageOwned && cancelledHere
   const canCancelNow = data.status === 'past_due' && capabilities.canCancelNow === true && !endedHere
+  const canUpdateCard = pageOwned && canCancelNow && openRenewal === data
+    && !notice && !capabilities.canRetryPayment && !showPaidRecovery && !paymentConfirmationPending && !paymentReturnFailure
   // Reactivate only for an ended subscription; an ended trial or an unfinished payment subscribes.
   const paidRecoveryLabel = free && !capabilities.canRetryPayment ? t('get') : capabilities.canRetryPayment
     ? page('retryPayment')
@@ -917,7 +957,7 @@ function HostedSubscriptionPage() {
         {!notice && data.status === 'past_due' && !capabilities.canRetryPayment && (
           <p className="text-sm text-[rgb(var(--muted))]">
             {/* Only a confirmed open flow changes what Subscribe does; a failed or pending read keeps the plain sentence. */}
-            {endedHere ? <EndedHere /> : page('notThrough')}{showPaidRecovery && (showCryptoFlowNotice
+            {endedHere ? <EndedHere /> : page(canUpdateCard ? 'renewalFailed' : 'notThrough')}{showPaidRecovery && (showCryptoFlowNotice
               ? ` ${page('openCrypto', { action: paidRecoveryLabel })}`
               : ` ${page('newPlan', { action: paidRecoveryLabel })}`)}
           </p>
@@ -1076,8 +1116,16 @@ function HostedSubscriptionPage() {
           </div>
         )}
 
+        {canCancelNow && pageOwned && invoiceState === 'failed' && (
+          <p role="alert" className="text-sm text-red-600 dark:text-red-400">{page('invoiceUnavailable')}</p>
+        )}
         {(showPaidRecovery || hasLiveSubscriptionActions || canCancelNow) && (
           <div className="flex flex-col gap-3 sm:flex-row">
+            {canUpdateCard && (
+              <Button size="sm" className="w-full sm:w-auto min-h-11" disabled={invoiceState === 'opening' || cancelling} onClick={openRenewalInvoice}>
+                {page('updateCard')}
+              </Button>
+            )}
             {showPaidRecovery && (
               <Button size="sm" className="w-full sm:w-auto min-h-11 max-md:scroll-mb-20" onClick={openPaymentRecovery}>
                 {paidRecoveryLabel}
@@ -1088,6 +1136,7 @@ function HostedSubscriptionPage() {
                 variant="outline"
                 size="sm"
                 className="w-full sm:w-auto min-h-11 border-red-500/30 text-red-600 dark:text-red-400 hover:bg-red-500/10"
+                disabled={invoiceState === 'opening'}
                 onClick={() => { captureModalOpener(); setCancelError(null); setShowCancelDialog(true) }}
               >
                 {page('cancel')}

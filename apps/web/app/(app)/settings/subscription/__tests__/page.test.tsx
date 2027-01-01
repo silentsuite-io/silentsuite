@@ -1148,6 +1148,54 @@ describe('SubscriptionPage S2b confirmation ownership and store refresh', () => 
     const pastDue = { ...baseSubscription, status: 'past_due', capabilities: { ...baseSubscription.capabilities, canCancelNow: true } }
     const ended = { ...pastDue, status: 'cancelled', capabilities: { ...baseSubscription.capabilities, canReactivate: true, canCancelNow: false } }
 
+    function renewalPage(available: boolean) {
+      routeBilling([() => json(pastDue)])
+      const routed = vi.mocked(fetch)
+      const plain = routed.getMockImplementation()!
+      routed.mockImplementation(async (url, init) => String(url) === 'https://billing.test/subscription/renewal-invoice?preview=1'
+        ? json({ available }) as Response : plain(url, init))
+      render(<SubscriptionPage />)
+    }
+
+    it('does not offer a card update when the renewal has settled', async () => {
+      renewalPage(false)
+      expect(await screen.findByText(/last payment didn.t go through/i)).toBeInTheDocument()
+      await settle()
+      expect(screen.queryByRole('button', { name: 'Update card' })).not.toBeInTheDocument()
+    })
+
+    it('keeps cancellation separate and rejects a different payment origin', async () => {
+      renewalPage(true)
+      const update = await screen.findByRole('button', { name: 'Update card' })
+      const pending = gate(json({}))
+      vi.mocked(fetch).mockImplementationOnce(() => pending.promise as Promise<Response>)
+      fireEvent.click(update)
+      expect(update).toBeDisabled()
+      expect(screen.getByRole('button', { name: /^cancel subscription$/i })).toBeDisabled()
+      pending.release(json({ url: 'https://invoice.stripe.com.example.org/i/fake' }))
+      expect(await screen.findByText(/couldn.t open the invoice/i)).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Update card' })).not.toBeInTheDocument()
+    })
+
+    it('requests only the existing renewal and explains when it is unavailable', async () => {
+      renewalPage(true)
+      const update = await screen.findByRole('button', { name: 'Update card' })
+      expect(screen.getByText(/pay the open invoice/i)).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /^subscribe|retry payment/i })).not.toBeInTheDocument()
+      fireEvent.click(update)
+      expect(await screen.findByText(/couldn.t open the invoice/i)).toBeInTheDocument()
+      expect(fetch).toHaveBeenCalledWith('https://billing.test/subscription/renewal-invoice',
+        expect.objectContaining({ method: 'POST', credentials: 'include' }))
+      expect(screen.getByRole('button', { name: /^cancel subscription$/i })).toBeEnabled()
+    })
+
+    it('keeps the previous message with an older server', async () => {
+      routeBilling([() => json(pastDue)])
+      render(<SubscriptionPage />)
+      expect(await screen.findByText(/last payment didn.t go through/i)).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Update card' })).not.toBeInTheDocument()
+    })
+
     it('says that the subscription ends now, without promising access until the unpaid period ends', async () => {
       routeBilling([() => json(pastDue)])
       render(<SubscriptionPage />)
