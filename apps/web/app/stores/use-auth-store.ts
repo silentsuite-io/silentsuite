@@ -3783,7 +3783,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     if (isDesktopBundle) return refreshDesktopSubscription(set, get)
     const originalUser = get().user
     const epoch = getAccountEpoch()
-    const generation = captureSessionBoundary()
+    const logoutGeneration = readLogoutGeneration()
+    const generation = captureSessionBoundary(true, logoutGeneration)
     const current = () => generation() && getAccountEpoch() === epoch && get().user === originalUser
     const signedOut = (boundary: number) => generation() && get().user === null && getAccountEpoch() === boundary
     if (!current()) return false
@@ -3894,6 +3895,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         const owned = () => generation() && get().user === originalUser && getAccountEpoch() === owner.epoch
         // Recheck after resuming: microtasks queued by the reset run before this continuation.
         if (!(await resetInMemoryAccountState('restore', owned, owner)) || !owned()) return false
+        establishLogoutGeneration(logoutGeneration)
       }
       syncAdminCookie(isAdmin, rememberDevice)
       removeOtherSavedCopies(data.id)
@@ -3918,7 +3920,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     // own reset may replace the token. Another account's arrival ends it silently.
     const originalUser = get().user
     const owner: AccountBoundaryOwner = { epoch: getAccountEpoch(), etebaseDestroyed: false }
-    const generation = captureSessionBoundary()
+    const logoutGeneration = readLogoutGeneration()
+    const generation = captureSessionBoundary(true, logoutGeneration)
     const current = () => generation() && get().user === originalUser && getAccountEpoch() === owner.epoch
     const signedOut = (epoch = owner.epoch) => generation() && get().user === null && getAccountEpoch() === epoch
     const clearSignedOut = () => clearLocalAuthMaterial('invalid-hosted-auth', signedOut)
@@ -4071,7 +4074,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           return
         }
         // Recheck after resuming: microtasks queued by the reset run before this continuation.
-        if (get().user?.id !== data.id && (!(await resetInMemoryAccountState('restore', current, owner)) || !current())) return
+        if (get().user?.id !== data.id) {
+          if (!(await resetInMemoryAccountState('restore', current, owner)) || !current()) return
+          // A new tab can show the hosted account without ever unlocking sync.
+          establishLogoutGeneration(logoutGeneration)
+        }
         syncAdminCookie(isAdmin, rememberDevice)
         removeOtherSavedCopies(data.id)
         markHostedValidation(data.id, rememberDevice)
