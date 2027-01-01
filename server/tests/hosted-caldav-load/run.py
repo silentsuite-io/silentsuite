@@ -377,14 +377,16 @@ def api_load(owners, interval, stop, results):
     from etebase_server.hosted_caldav.control import dispatch
 
     rng = random.Random()
-    latencies, disabled, errors = [], 0, 0
+    latencies, disabled, denied, errors = [], 0, 0, 0
     users = get_user_model().objects
     while not stop.is_set():
         started = time.monotonic()
         try:
             user = users.get(pk=rng.choice(owners))
             token = AuthToken.objects.create(user=user)
-            if not dispatch("sources", user, token, {})["enabled"]:
+            status = dispatch("sources", user, token, {})
+            if not status["enabled"]:
+                denied += int(status.get("premiumRequired", False))
                 disabled += 1
             token.delete()
         except Exception:
@@ -392,7 +394,7 @@ def api_load(owners, interval, stop, results):
             errors += 1
         latencies.append(time.monotonic() - started)
         stop.wait(interval)
-    results.put((latencies, disabled, errors))
+    results.put((latencies, disabled, denied, errors))
 
 
 class Load:
@@ -408,11 +410,12 @@ class Load:
 
     def finish(self):
         self.stop.set()
-        latencies, disabled, errors = [], 0, 0
+        latencies, disabled, denied, errors = [], 0, 0, 0
         for _ in self.processes:
-            values, off, failed = self.results.get(timeout=60)
+            values, off, refused, failed = self.results.get(timeout=60)
             latencies += values
             disabled += off
+            denied += refused
             errors += failed
         for process in self.processes:
             process.join(timeout=10)
@@ -422,7 +425,8 @@ class Load:
             return round(latencies[min(len(latencies) - 1, int(p * len(latencies)))] * 1000) if latencies else None
 
         return {"api_calls": len(latencies), "api_enabled": len(latencies) - disabled - errors, "api_p50_ms": percentile(0.5), "api_p95_ms": percentile(0.95),
-                "api_max_ms": percentile(1), "api_access_unavailable": disabled, "api_errors": errors}
+                "api_max_ms": percentile(1), "api_access_unavailable": disabled, "api_errors": errors,
+                "api_explicit_denials": denied, "api_other_unavailable": disabled - denied}
 
 
 # --- Harness --------------------------------------------------------------------------

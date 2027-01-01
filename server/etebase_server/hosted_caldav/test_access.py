@@ -357,6 +357,12 @@ def test_live_api_refresh_does_not_block_worker_or_second_request(auth, monkeypa
         first = pool.submit(listing)
         try:
             assert started.wait(timeout=10)
+            # A second listing while the expired lease is being renewed has no entitlement yet.
+            pending = dispatch("sources", *auth, {})
+            assert not pending["enabled"] and "premiumRequired" not in pending
+            assert pending["sources"][0]["label"] is None
+            assert pending["sources"][0]["rights"] == []
+            assert pending["sources"][0]["capabilities"] == []
             test_control.denied(503, "changes", *auth, {"epoch": 1, "sinceRevision": 0}, source.pk)
             ticket = worker.claim()
             worker.process(ticket)
@@ -365,5 +371,6 @@ def test_live_api_refresh_does_not_block_worker_or_second_request(auth, monkeypa
         finally:
             resume.set()
         assert first.result(timeout=10)["enabled"]
+    assert dispatch("sources", *auth, {})["enabled"]
     assert calls == [auth[0].pk]
     assert dispatch("changes", *auth, {"epoch": 1, "sinceRevision": 0}, source.pk)["reset"]

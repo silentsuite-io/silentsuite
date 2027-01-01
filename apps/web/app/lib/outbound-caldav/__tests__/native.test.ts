@@ -1390,3 +1390,71 @@ it('refreshes a newly changed source without retrying the same stale snapshot in
     vi.useRealTimers()
   }
 })
+
+it.each(['unchanged', 'changed', 'sustained'])('shares busy refresh slots after a write (%s)', async scenario => {
+  vi.useFakeTimers({ now: now() })
+  const sustained = scenario === 'sustained'
+  const states = Array.from({ length: 10 }, (_, i) => {
+    const state = view(native.collection.uid, 'full')
+    state.grant.id = `grant-${i}`
+    if (sustained || i < 2) state.grant.phase = 'stale'
+    return state
+  })
+  let active = 0, peak = 0, commits = 0, committedAt = 0
+  const published = new Map<string, number>()
+  const send = vi.fn<typeof fetch>().mockImplementation(async url => {
+    const endpoint = path(url)
+    if (endpoint === '/capability') return Response.json({ enabled: true })
+    if (endpoint === '/grants') return Response.json({ grants: states.map(s => legacyGrant(s.grant)) })
+    const state = states.find(s => endpoint.startsWith(`/grants/${s.grant.id}/`))!
+    if (endpoint.endsWith('/state')) return Response.json(legacyState(state))
+    if (endpoint.endsWith('/commit')) {
+      committedAt = Date.now()
+      commits++
+      state.work = []
+      const token = scenario === 'unchanged' ? state.grant.sourceToken! : `token-${commits}`
+      Object.assign(native.collection.encryptedCollection, { stoken: token })
+      for (const other of states) {
+        other.grant = {
+          ...other.grant, phase: 'stale', generation: other.grant.generation + Number(other === state),
+          sourceToken: token, sources: [{ uid: native.collection.uid, token, kind: 'events' }],
+        }
+      }
+      return Response.json({ committed: true })
+    }
+    if (endpoint.endsWith('/publish')) {
+      const grant = state.grant
+      peak = Math.max(peak, ++active)
+      await new Promise(resolve => setTimeout(resolve, 1000))
+      active--
+      if (grant.generation !== state.grant.generation || grant.sourceToken !== state.grant.sourceToken) {
+        return new Response(null, { status: 409 })
+      }
+      state.grant.phase = 'fresh'
+      published.set(grant.id, Date.now())
+    }
+    return Response.json({ grant: legacyGrant(state.grant) })
+  })
+  try {
+    for (const state of states) await native.approve(state.grant)
+    listSource(native)
+    const poller = startPolling(publisherContext(send), new AbortController().signal, release, { viewed: () => false, approved: () => false })
+    try {
+      for (let round = 0; round < (sustained ? 12 : 1); round++) {
+        for (const state of states.slice(8, sustained ? 10 : 9)) {
+          const uid = `event-${round}-${state.grant.id}`
+          state.work = [{ ...offered('create', event(uid, 'Test')), id: uid, href: uid + '.ics', expiresAt: '2026-12-01T10:01:00Z' }]
+        }
+        await vi.advanceTimersByTimeAsync(sustained ? 3000 : 12000)
+      }
+      expect(peak).toBe(2)
+      expect(commits).toBe(sustained ? 24 : 1)
+      if (sustained) expect(published.size).toBe(states.length)
+      else expect(published.get('grant-8')! - committedAt).toBeLessThanOrEqual(5000)
+    } finally {
+      poller.stop()
+    }
+  } finally {
+    vi.useRealTimers()
+  }
+})
