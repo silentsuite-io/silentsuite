@@ -101,6 +101,11 @@ internal fun updateLocalCalendars(context: Context, provider: ContentProviderCli
             collections = etebaseLocalCache.collections(colMgr).mapNotNull { col ->
                 try {
                     when (val type = col.collectionType) {
+                        // The SDK also returns this sentinel for missing or invalid types.
+                        "BAD TYPE" -> {
+                            unavailable.add(col.uid)
+                            null
+                        }
                         Constants.ETEBASE_TYPE_CALENDAR, ExternalCalDavWire.COLLECTION_TYPE -> CachedCollection(col, col.meta, type)
                         else -> null
                     }

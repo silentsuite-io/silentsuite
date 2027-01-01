@@ -159,7 +159,14 @@ class EtebaseLocalCache private constructor(context: Context, username: String) 
         type: String,
         onUndecodable: (uid: String, error: EtebaseException) -> Unit,
     ): List<CachedCollection> =
-        decodeEach(collections(colMgr, type = type), { it.uid }, { CachedCollection(it, it.meta, it.collectionType) }, onUndecodable)
+        decodeEach(
+            collections(colMgr),
+            uidOf = { it.uid },
+            decode = { CachedCollection(it, it.meta, type) },
+            onUndecodable = onUndecodable,
+            // Legacy shares may need to decode metadata just to determine the type.
+            include = { it.collectionType == type },
+        )
 
     fun collectionGet(colMgr: CollectionManager, colUid: String): CachedCollection {
         return fsCache.collectionGet(colMgr, colUid).let {
@@ -462,9 +469,10 @@ internal inline fun <T, R : Any> decodeEach(
     uidOf: (T) -> String,
     decode: (T) -> R,
     onUndecodable: (uid: String, error: EtebaseException) -> Unit,
+    include: (T) -> Boolean = { true },
 ): List<R> = entries.mapNotNull { entry ->
     try {
-        decode(entry)
+        if (include(entry)) decode(entry) else null
     } catch (e: EtebaseException) {
         onUndecodable(uidOf(entry), e)
         null

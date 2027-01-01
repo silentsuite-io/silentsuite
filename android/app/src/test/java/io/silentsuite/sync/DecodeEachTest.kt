@@ -9,6 +9,26 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DecodeEachTest {
+    @Test fun `a legacy share with unreadable type does not hide healthy calendars`() {
+        val reported = mutableListOf<String>()
+        val decoded = decodeEach(
+            listOf("first", "legacy", "notes", "last"),
+            uidOf = { it },
+            decode = { check(it != "notes"); it },
+            onUndecodable = { uid, _ -> reported += uid },
+            include = { uid ->
+                val type = when (uid) {
+                    "legacy" -> throw MsgPackException("invalid collection type")
+                    "notes" -> "notes"
+                    else -> "calendar"
+                }
+                type == "calendar"
+            },
+        )
+        assertEquals(listOf("first", "last"), decoded)
+        assertEquals(listOf("legacy"), reported)
+    }
+
     @Test fun `an undecodable entry is reported and left out while the others still decode`() {
         val reported = mutableListOf<Pair<String, EtebaseException>>()
         val decoded = decodeEach(
