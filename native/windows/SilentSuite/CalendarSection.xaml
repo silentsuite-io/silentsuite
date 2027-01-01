@@ -8,6 +8,7 @@
     <KeyboardAccelerator Key="Number1" Invoked="OnMonthKey" Modifiers="Control" />
     <KeyboardAccelerator Key="Number2" Invoked="OnWeekKey" Modifiers="Control" />
     <KeyboardAccelerator Key="Number3" Invoked="OnAgendaKey" Modifiers="Control" />
+    <KeyboardAccelerator Key="F" Invoked="OnSearchKey" Modifiers="Control" />
   </local:Section.KeyboardAccelerators>
   <local:Section.Resources>
     <ResourceDictionary>
@@ -63,12 +64,13 @@
       </Style>
     </ResourceDictionary>
   </local:Section.Resources>
-  <Grid Margin="0,4,0,0" RowSpacing="12" SizeChanged="OnLayoutChanged">
+  <Grid Margin="0,4,0,0" SizeChanged="OnLayoutChanged">
     <Grid.RowDefinitions>
       <RowDefinition Height="Auto" />
       <RowDefinition Height="Auto" />
       <RowDefinition Height="*" />
     </Grid.RowDefinitions>
+    <ContentControl x:Name="NavigationBar" IsTabStop="False" HorizontalContentAlignment="Stretch">
     <Grid x:Name="Toolbar" ColumnSpacing="8">
       <Grid.RowDefinitions>
         <RowDefinition Height="Auto" />
@@ -165,6 +167,8 @@
           </DropDownButton.Flyout>
         </DropDownButton>
         <StackPanel x:Name="ViewActions" Grid.Column="1" Orientation="Horizontal" Spacing="8">
+          <Button x:Name="SearchButton" FontSize="18" CornerRadius="12" Style="{StaticResource IconButton}" Tag="search" Width="40" Height="40"
+              AutomationProperties.Name="Search events" ToolTipService.ToolTip="Search events" Click="OnOpenSearch" />
           <Border VerticalAlignment="Center" BorderBrush="{ThemeResource border}" BorderThickness="1" CornerRadius="12">
             <StackPanel Orientation="Horizontal">
               <RadioButton x:Name="WeekItem" Content="Week" Style="{StaticResource Segment}" GroupName="CalendarPeriod" />
@@ -185,22 +189,41 @@
         </StackPanel>
       </Grid>
     </Grid>
+    </ContentControl>
     <Grid Grid.Row="1" Margin="4,0">
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="*" MaxWidth="448" />
       </Grid.ColumnDefinitions>
       <StackPanel>
-        <ScrollViewer x:Name="ProviderArea" MaxHeight="112" Margin="0,0,0,10" Visibility="Collapsed"
+        <ScrollViewer x:Name="ProviderArea" MaxHeight="112" Margin="0,12,0,0" Visibility="Collapsed"
             IsTabStop="False" HorizontalContentAlignment="Stretch">
           <StackPanel x:Name="ProviderRows" Spacing="4" />
         </ScrollViewer>
-        <TextBox x:Name="SearchBox" CornerRadius="12" AutomationProperties.Name="Search events" PlaceholderText="Search events..."
-            Style="{StaticResource SearchField}" TextChanged="OnSearch" KeyDown="OnSearchInput">
-          <TextBox.KeyboardAccelerators>
-            <KeyboardAccelerator Key="F" Invoked="OnSearchKey" Modifiers="Control" />
-          </TextBox.KeyboardAccelerators>
-        </TextBox>
-        <ListView x:Name="Results" Margin="0,8,0,0" MaxHeight="276" AutomationProperties.Name="Matching events"
+      </StackPanel>
+    </Grid>
+    <Border Grid.Row="2" Margin="0,12,0,0" BorderBrush="{ThemeResource border}" BorderThickness="1" CornerRadius="8">
+      <Grid>
+        <local:MonthView x:Name="Month" Visibility="Collapsed" />
+        <local:WeekView x:Name="Week" />
+        <local:AgendaView x:Name="Agenda" Visibility="Collapsed" />
+      </Grid>
+    </Border>
+    <!-- Keep the measured toolbar in place while the results cover the grid. -->
+    <StackPanel x:Name="SearchPanel" Grid.RowSpan="3" VerticalAlignment="Top" Visibility="Collapsed"
+        KeyDown="OnSearchInput" Spacing="4">
+      <Grid ColumnSpacing="8">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+        <TextBox x:Name="SearchBox" Height="40" CornerRadius="4" AutomationProperties.Name="Search events" PlaceholderText="Search events..."
+            Style="{StaticResource SearchField}" TextChanged="OnSearch" />
+        <Button Grid.Column="1" x:Name="CloseSearchButton" Style="{StaticResource IconButton}" Tag="x" Width="40" Height="40"
+            AutomationProperties.Name="Close search" ToolTipService.ToolTip="Close search" Click="OnCloseSearch" />
+      </Grid>
+      <Grid x:Name="SearchResults" Background="{ThemeResource background}" CornerRadius="12"
+          BorderBrush="{ThemeResource border}" BorderThickness="1" Visibility="Collapsed">
+        <ListView x:Name="Results" Margin="8" MaxHeight="276" AutomationProperties.Name="Matching events"
             SelectionMode="None" IsItemClickEnabled="True" ItemClick="OnResult" Visibility="Collapsed">
           <ListView.ItemContainerStyle>
             <Style BasedOn="{StaticResource DefaultListViewItemStyle}" TargetType="ListViewItem">
@@ -227,16 +250,9 @@
             </DataTemplate>
           </ListView.ItemTemplate>
         </ListView>
-        <TextBlock x:Name="NoResults" Text="No results" FontSize="12" Height="16" Margin="12,8,0,0"
+        <TextBlock x:Name="NoResults" Text="No results" FontSize="12" Height="16" Margin="12,8"
             Foreground="{ThemeResource muted}" AutomationProperties.LiveSetting="Polite" Visibility="Collapsed" />
-      </StackPanel>
-    </Grid>
-    <Border Grid.Row="2" BorderBrush="{ThemeResource border}" BorderThickness="1" CornerRadius="8">
-      <Grid>
-        <local:MonthView x:Name="Month" Visibility="Collapsed" />
-        <local:WeekView x:Name="Week" />
-        <local:AgendaView x:Name="Agenda" Visibility="Collapsed" />
       </Grid>
-    </Border>
+    </StackPanel>
   </Grid>
 </local:Section>

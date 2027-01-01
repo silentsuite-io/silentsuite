@@ -250,7 +250,13 @@ Check 'searching across dates, opening the result and hiding a calendar' {
     Assert (-not (Get-Lines 'Lisbon')) 'the latest search wins'
     (Wait-Id 'SearchBox').SetFocus()
     Send '{ESC}'
-    Wait-For 'the search to clear' { (Get-Text 'SearchBox') -eq '' -and -not (Find-Name 'No results') } | Out-Null
+    Wait-For 'Escape closes search and restores focus' { (Find-Id 'SearchButton').Current.HasKeyboardFocus -and -not (Find-Name 'No results') } | Out-Null
+    Send ' '
+    Wait-For 'search reopens empty' { (Find-Id 'SearchBox').Current.HasKeyboardFocus -and (Get-Text 'SearchBox') -eq '' } | Out-Null
+    Set-Text 'SearchBox' 'Lisbon'
+    Wait-Line 'Lisbon' | Out-Null
+    Invoke-Element (Wait-Id 'CloseSearchButton')
+    Wait-For 'close restores focus' { (Find-Id 'SearchButton').Current.HasKeyboardFocus -and -not (Find-Id 'SearchBox') } | Out-Null
 }
 
 Check 'the date picker changes year and month, and Escape restores focus' {
@@ -3536,7 +3542,7 @@ Check 'connected calendar visibility is shared with the sidebar and hidden on lo
     Wait-Event 'Stand-up' | Out-Null
     $row = Wait-Id 'ProviderCalendar0'
     Assert ($row.Current.Name -eq 'Studio' -and $row.Current.HelpText -eq 'Out of date · View only · Pending changes (2)') 'one label, freshness, permission and pending count'
-    Assert ($row.Current.BoundingRectangle.Bottom -le (Wait-Id 'SearchBox').Current.BoundingRectangle.Top) 'provider appears above search'
+    Assert ($row.Current.BoundingRectangle.Top -ge (Wait-Id 'SearchButton').Current.BoundingRectangle.Bottom) 'provider appears below the toolbar'
     Assert ((Test-On 'ProviderCalendar0') -and -not (Find-Name 'Open Studio actions')) 'visible without provider actions'
     $row.SetFocus()
     Send ' '

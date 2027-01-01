@@ -103,7 +103,7 @@ public sealed partial class WeekView : UserControl
         foreach (var (item, column, width, row) in DayLayout.Bars(allDay))
         {
             var button = AllDayButton(events, item, week[column].Date);
-            button.Margin = new Thickness(0, 86 + row * 22, 2, 0);
+            button.Margin = new Thickness(0, Top.MinHeight + row * 22, 2, 0);
             Grid.SetColumnSpan(button, width);
             Place(Top, button, 0, column + 1);
         }
@@ -182,17 +182,17 @@ public sealed partial class WeekView : UserControl
         var day = events.Date.ToDate();
         var today = day == Dates.Today;
         var culture = CultureInfo.CurrentCulture;
-        var header = new StackPanel { Margin = new Thickness(0, 12, 0, 0), Spacing = 4, VerticalAlignment = VerticalAlignment.Top };
+        var header = new StackPanel { Margin = new Thickness(0, 2, 0, 0), Spacing = 2, VerticalAlignment = VerticalAlignment.Top };
         var name = new TextBlock
         {
-            Text = day.ToString("ddd", culture).ToUpper(culture),
+            Text = day.ToString("ddd", culture),
             Style = StyleFor(today ? "TodayName" : "Weekday"),
         };
         AutomationProperties.SetName(name, day.ToString("ddd d", culture));
         header.Children.Add(name);
         var circle = new Border
         {
-            Width = 40, Height = 40, CornerRadius = new CornerRadius(20),
+            Width = 28, Height = 28, CornerRadius = new CornerRadius(14),
             Child = new TextBlock { Text = day.Day.ToString(culture), Style = StyleFor(today ? "TodayNumber" : "DayNumber") },
         };
         if (today) circle.Style = StyleFor("Today");

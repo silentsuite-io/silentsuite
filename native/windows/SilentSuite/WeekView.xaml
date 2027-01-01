@@ -39,7 +39,7 @@
       <Setter Property="HorizontalAlignment" Value="Center" />
       <Setter Property="FontWeight" Value="Medium" />
       <Setter Property="FontSize" Value="12" />
-      <Setter Property="Height" Value="18" />
+      <Setter Property="Height" Value="15" />
       <Setter Property="Foreground" Value="#79747E" />
     </Style>
     <Style x:Key="TodayName" BasedOn="{StaticResource Weekday}" TargetType="TextBlock">
@@ -47,8 +47,8 @@
       <Setter Property="Foreground" Value="{ThemeResource primary-strong}" />
     </Style>
     <Style x:Key="DayNumber" TargetType="TextBlock">
-      <Setter Property="FontSize" Value="20" />
-      <Setter Property="FontWeight" Value="Medium" />
+      <Setter Property="FontSize" Value="14" />
+      <Setter Property="FontWeight" Value="SemiBold" />
       <Setter Property="VerticalAlignment" Value="Center" />
       <Setter Property="HorizontalAlignment" Value="Center" />
       <Setter Property="Foreground" Value="#79747E" />
@@ -66,7 +66,7 @@
   </UserControl.Resources>
   <ScrollViewer x:Name="Scroller" SizeChanged="OnScrollerSizeChanged">
     <StackPanel Margin="0,8,10,0">
-      <Grid x:Name="Top" MinHeight="86" BorderThickness="0,0,0,1" BorderBrush="{ThemeResource border}" />
+      <Grid x:Name="Top" MinHeight="49" BorderThickness="0,0,0,1" BorderBrush="{ThemeResource border}" />
       <Grid x:Name="Hours" Margin="0,6,0,0">
         <Grid x:Name="Now" Height="8" IsHitTestVisible="False" VerticalAlignment="Top" Canvas.ZIndex="2">
           <Border Height="2" Style="{StaticResource Clock}" />

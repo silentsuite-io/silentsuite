@@ -275,6 +275,8 @@ function Assert-ViewSwitcher {
     $week = (Wait-Id 'WeekItem').Current.BoundingRectangle
     $month = (Wait-Id 'MonthItem').Current.BoundingRectangle
     $add = (Wait-Id 'NewButton').Current.BoundingRectangle
+    $lens = (Wait-Id 'SearchButton').Current.BoundingRectangle
+    Assert ([Math]::Abs($week.Left - $lens.Right - 9) -le 1 -and $lens.Height -eq 40) 'search sits beside Week'
     Assert ([Math]::Abs($add.Left - $month.Right - 9) -le 1) 'the view switcher and new event button stay together'
     Assert ($week.Height -eq 40 -and $month.Height -eq 40 -and $week.Top -eq $month.Top) "40 px tall switcher ($week, $month)"
     Assert ([Math]::Abs($week.Width - 66) -le 1 -and [Math]::Abs($month.Width - 71) -le 1 -and
@@ -336,6 +338,21 @@ function Take-WeekAndPicker {
     Take 'calendar-picker'
     Send '{ESC}'
     Wait-For 'the picker to close' { -not (Find-Id 'PickerYear') } | Out-Null
+
+    $grid = (Wait-Event 'Office closed').Current.BoundingRectangle
+    Click-On 'Search events' $types::Button
+    Wait-For 'search focused' { (Find-Id 'SearchBox').Current.HasKeyboardFocus } | Out-Null
+    Set-Text 'SearchBox' 'l'
+    Wait-Line 'Planning' | Out-Null
+    Assert ($grid.Equals((Wait-Event 'Office closed').Current.BoundingRectangle)) 'matches float above the grid'
+    Take 'calendar-search'
+    Set-Text 'SearchBox' 'xyz'
+    Wait-Name 'No results' | Out-Null
+    Take 'calendar-search-none'
+    Assert ($grid.Equals((Wait-Event 'Office closed').Current.BoundingRectangle)) 'empty results keep the grid still'
+    Invoke-Element (Wait-Id 'CloseSearchButton')
+    Wait-For 'the search to close' { -not (Find-Name 'No results') -and (Find-Id 'SearchButton').Current.HasKeyboardFocus } | Out-Null
+    Assert ($grid.Equals((Wait-Event 'Office closed').Current.BoundingRectangle)) 'closing search keeps the grid still'
 }
 
 function Take-Month {
@@ -367,7 +384,7 @@ function Test-MonthResize {
     Send '^1'
     (Wait-Event 'Late train').SetFocus()
     Wait-For 'the train has focus before shrinking' { $auto::FocusedElement.Current.Name -like 'Late train, *' } | Out-Null
-    $height = 510
+    $height = 495
     $corner = [Native]::Resize($handle, $width, $height + $strip + $edge)
     # Only Lisbon fits. Late train is hidden on both days, Stand-up only on Friday.
     $friday = Wait-Name '+ 2 events, Friday, December 18, 2026' $types::Button
@@ -959,12 +976,12 @@ function Take-Replica {
     Wait-Id "$($archive.Current.AutomationId)Proposal1" | Out-Null
     $keep = Wait-Id "$($workshop.Current.AutomationId)Proposal1Keep"
     $apply = Wait-Id "$($workshop.Current.AutomationId)Proposal1Apply"
-    Wait-For 'both replica choices fit above search' {
+    Wait-For 'both replica choices fit below the toolbar' {
         $left = $keep.Current.BoundingRectangle
         $right = $apply.Current.BoundingRectangle
-        $search = (Find-Id 'SearchBox').Current.BoundingRectangle
+        $lens = (Find-Id 'SearchButton').Current.BoundingRectangle
         $left.Width -gt 0 -and $right.Width -gt 0 -and $left.Right -le $right.Left -and
-            $right.Right -le $search.Right -and $right.Bottom -le $search.Top
+            $right.Right -le $archive.Current.BoundingRectangle.Left + 448 -and $left.Top -ge $lens.Bottom
     } | Out-Null
     Take 'calendar-replica'
     $apply.SetFocus()
@@ -1029,14 +1046,6 @@ foreach ($theme in 'light', 'dark') {
         Wait-Name 'Week 52' | Out-Null
         Wait-Name 'December 21–27, 2026' | Out-Null
         Take-WeekAndPicker
-        Set-Text 'SearchBox' 'l'
-        Wait-Line 'Planning' | Out-Null
-        Take 'calendar-search'
-        Set-Text 'SearchBox' 'xyz'
-        Wait-Name 'No results' | Out-Null
-        Take 'calendar-search-none'
-        Set-Text 'SearchBox' ''
-        Wait-For 'the search to close' { -not (Find-Name 'No results') } | Out-Null
         $stand = (Wait-Event 'Stand-up').Current.BoundingRectangle
         Assert ($stand.Height -ge 11 -and $stand.Height -le 14) 'fifteen minutes at 48 pixels per hour'
         $trip = (Wait-Event 'Lisbon').Current.BoundingRectangle

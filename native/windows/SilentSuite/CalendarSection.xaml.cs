@@ -336,17 +336,42 @@ public sealed partial class CalendarSection : Section
     private void OnSearchKey(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs e)
     {
         e.Handled = true;
-        if (!Page.IsEditing) SearchBox.Focus(FocusState.Keyboard);
+        OpenSearch();
+    }
+
+    private void OnOpenSearch(object sender, RoutedEventArgs e) => OpenSearch();
+
+    private void OpenSearch()
+    {
+        if (Page.IsEditing || Page.IsLocked) return;
+        NavigationBar.Opacity = 0;
+        NavigationBar.IsEnabled = false;
+        SearchPanel.Visibility = Visibility.Visible;
+        SearchBox.Focus(FocusState.Keyboard);
+    }
+
+    private void OnCloseSearch(object sender, RoutedEventArgs e) => CloseSearch();
+
+    private void CloseSearch()
+    {
+        ++searchRequest;
+        SearchBox.Text = "";
+        matches = null;
+        ShowResults();
+        SearchPanel.Visibility = Visibility.Collapsed;
+        NavigationBar.Opacity = 1;
+        NavigationBar.IsEnabled = true;
+        SearchButton.Focus(FocusState.Keyboard);
     }
 
     private void OnSearchInput(object sender, KeyRoutedEventArgs e)
     {
         if (e.Key == VirtualKey.Escape)
         {
-            SearchBox.Text = "";
+            CloseSearch();
             e.Handled = true;
         }
-        else if (e.Key == VirtualKey.Down && results.Count > 0)
+        else if (e.Key == VirtualKey.Down && SearchBox.FocusState != FocusState.Unfocused && results.Count > 0)
         {
             e.Handled = Lines.Focus(Results, results[0].Id);
         }
@@ -372,6 +397,7 @@ public sealed partial class CalendarSection : Section
 
     private void ShowResults()
     {
+        SearchResults.Visibility = VisibleIf(matches is not null);
         if (matches is null && results.Count == 0)
         {
             NoResults.Visibility = Visibility.Collapsed;
