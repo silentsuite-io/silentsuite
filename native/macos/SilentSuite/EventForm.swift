@@ -178,8 +178,13 @@ struct EventForm {
         let time = SystemCalendar.gmt.dateComponents([.hour, .minute, .second], from: end)
         if allDay && !isAllDay && time == DateComponents(hour: 0, minute: 0, second: 0) && end > start {
             end.addTimeInterval(-1)
-        } else if !allDay && isAllDay && time == DateComponents(hour: 23, minute: 59, second: 59) {
-            end.addTimeInterval(1)
+        } else if !allDay && isAllDay {
+            if time == DateComponents(hour: 23, minute: 59, second: 59) {
+                end.addTimeInterval(1)
+            } else if time == DateComponents(hour: 0, minute: 0, second: 0) && end > start {
+                // A zero-length midnight event was extended to another inclusive day.
+                end.addTimeInterval(86400)
+            }
         }
         isAllDay = allDay
     }

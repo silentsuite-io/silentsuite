@@ -98,7 +98,11 @@ private struct MonthCell: View {
         let compact = density == .compact
         let size: CGFloat = compact ? 16 : 28
         // Keep the date's accessibility frame separate from the full-cell tap target.
-        Color.clear.overlay(alignment: hidden > 0 ? .topLeading : .top) {
+        ZStack(alignment: hidden > 0 ? .topLeading : .top) {
+            Color.clear
+                .contentShape(.rect)
+                .onTapGesture(perform: open)
+                .accessibilityHidden(true)
             VStack(spacing: 0) {
                 if first {
                     Text(day.formatted(.dateTime.weekday(.abbreviated).locale(state.language.locale)).uppercased())
@@ -112,6 +116,7 @@ private struct MonthCell: View {
                     .foregroundStyle(today ? Color.white : Look.muted)
                     .frame(width: size, height: size)
                     .background(today ? GridLook.today : .clear, in: .circle)
+                    .accessibilityElement(children: .ignore)
                     .accessibilityIdentifier(today ? "month-today" : "month-day")
                     .accessibilityLabel(day.formatted(Date.FormatStyle(date: .complete, locale: state.language.locale)))
                     .accessibilityAddTraits(.isHeader)
@@ -119,6 +124,7 @@ private struct MonthCell: View {
             }
             .padding(.top, compact ? 3 : 7)
             .padding(.leading, hidden > 0 ? 6 : 0)
+            .onTapGesture(perform: open)
         }
         .overlay(alignment: .topTrailing) {
             if hidden > 0 {
@@ -147,7 +153,6 @@ private struct MonthCell: View {
         .overlay { Rectangle().strokeBorder(GridLook.frame(scheme)).padding(.top, 1) }
         .contentShape(.rect)
         .onHover { hovered = $0 }
-        .onTapGesture(perform: open)
         .accessibilityElement(children: .contain)
     }
 

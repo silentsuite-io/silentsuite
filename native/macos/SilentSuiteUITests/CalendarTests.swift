@@ -52,7 +52,9 @@ final class CalendarTests: AppTestCase {
         XCTAssertTrue(more.waitForExistence(timeout: 5))
         XCTAssertEqual(more.label, "Show week, 1 more event")
         let today = app.descendants(matching: .any)["month-today"].firstMatch.frame
-        XCTAssertLessThan(today.maxX, more.frame.minX)
+        XCTAssertLessThan(today.maxX, more.frame.minX, app.debugDescription.split(separator: "\n")
+            .filter { $0.contains("month-today") || $0.contains("month-more") }
+            .joined(separator: "\n"))
         let train = event("Late train", in: app).frame
         XCTAssertLessThan(more.frame.maxY, train.minY)
         XCTAssertLessThanOrEqual(train.minX, more.frame.midX)

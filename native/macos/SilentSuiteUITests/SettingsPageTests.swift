@@ -725,8 +725,13 @@ final class SettingsPageTests: AppTestCase {
         picker.click()
         XCTAssertTrue(picker.menuItems["Familie"].exists)
         app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(picker.menuItems["Familie"].waitForNonExistence(timeout: 5))
         XCTAssertEqual(picker.value as? String, "Personal")
-        pick("Work", from: "free-list-calendar", in: app)
+        XCTAssertTrue(picker.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        picker.click()
+        let choice = picker.menuItems["Work"]
+        XCTAssertTrue(choice.waitForExistence(timeout: 5))
+        choice.click()
         let work = NSPredicate(format: "enabled == true AND value == %@", "Work")
         wait(for: [expectation(for: work, evaluatedWith: picker)], timeout: 5)
 
