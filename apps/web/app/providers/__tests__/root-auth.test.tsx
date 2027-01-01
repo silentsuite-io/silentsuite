@@ -37,3 +37,21 @@ describe('RootAuth', () => {
     expect(screen.getByTestId('mfa')).toBeTruthy()
   })
 })
+
+it('keeps signup usable when Workbox fails while reading the waiting worker', async () => {
+  build.android = false
+  build.path = '/signup'
+  const register = vi.fn().mockRejectedValue(new TypeError('registration.waiting'))
+  vi.stubGlobal('workbox', { register })
+  const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  try {
+    const view = render(<RootAuth><main>signup</main></RootAuth>)
+    await vi.waitFor(() => expect(warning).toHaveBeenCalledWith('Service worker registration failed'))
+    view.rerender(<RootAuth><main>signup</main></RootAuth>)
+    expect(register).toHaveBeenCalledTimes(1)
+    expect(screen.getByText('signup')).toBeTruthy()
+  } finally {
+    warning.mockRestore()
+    vi.unstubAllGlobals()
+  }
+})

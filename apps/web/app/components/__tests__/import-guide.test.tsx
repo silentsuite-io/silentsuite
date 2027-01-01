@@ -24,6 +24,16 @@ describe('first workspace', () => {
     config.MICROSOFT_IMPORT_CLIENT_ID = ''
   })
 
+  it.each(['en', 'de', 'it', 'ru'] as const)('keeps Outlook help on the file path in %s', locale => {
+    for (const step of ['calendar', 'contacts'] as const) {
+      const view = renderWithIntl(<ImportGuide initial={step} onExit={vi.fn()} />, { locale })
+      const hint = screen.getByText('Outlook').parentElement
+      expect(hint).toHaveTextContent(step === 'calendar' ? '.ics' : '.vcf')
+      expect(hint).not.toHaveTextContent(/Microsoft/i)
+      view.unmount()
+    }
+  })
+
   it('lets a returning contact importer choose an account without going through calendars', () => {
     config.GOOGLE_IMPORT_CLIENT_ID = 'google'
     writeGoogleImportExperiment(true)
