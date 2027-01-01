@@ -118,6 +118,16 @@ struct ImportReview: View {
     @ViewBuilder private func review(_ plan: ImportPreview) -> some View {
         Text("\(plan.titles.count) found · \(Int(plan.matches)) matching · \(Int(plan.skipped)) skipped")
             .line(.sm, .medium).accessibilityIdentifier("import-matches")
+        if plan.incomplete > 0 {
+            Group {
+                if plan.incomplete == 1 {
+                    Text("1 task will lose a repeat, date, duration or deadline during import.")
+                } else {
+                    Text("\(Int(plan.incomplete)) tasks will lose a repeat, date, duration or deadline during import.")
+                }
+            }
+            .paragraph(.sm).accessibilityIdentifier("import-incomplete")
+        }
         if !plan.titles.isEmpty {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 5) {

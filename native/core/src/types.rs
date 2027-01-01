@@ -918,6 +918,8 @@ pub struct ImportFile {
 pub struct ImportPreview {
     pub id: String,
     pub titles: Vec<String>,
+    /// Todoist tasks with details that cannot be kept, counted once per task.
+    pub incomplete: u32,
     pub skipped: u32,
     pub matches: u32,
     pub ambiguous: u32,

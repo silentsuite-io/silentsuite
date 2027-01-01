@@ -101,6 +101,8 @@
 "Stop" = "Interrompi";
 "Review again" = "Ricontrolla";
 "Update and import" = "Aggiorna e importa";
+"1 task will lose a repeat, date, duration or deadline during import." = "1 attività perderà una ripetizione, una data, una durata o una scadenza durante l’importazione.";
+"%lld tasks will lose a repeat, date, duration or deadline during import." = "%lld attività perderanno una ripetizione, una data, una durata o una scadenza durante l’importazione.";
 "%lld found · %lld matching · %lld skipped" = "%lld trovati · %lld corrispondenti · %lld ignorati";
 "For matching items" = "Per gli elementi corrispondenti";
 "Skip" = "Ignora";

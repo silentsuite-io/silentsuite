@@ -1133,6 +1133,21 @@ final class ServerTests: AppTestCase {
         try signIn(app)
         XCTAssertTrue(event("Changed", in: app).waitForExistence(timeout: 30))
         openImport(app)
+        let csv = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".csv")
+        defer { try? FileManager.default.removeItem(at: csv) }
+        let rows = """
+        TYPE,CONTENT,DATE,DURATION,DEADLINE
+        task,Water plants,every monday,45,2026-12-24
+        task,Read,,None,
+        """
+        try Data(rows.utf8).write(to: csv, options: .atomic)
+        chooseTaskFile(csv, in: app)
+        XCTAssertTrue(text("2 found · 0 matching · 0 skipped", in: app).waitForExistence(timeout: 60))
+        XCTAssertTrue(text("1 task will lose a repeat, date, duration or deadline during import.", in: app).exists)
+        screenshot(app, "server-import-schedule")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(app.sheets.firstMatch.waitForNonExistence(timeout: 10))
+
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".ics")
         defer { try? FileManager.default.removeItem(at: file) }
 
@@ -1152,6 +1167,7 @@ final class ServerTests: AppTestCase {
             XCTAssertTrue(text("\(extra + 1) found · \(matching) matching · 0 skipped", in: app).waitForExistence(timeout: 60))
             XCTAssertTrue(text(title, in: app).exists)
             XCTAssertTrue(text("Destination: Fixture tasks", in: app).exists)
+            XCTAssertFalse(app.staticTexts["import-incomplete"].exists)
             if matching > 0 {
                 XCTAssertEqual(app.radioButtons["Skip"].value.map { "\($0)" }, "1")
             }

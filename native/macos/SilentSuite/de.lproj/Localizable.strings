@@ -101,6 +101,8 @@
 "Stop" = "Stoppen";
 "Review again" = "Erneut prüfen";
 "Update and import" = "Aktualisieren und importieren";
+"1 task will lose a repeat, date, duration or deadline during import." = "Bei 1 Aufgabe gehen beim Import Wiederholung, Datum, Dauer oder Frist verloren.";
+"%lld tasks will lose a repeat, date, duration or deadline during import." = "Bei %lld Aufgaben gehen beim Import Wiederholung, Datum, Dauer oder Frist verloren.";
 "%lld found · %lld matching · %lld skipped" = "%lld gefunden · %lld übereinstimmend · %lld übersprungen";
 "For matching items" = "Bei Übereinstimmungen";
 "Skip" = "Überspringen";

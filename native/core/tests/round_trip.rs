@@ -2175,11 +2175,12 @@ fn file_import_asks_again_and_consumes_each_choice_once() {
     });
     let csv = ImportFile {
         name: "tasks.csv".into(),
-        bytes: format!("CONTENT\n{}", "Task\n".repeat(21)).into_bytes(),
+        bytes: format!("CONTENT,DATE\nTask,daily\n{}", "Task,\n".repeat(20)).into_bytes(),
         modified_ms: None,
     };
     let plan = client.preview_import(ListKind::Task, tasks.clone(), vec![csv], false);
     let plan = block_on(plan).unwrap();
+    assert_eq!(plan.incomplete, 1);
     let mut choice = Some(DuplicateChoice::Skip);
     for _ in 0..50 {
         let step = block_on(client.import_step(plan.id.clone(), choice.take())).unwrap();
