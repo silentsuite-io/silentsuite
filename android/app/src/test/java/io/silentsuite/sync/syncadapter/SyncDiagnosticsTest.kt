@@ -5,6 +5,20 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class SyncDiagnosticsTest {
+    @Test fun onlyValidGatewayRetryHintsExtendTheDeadline() {
+        val retry = ServerRetry()
+        retry.observe(503, null, 100)
+        retry.observe(502, "bad", 100)
+        retry.observe(504, "-2", 100)
+        retry.observe(200, "3600", 100)
+        assertEquals(0L, retry.deadline)
+        retry.observe(502, "60", 100)
+        assertEquals(160L, retry.deadline)
+        retry.observe(503, "Thu, 1 Jan 1970 00:04:00 GMT", 100)
+        retry.observe(504, "10", 100)
+        assertEquals(240L, retry.deadline)
+    }
+
     @Test fun retryUsesEpochSecondsAndKeepsLaterDeadlines() {
         val now = 1_800_000_000L
         assertEquals(now + Constants.DEFAULT_RETRY_DELAY, retryDeadline(0, now))

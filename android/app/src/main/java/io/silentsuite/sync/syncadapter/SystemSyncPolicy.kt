@@ -749,9 +749,12 @@ internal class SystemSyncPolicy(
         private class Run(val key: RunKey, val authority: String, val current: () -> Boolean) {
             @Volatile var cancelled = false
             var interrupted = false
+            val serverRetry = ServerRetry()
         }
         private val active = mutableMapOf<RunKey, MutableSet<Run>>()
         private val currentRun = ThreadLocal<Run>()
+
+        internal fun serverRetry() = currentRun.get()?.serverRetry
 
         // A provider can consume the interrupt. A full-sync request alone can also
         // mean that the sync engine asked for a normal fallback.

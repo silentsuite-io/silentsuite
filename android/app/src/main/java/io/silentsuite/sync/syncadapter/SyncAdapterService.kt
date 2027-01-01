@@ -272,7 +272,7 @@ abstract class SyncAdapterService : Service() {
             } catch (e: SyncRunBusyException) {
                 // Nothing was read or written. A soft error makes Android repeat this request later.
                 Logger.log.info("Sync postponed: an earlier sync of the same data is still running")
-                if (SystemSyncPolicy.runWanted()) signalPersistenceRetry(syncResult)
+                if (SystemSyncPolicy.runWanted()) syncResult.stats.numIoExceptions++
                 persistStatus(syncResult) { finishWithoutOutcome(account, extras) }
                 SyncExit.BUSY
             } catch (e: InterruptedException) {
@@ -302,8 +302,7 @@ abstract class SyncAdapterService : Service() {
                     persistStatus(syncResult) { finishWithoutOutcome(account, extras) }
                     return SyncExit.STOPPED
                 }
-                syncResult.stats.numIoExceptions++
-                syncResult.deferRetry()
+                syncResult.temporaryFailure(e)
                 persistStatus(syncResult) { recordFailure(account, extras, SyncStatusStore.FailureCategory.NETWORK) }
                 SyncExit.SERVER
             } catch (e: ConnectionException) {

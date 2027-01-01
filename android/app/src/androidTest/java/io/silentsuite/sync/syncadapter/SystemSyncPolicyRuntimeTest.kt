@@ -21,6 +21,7 @@ import android.util.Log
 import androidx.test.rule.GrantPermissionRule
 import androidx.test.platform.app.InstrumentationRegistry
 import at.bitfire.ical4android.TaskProvider
+import com.etebase.client.exceptions.TemporaryServerErrorException
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.App
 import io.silentsuite.sync.PackageChangedReceiver
@@ -74,6 +75,11 @@ class SystemSyncPolicyRuntimeTest {
             override val outcomeService = calendar
             override fun onPerformSyncDo(account: Account, extras: Bundle, authority: String,
                                          provider: ContentProviderClient, syncResult: SyncResult): Completion {
+                if (extras.containsKey("server")) {
+                    SystemSyncPolicy.serverRetry()!!.observe(503, extras.getString("server"), 100)
+                    throw TemporaryServerErrorException("Service unavailable")
+                }
+                if (extras.getBoolean("busy")) throw SyncRunBusyException()
                 if (extras.getBoolean("beforeDownload")) throw InterruptedException()
                 // The manager can consume the interrupt before returning through the provider boundary.
                 cancelledIfInterrupted({ syncResult.fullSyncRequested = true }) { throw InterruptedException() }
@@ -81,6 +87,25 @@ class SystemSyncPolicyRuntimeTest {
             }
         }
         checkNotNull(context.contentResolver.acquireContentProviderClient(CalendarContract.AUTHORITY)).use { provider ->
+            val busy = SyncResult()
+            val request = Bundle().apply {
+                putBoolean(SystemSyncPolicy.EXTRA_USER_REQUEST, true)
+                putBoolean("busy", true)
+            }
+            adapter.onPerformSync(account, request, CalendarContract.AUTHORITY, provider, busy)
+            assertTrue(busy.hasSoftError())
+            assertEquals(0L, busy.delayUntil)
+            assertNull(store.status(account, calendar).activeAttemptId)
+            for ((header, previous, expected) in listOf(Triple("", 0L, 0L), Triple("60", 0L, 160L), Triple("60", 200L, 200L))) {
+                val server = SyncResult().apply { delayUntil = previous }
+                val extras = Bundle().apply {
+                    putBoolean(SystemSyncPolicy.EXTRA_USER_REQUEST, true)
+                    putString("server", header)
+                }
+                adapter.onPerformSync(account, extras, CalendarContract.AUTHORITY, provider, server)
+                assertTrue(server.hasSoftError())
+                assertEquals(expected, server.delayUntil)
+            }
             for (early in listOf(false, true)) {
                 val result = SyncResult()
                 val extras = Bundle().apply {

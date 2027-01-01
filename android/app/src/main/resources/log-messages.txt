@@ -69,6 +69,7 @@ Contacts sync complete
 Contacts sync skipped: no valid URI
 Could not check pending server sign-outs
 Could not confirm the end of a departing server session
+Could not request interrupted sync retry: {c}
 Could not store a server sign-out retry
 Could not wipe a departed web profile now; it is deleted at the next start
 Couldn't access contacts provider
