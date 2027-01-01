@@ -388,22 +388,44 @@ final class PictureTests: AppTestCase {
             app.typeKey(.escape, modifierFlags: [])
             XCTAssertTrue(december.waitForNonExistence(timeout: 5))
         }
+        func takeSearch(width: Int) {
+            let marker = event("Office closed", in: app)
+            XCTAssertTrue(marker.waitForExistence(timeout: 5))
+            let position = marker.frame
+            app.buttons["calendar-search-button"].click()
+            let search = app.textFields["search"]
+            type("l", into: search)
+            XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier == 'event-result'")).firstMatch.waitForExistence(timeout: 5))
+            XCTAssertEqual(marker.frame, position)
+            take("calendar-search", width: width)
+            type("xyz", into: search)
+            XCTAssertTrue(text("No results", in: app).waitForExistence(timeout: 5))
+            XCTAssertEqual(marker.frame, position)
+            take("calendar-search-none", width: width)
+            search.click()
+            app.typeKey(.escape, modifierFlags: [])
+            XCTAssertTrue(text("No results", in: app).waitForNonExistence(timeout: 5))
+            XCTAssertTrue(search.waitForNonExistence(timeout: 5))
+            XCTAssertEqual(marker.frame, position)
+        }
+
         func checkCalendar(week: Bool) {
-            // The picture job crops to the bottom 800 points. Search is 38 high with 12 below it.
-            let search = app.textFields["search"].frame
+            // The picture job crops to the bottom 800 points. The segmented control has a 1pt border.
+            let lens = app.buttons["calendar-search-button"].frame
             let switcher = app.buttons["Week"].frame
-            let gridTop = search.midY + 19 + 12 - (window.frame.maxY - 800)
+            let gridTop = switcher.maxY + 1 + 12 - (window.frame.maxY - 800)
             let title = app.buttons["page-title"].frame
             let today = app.buttons["Today"].frame
             XCTAssertEqual(title.midY, today.midY, accuracy: 3)
             XCTAssertEqual(today.height, 40, accuracy: 2)
             XCTAssertEqual(switcher.height, 40, accuracy: 2)
+            XCTAssertEqual(lens.midY, switcher.midY, accuracy: 2)
+            XCTAssertEqual(switcher.minX - lens.maxX, 9, accuracy: 2)
             if window.frame.width < 900 {
-                XCTAssertEqual(gridTop, 216, accuracy: 3)
+                XCTAssertEqual(gridTop, 166, accuracy: 3)
                 XCTAssertGreaterThan(switcher.minY, today.maxY)
-                XCTAssertEqual(search.midY - switcher.maxY, 32, accuracy: 3)
             } else {
-                XCTAssertEqual(gridTop, 168, accuracy: 3)
+                XCTAssertEqual(gridTop, 118, accuracy: 3)
             }
             if week {
                 // Monday's 09:30 appointment starts just inside the first column after the hour labels.
@@ -419,7 +441,7 @@ final class PictureTests: AppTestCase {
                 XCTAssertEqual(planning.frame.width, window.frame.width < 900 ? 80 : 124, accuracy: 2)
                 let holiday = event("Office closed", in: app).frame
                 XCTAssertEqual(holiday.height, 20, accuracy: 1)
-                XCTAssertEqual(holiday.minY - (window.frame.maxY - 800), gridTop + 95, accuracy: 2)
+                XCTAssertEqual(holiday.minY - (window.frame.maxY - 800), gridTop + 57, accuracy: 2)
             } else {
                 // In the December fixture, Lisbon spans Fri–Sun, then Mon–Tue.
                 // Late train starts below it on Friday and spans two days.
@@ -477,18 +499,7 @@ final class PictureTests: AppTestCase {
         app.typeKey("3", modifierFlags: .command)
         take("experimental-agenda")
         app.buttons["Week"].click()
-        let search = app.textFields["search"]
-        type("l", into: search)
-        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier == 'event-result'")).firstMatch.waitForExistence(timeout: 5))
-        app.buttons["Today"].click()
-        take("calendar-search")
-        type("xyz", into: search)
-        XCTAssertTrue(text("No results", in: app).waitForExistence(timeout: 5))
-        app.buttons["Today"].click()
-        take("calendar-search-none")
-        search.click()
-        app.typeKey(.escape, modifierFlags: [])
-        XCTAssertTrue(text("No results", in: app).waitForNonExistence(timeout: 5))
+        takeSearch(width: 1280)
         menu("calendar-menu-default", "Open Personal actions", "Change color")
         menu("calendar-menu", "Open Work actions", "Change color")
         menu("calendar-menu-shared", "Open Team holidays actions", "Change color")
@@ -788,7 +799,7 @@ final class PictureTests: AppTestCase {
             let toggle = app.buttons[width == 768 ? "Collapse sidebar" : "Expand sidebar"]
             if toggle.exists { toggle.click() }
             XCTAssertTrue(window.frame.contains(status.frame))
-            XCTAssertLessThan(status.frame.maxY, app.textFields["search"].frame.minY)
+            XCTAssertGreaterThan(status.frame.minY, app.buttons["calendar-search-button"].frame.maxY)
             app.buttons["Week"].click()
             app.buttons["Today"].click()
             let visit = event("Studio visit", in: app)
@@ -913,6 +924,7 @@ final class PictureTests: AppTestCase {
         screenshot(app, "calendar-week-\(theme)-768")
         checkCalendar(week: true)
         takePicker(width: 768)
+        takeSearch(width: 768)
         app.buttons["Expand sidebar"].click()
         takeCalendarNames(width: 768)
         app.buttons["Collapse sidebar"].click()

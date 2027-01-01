@@ -63,6 +63,7 @@ struct CalendarWindow: View {
                     PageTools(model: model, state: state, contentFocused: $contentFocused,
                               titleFocused: $titleFocused, navigationFrame: $navigationFrame, pickingDate: $pickingDate)
                         .disabled(state.editingTaskRow)
+                        .zIndex(1)
                     page
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .overlay {
@@ -282,6 +283,8 @@ private struct PageTools: View {
     @Binding var pickingDate: Bool
     @State private var width: CGFloat = 1040
     @State private var hoveringTitle = false
+    @State private var searching = false
+    @FocusState private var searchButtonFocused: Bool
 
     var body: some View {
         if let new = state.area.newTitle {
@@ -294,6 +297,12 @@ private struct PageTools: View {
                         }
                         .place($navigationFrame)
                         HStack(spacing: 8) {
+                            IconButton(icon: .search, name: "Search events", kind: .calendar, size: 18, box: 40) {
+                                state.searchRequests += 1
+                            }
+                            .focused($searchButtonFocused)
+                            .accessibilityIdentifier("calendar-search-button")
+                            .disabled(model.isLocked)
                             // View > Agenda and Command-3 stay available from both grid modes.
                             let modes = state.mode == .agenda ? CalendarMode.allCases : [.week, .month]
                             Segments(choices: modes.map { Choice(value: $0, title: state.language.text($0.title)) },
@@ -301,6 +310,24 @@ private struct PageTools: View {
                             if model.canCreate { addButton(new) }
                         }
                     }
+                    // Keep the measured rows in place when search covers the toolbar.
+                    .opacity(searching ? 0 : 1)
+                    .disabled(searching)
+                    .accessibilityHidden(searching)
+                    .overlay(alignment: .topLeading) {
+                        if searching && !model.isLocked { calendarSearch }
+                    }
+                    .zIndex(1)
+                    .onChange(of: state.searchRequests) {
+                        if !model.isLocked {
+                            pickingDate = false
+                            searching = true
+                        }
+                    }
+                    .onChange(of: model.isLocked) {
+                        if model.isLocked { searching = false; state.search = "" }
+                    }
+                    .onDisappear { searching = false }
                 } else if state.area != .contacts {
                     HStack(spacing: 8) {
                         Text(state.language.text(state.area.title))
@@ -328,24 +355,43 @@ private struct PageTools: View {
                             ProviderCalendars(model: model, state: state, calendars: connected, choices: model.listChoices)
                         }
                     }
-                    VStack(alignment: .leading, spacing: 8) {
-                        SearchField(text: $state.search, requests: state.searchRequests, prompt: "Search events...")
-                            .disabled(model.isLocked)
-                        let query = state.search.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !query.isEmpty && !model.isLocked && !model.failed {
-                            EventResults(model: model, state: state, query: query)
-                                .id(query)
-                        }
-                    }
-                    .frame(maxWidth: 448, alignment: .leading)
-                    .padding(.horizontal, 4)
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
             .padding(.horizontal, Look.Layout.contentPadding)
             .padding(.top, Look.Layout.contentPadding)
             .padding(.bottom, 12)
+        }
+    }
+
+    private var calendarSearch: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                SearchField(text: $state.search, requests: state.searchRequests,
+                            prompt: "Search events...", close: closeSearch)
+                IconButton(icon: .x, name: "Close search", kind: .quiet, size: 18, box: 40, action: closeSearch)
+                    .accessibilityIdentifier("close-calendar-search")
+            }
+            let query = state.search.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !query.isEmpty && !model.failed {
+                EventResults(model: model, state: state, query: query)
+                    .id(query)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(8)
+                    .background(Look.background, in: .rect(cornerRadius: 12))
+                    .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Look.border) }
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .onExitCommand(perform: closeSearch)
+    }
+
+    private func closeSearch() {
+        state.search = ""
+        searching = false
+        Task {
+            await KeyUse.afterViewUpdate()
+            if state.area == .calendar && !searching { searchButtonFocused = true }
         }
     }
 

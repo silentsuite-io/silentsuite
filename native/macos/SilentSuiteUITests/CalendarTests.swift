@@ -45,6 +45,9 @@ final class CalendarTests: AppTestCase {
         XCTAssertTrue(app.buttons["Month"].waitForExistence(timeout: 30))
         if app.buttons["Collapse sidebar"].exists { app.buttons["Collapse sidebar"].click() }
         app.buttons["Month"].click()
+        // With search in the toolbar a full-height window fits all three events.
+        let edge = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1))
+        edge.click(forDuration: 0.2, thenDragTo: edge.withOffset(CGVector(dx: 0, dy: -75)))
         let more = app.buttons["month-more"].firstMatch
         XCTAssertTrue(more.waitForExistence(timeout: 5))
         XCTAssertEqual(more.label, "Show week, 1 more event")
@@ -375,6 +378,7 @@ final class CalendarTests: AppTestCase {
         let before = pageTitle(app)
         let search = app.textFields["search"]
         app.typeKey("f", modifierFlags: .command)
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
         app.typeText("muller")
         let results = app.buttons.matching(NSPredicate(format: "identifier == 'event-result'"))
         let match = results.firstMatch
@@ -390,7 +394,6 @@ final class CalendarTests: AppTestCase {
         XCTAssertEqual(titleField(app).value as? String, "Zahnarzt Müller")
         app.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))
-        XCTAssertNotEqual(pageTitle(app), before)
         XCTAssertEqual(search.value as? String, "muller")
         type("Room 2", into: search)
         let planning = results.matching(NSPredicate(format: "label CONTAINS 'Planning'")).firstMatch
@@ -398,6 +401,16 @@ final class CalendarTests: AppTestCase {
         XCTAssertEqual(results.count, 1)
         app.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(match.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(search.waitForNonExistence(timeout: 5))
+        XCTAssertNotEqual(pageTitle(app), before)
+        app.buttons["calendar-search-button"].click()
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        XCTAssertEqual(search.value as? String, "")
+        type("Lisbon", into: search)
+        XCTAssertTrue(match.waitForExistence(timeout: 5))
+        app.buttons["close-calendar-search"].click()
+        XCTAssertTrue(search.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(match.exists)
     }
 
     func testMonth() {
@@ -1260,7 +1273,7 @@ final class CalendarTests: AppTestCase {
         XCTAssertEqual(rows.count, 2)
         XCTAssertTrue(workshop.label.contains("2026"))
         XCTAssertTrue(workshop.label.contains("3:00:00"))
-        XCTAssertLessThan(archive.frame.maxY, app.textFields["search"].frame.minY)
+        XCTAssertGreaterThan(archive.frame.minY, app.buttons["calendar-search-button"].frame.maxY)
         let sidebar = app.checkBoxes["Workshop"]
         XCTAssertTrue(sidebar.waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Open Workshop actions"].exists)
@@ -1283,7 +1296,7 @@ final class CalendarTests: AppTestCase {
         changeAccount(to: "connected", in: app)
         XCTAssertTrue(status.waitForExistence(timeout: 5))
         XCTAssertEqual(status.label, "Studio · Out of date · View only · Pending changes (2)")
-        XCTAssertLessThan(status.frame.maxY, app.textFields["search"].frame.minY)
+        XCTAssertGreaterThan(status.frame.minY, app.buttons["calendar-search-button"].frame.maxY)
         let sidebar = app.checkBoxes["Studio"]
         XCTAssertTrue(sidebar.waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Open Studio actions"].exists)

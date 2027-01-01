@@ -56,20 +56,21 @@ struct WeekView: View {
         HStack(spacing: 0) {
             ForEach(days, id: \.self) { day in
                 let today = state.isToday(day)
-                VStack(spacing: 4) {
-                    Text(day.formatted(.dateTime.weekday(.abbreviated).locale(state.language.locale)).uppercased())
+                VStack(spacing: 2) {
+                    Text(day.formatted(.dateTime.weekday(.abbreviated).locale(state.language.locale)))
                         .font(Inter.font(12, today ? .bold : .medium))
-                        .frame(height: 18)
+                        .frame(height: 15)
                         .foregroundStyle(today ? GridLook.today : GridLook.day)
                     Text(day, format: .dateTime.day())
-                        .font(Inter.font(20, .medium))
+                        .font(Inter.font(14, .semibold))
+                        .monospacedDigit()
                         .foregroundStyle(today ? Color.white : GridLook.day)
-                        .frame(width: 40, height: 40)
+                        .frame(width: 28, height: 28)
                         .background(today ? GridLook.today : .clear, in: .circle)
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.top, 21)
-                .padding(.bottom, 12)
+                .padding(.top, 10)
+                .padding(.bottom, 2)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(day.formatted(Date.FormatStyle(date: .complete, locale: state.language.locale)))
                 .accessibilityAddTraits([.isHeader, .isStaticText])

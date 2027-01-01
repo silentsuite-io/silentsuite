@@ -210,6 +210,7 @@ struct SearchField: View {
     /// Goes up when the user asks for the field.
     let requests: Int
     var prompt: LocalizedStringResource = "Search"
+    var close: (() -> Void)? = nil
     @FocusState private var isFocused: Bool
 
     var body: some View {
@@ -223,7 +224,15 @@ struct SearchField: View {
         }
         .field(isFocused: isFocused)
         .onChange(of: requests) { isFocused = true }
-        .onExitCommand { text = "" }
+        .task {
+            guard close != nil else { return }
+            await KeyUse.afterViewUpdate()
+            if !Task.isCancelled { isFocused = true }
+        }
+        .onExitCommand {
+            text = ""
+            close?()
+        }
     }
 }
 
