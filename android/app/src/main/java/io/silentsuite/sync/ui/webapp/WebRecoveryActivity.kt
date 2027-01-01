@@ -210,7 +210,8 @@ class WebRecoveryActivity : BaseActivity() {
         // The profile ledger is available even when Android cannot create a WebView.
         val target = DeviceSignOut.target(row)
         if (target == null) {
-            Toast.makeText(this, R.string.account_sign_out_failed, Toast.LENGTH_LONG).show()
+            val message = if (WebCalendar.get().records() == null) R.string.web_calendar_unreadable else R.string.account_sign_out_failed
+            Toast.makeText(this, message, Toast.LENGTH_LONG).show()
             return
         }
         DeviceSignOut.dropReview(row)
@@ -356,7 +357,12 @@ class WebRecoveryActivity : BaseActivity() {
         val refused = !WebHome.serverSupported(this, row)
         val choosing = reason == WebHome.RecoveryReason.CHOICE && !refused
         findViewById<TextView>(R.id.web_recovery_message).text =
-            if (overPage) row.name else getString(if (choosing) R.string.web_home_enter_title else R.string.web_recovery_failed)
+            when {
+                WebCalendar.get().records() == null -> getString(R.string.web_calendar_unreadable)
+                overPage -> row.name
+                choosing -> getString(R.string.web_home_enter_title)
+                else -> getString(R.string.web_recovery_failed)
+            }
         findViewById<TextView>(R.id.web_recovery_account).apply {
             text = row.name
             visibility = if (overPage) View.GONE else View.VISIBLE

@@ -402,6 +402,7 @@
     <string name="web_recovery_sync_more">Синхронизировать с Android больше данных</string>
     <string name="web_recovery_unsent">Неотправленные изменения сохранены на этом устройстве.</string>
     <string name="web_calendar_needs_hosted_account">Для этих экранов нужна учётная запись на сервере SilentSuite.</string>
+    <string name="web_calendar_unreadable">SilentSuite не удаётся прочитать список веб-профилей. Аккаунт остаётся на устройстве. Попробуйте выйти ещё раз. Если не получится, напишите на support@silentsuite.io.</string>
     <string name="web_calendar_offer_changed">Этот вариант устарел. Откройте настройки, чтобы увидеть доступные варианты.</string>
     <string name="web_calendar_data_title">Данные веб-приложения на этом устройстве</string>
     <string name="web_calendar_choice_body">На устройстве могут быть несинхронизированные изменения в календаре, задачах и контактах. Сначала откройте эти разделы для синхронизации или удалите их локальные данные.</string>

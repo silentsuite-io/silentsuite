@@ -17,6 +17,7 @@ import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.App
 import io.silentsuite.sync.R
 import io.silentsuite.sync.ui.setup.LoginActivity
+import io.silentsuite.sync.DepartingSession
 import io.silentsuite.sync.EtebaseLocalCache
 import io.silentsuite.sync.notes.edit.PendingNotesStore
 import io.silentsuite.sync.notes.edit.UnsyncedNotes
@@ -45,6 +46,7 @@ internal class AndroidCurrentAccountSignOut(
 ) : CurrentAccountSignOutCoordinator.Seams {
     private val manager = AccountManager.get(context)
     private val main = ExactAccountIdentity(account.type, account.name, creationId)
+    @Volatile private var hadSession = false
     private val generationInvalidated = AtomicBoolean(false)
     private val accountListener = OnAccountsUpdateListener { accounts ->
         val current = accounts.firstOrNull { it.type == main.type && it.name == main.name }
@@ -102,9 +104,13 @@ internal class AndroidCurrentAccountSignOut(
             callback(false)
             return
         }
+        hadSession = manager.getUserData(row, AccountSettings.KEY_ETEBASE_SESSION) != null
         // Explicit removal pauses renewal and ends the session only after this generation is gone.
         AndroidCompat.removeAccount(manager, row, main.creationId, NotesRemovalNotice.clearAfter(context, callback))
     }
+
+    override fun departingOutcome(main: ExactAccountIdentity): DepartingSession.Outcome? =
+        DepartingSession.awaitOutcome(main) ?: if (hadSession) DepartingSession.Outcome.UNVERIFIED else null
 
     override fun announceLateOutcome(main: ExactAccountIdentity) {
         val app = context.applicationContext

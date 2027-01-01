@@ -307,6 +307,27 @@ class DeviceSignOutRuntimeTest {
 
     @Test fun pageMessagesAloneNeverRemoveTheAccount() {
         val row = mainRow("page-only")
+        // Exercise a failed read without touching the app's ledger. A successful retry must still check ownership.
+        val dir = java.io.File(context.cacheDir, "ledger-${System.nanoTime()}")
+        assertTrue(dir.mkdirs())
+        try {
+            val file = java.io.File(dir, "web_profiles")
+            file.writeText("{")
+            val calendar = WebCalendar(object : android.content.ContextWrapper(context) {
+                override fun getNoBackupFilesDir() = dir
+            })
+            assertFalse(calendar.allowsRemoval(row))
+            assertNull(calendar.records())
+            assertEquals("{", file.readText())
+            val kept = WebCalendarProfile("webapp-v2-" + "a".repeat(32), row, 1, WebCalendarProfileState.KEPT, 1)
+            WebCalendarLedgerFile(file).save(WebCalendarLedger(1, listOf(kept)))
+            assertEquals(kept, calendar.ownProfile(row))
+            assertFalse(calendar.allowsRemoval(row))
+            assertTrue(present(row))
+        } finally {
+            dir.deleteRecursively()
+        }
+
         instrumentation.runOnMainSync { DeviceSignOut.putReview(DeviceSignOut.Review(row, "p", 0, "token")) }
         SystemClock.sleep(500)
         assertTrue(present(row))
@@ -318,6 +339,30 @@ class DeviceSignOutRuntimeTest {
         val row = mainRow("tap")
         assertTrue(signOut(row, emptySet()) is CurrentAccountSignOutState.Complete)
         assertFalse(present(row))
+        assertNull(DeviceSignOut.readMarker(context))
+
+        // An interrupted removal retries a failed cache wipe on the next launch.
+        val marker = DeviceSignOut.Marker(row, DeviceSignOut.NO_PROFILE, 0)
+        val cache = io.silentsuite.sync.EtebaseLocalCache.getInstance(context, row.name)
+        val directory = cache.replicaDirectory("test", null)
+        val pending = java.io.File(directory, "pending.db")
+        fun restart() {
+            val worker = requireNotNull(DeviceSignOut.finishIfRowGone(context))
+            worker.join(15_000)
+            assertFalse(worker.isAlive)
+        }
+        try {
+            pending.writeText("pending")
+            assertTrue(directory.setWritable(false))
+            assertTrue(DeviceSignOut.writeMarker(context, marker))
+            restart()
+            assertTrue(pending.exists())
+            assertEquals(marker, DeviceSignOut.readMarker(context))
+        } finally {
+            directory.setWritable(true)
+        }
+        restart()
+        assertFalse(directory.exists())
         assertNull(DeviceSignOut.readMarker(context))
     }
 
@@ -509,6 +554,19 @@ class DeviceSignOutRuntimeTest {
         val native = signOut(nativeOnly, emptySet(), profile = DeviceSignOut.NO_PROFILE) as CurrentAccountSignOutState.Complete
         assertFalse(native.sessionsUnverified)
         assertFalse(present(nativeOnly))
+
+        // Another observer collected the outcome. Missing confirmation is not proof of logout.
+        val lost = mainRow("lost", session = "lost-session")
+        val removal = AndroidCurrentAccountSignOut(context, Account(lost.name, lost.type), lost.creationId)
+        try {
+            val result = java.util.concurrent.CompletableFuture<Boolean>()
+            removal.removeMain(lost) { result.complete(it) }
+            assertTrue(result.get(10, java.util.concurrent.TimeUnit.SECONDS))
+            assertEquals(DepartingSession.Outcome.ENDED, DepartingSession.awaitOutcome(lost))
+            assertEquals(DepartingSession.Outcome.UNVERIFIED, removal.departingOutcome(lost))
+        } finally {
+            removal.close()
+        }
         assertNull(DeviceSignOut.readMarker(context))
     }
 

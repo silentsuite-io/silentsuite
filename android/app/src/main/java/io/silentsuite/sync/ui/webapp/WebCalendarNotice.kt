@@ -7,6 +7,7 @@ import android.net.Uri
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import io.silentsuite.sync.R
+import io.silentsuite.sync.ui.AppRoutes
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.HomeActivity
 import io.silentsuite.sync.utils.NotificationUtils
@@ -27,6 +28,12 @@ internal object WebCalendarNotice {
 
     fun removalRefused(context: Context, profile: WebCalendarProfile, row: ExactAccountIdentity) {
         post(context, profile, row, ID_REMOVAL, R.string.web_calendar_removal_refused)
+    }
+
+    fun unreadable(context: Context, row: ExactAccountIdentity) {
+        post(context, row.creationId, ID_REMOVAL, R.string.web_calendar_data_title, R.string.web_calendar_unreadable) {
+            AppRoutes.signOut(context, row)
+        }
     }
 
     fun nativeRemovalRefused(context: Context, row: ExactAccountIdentity) {
