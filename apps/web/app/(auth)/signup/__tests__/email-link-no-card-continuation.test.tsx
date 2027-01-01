@@ -164,7 +164,7 @@ describe('email-link seven-day no-card continuation', () => {
     }))
     vi.stubGlobal('fetch', vi.fn(async input => String(input).endsWith('/consume?partnerBonus=1')
       ? Response.json({ contractVersion: 2, emailOwnershipToken: signedEmailProof, expiresAt: '2099-01-01T00:00:00Z', ...benefit })
-      : String(input).endsWith('/auth/signup/free') ? Response.json({ available: false }) : Response.json({ ...offer, ...benefit })))
+      : String(input).endsWith('/auth/signup/free') ? Response.json({ available: false }) : Response.json(offer)))
     window.history.replaceState({}, '', `/signup?token=test-token&request_id=${requestId}`)
     render(<SignupPage />)
     expect(await screen.findByLabelText(/^password$/i)).toBeVisible()
@@ -449,22 +449,22 @@ describe('email-link seven-day no-card continuation', () => {
     return vi.mocked(fetch).mock.calls.filter(([input]) => String(input).endsWith('/offers/v2?partnerBonus=1'))
   }
 
-  async function reachChoice(upfront = true, referred = false, quote?: () => Response | Promise<Response>, partner?: string) {
+  async function reachChoice(upfront = true, referred: boolean | 'declined' = false, quote?: () => Response | Promise<Response>, partner?: string) {
     storeState.pendingSignup = null
     localStorage.setItem('silentsuite-signup-email-proof', JSON.stringify({
-      [requestId]: { email: 'new@example.test', requestId, hasReferral: referred, wantsProductUpdates: false,
+      [requestId]: { email: 'new@example.test', requestId, hasReferral: !!referred, wantsProductUpdates: false,
         rememberDevice: false, returnTo: null, expiresAt: Date.now() + 60_000 },
     }))
     vi.stubGlobal('fetch', vi.fn(async input => {
       if (String(input).endsWith('/consume?partnerBonus=1')) return Response.json({ contractVersion: 2, emailOwnershipToken: ownershipToken,
-        expiresAt: '2099-01-01T00:00:00Z', ...(partner && { partnerBonus: { months: 3, partner } }), ...(referred && { referralDays: 30 }) })
+        expiresAt: '2099-01-01T00:00:00Z', ...(partner && { partnerBonus: { months: 3, partner } }), ...(referred && { referralDays: referred === 'declined' ? 0 : 30 }) })
       if (String(input).endsWith('/auth/signup/free')) return Response.json({ available: true, premiumUpfront: true })
       if (String(input).endsWith('/activate')) return Response.json({ contractVersion: 2, checkoutIntentToken: signedCheckoutIntent,
         expiresAt: '2099-01-01T00:00:00Z', disclosure: { ...noCardDisclosure, kind: 'charge_now', firstChargeAmountMinor: 3600,
           renewalAmountMinor: 3600, autoRenew: true, trialEndsAt: null, refundWindowDays: 14, periodEndRule: 'confirmation_plus_1_utc_calendar_year', entitlementEndsAt: null } })
       if (quote) return quote()
       return Response.json({ ...offer, offer: { ...offer.offer, expiresAt: '2099-01-01T00:00:00Z' },
-        ...(upfront && { premiumUpfront: true }), ...(referred && { referralDays: 0 }) })
+        ...(upfront && { premiumUpfront: true }), ...(referred === true && { referralDays: 0 }) })
     }))
     window.history.replaceState({}, '', `/signup?token=link-token&request_id=${requestId}`)
     render(<SignupPage />)
@@ -736,8 +736,8 @@ describe('email-link seven-day no-card continuation', () => {
     expect(authState.startAnnualSignupPayment).not.toHaveBeenCalled()
   })
 
-  it('returns from payment methods to the plan and password screens and reflects declined invitation evidence', async () => {
-    fireEvent.click(await reachChoice(true, true))
+  it.each([true, 'declined'] as const)('shows declined invitation evidence on Back (initial referral %s)', async referred => {
+    fireEvent.click(await reachChoice(true, referred))
     await screen.findByRole('heading', { name: 'Choose how to pay' })
     fireEvent.click(screen.getByRole('button', { name: /back to plan selection/i }))
     await screen.findByRole('heading', { name: 'Choose your plan' })
@@ -1828,8 +1828,9 @@ describe('email-link seven-day no-card continuation', () => {
     await waitFor(() => expect(authState.provisionAnnualNoCard).toHaveBeenCalledExactlyOnceWith(successorToken))
   })
 
-  it('continues cancellation with renewed same-request proof through a mocked email-link remount', async () => {
-    await openConfirmation()
+  it.each([false, 'affiliate'] as const)('continues cancellation with renewed same-request proof (invitation %s)', async invitation => {
+    await reachPlanScreen(signedCheckoutIntent, undefined, invitation)
+    await chooseFreeTrial()
     const originalFetch = vi.mocked(fetch).getMockImplementation()!
     const renewedProof = signedAuthorityFixture('email-ownership', {}, { jti: '885a9c19-3e5e-4462-b4c1-1c32fc7ac612' })
     let proofRenewed = false
@@ -1848,6 +1849,7 @@ describe('email-link seven-day no-card continuation', () => {
         expect(JSON.parse(String(init?.body)).requestId).toBe(requestId)
         return new Response('{}', { status: 202 })
       }
+      if (String(input).endsWith('/consume?partnerBonus=1') && !proofRenewed) return Response.json({}, { status: 400 })
       if (String(input).endsWith('/consume?partnerBonus=1') && proofRenewed) return new Response(JSON.stringify({
         contractVersion: 2, emailOwnershipToken: renewedProof, expiresAt: '2099-01-01T00:00:00Z',
       }))
@@ -1862,11 +1864,22 @@ describe('email-link seven-day no-card continuation', () => {
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('same signup'))
     const saved = JSON.parse(localStorage.getItem('silentsuite-signup-email-proof')!)
     expect(Object.keys(saved)).toEqual([requestId])
+    expect(saved[requestId].keepsRequestId).toBe(true)
+    expect(saved[requestId].hasReferral).toBe(invitation ? true : undefined)
     expect(saved[requestId]).not.toHaveProperty('password')
     expect(saved[requestId]).not.toHaveProperty('checkoutIntentToken')
     // Model following a NEW link; no real email delivery or server release is
     // exercised. No in-memory password or reservation is persisted across mounts.
     cleanup()
+    if (invitation) {
+      window.history.replaceState({}, '', `/signup?token=expired-token&request_id=${requestId}`)
+      render(<SignupPage />)
+      fireEvent.click(await screen.findByRole('button', { name: /^Send a new link to/ }))
+      await screen.findByText(/Check your email and open/)
+      const savedAgain = JSON.parse(localStorage.getItem('silentsuite-signup-email-proof')!)
+      expect(savedAgain[requestId].hasReferral).toBe(true)
+      cleanup()
+    }
     proofRenewed = true
     window.history.replaceState({}, '', `/signup?token=renewed-link-fixture&request_id=${requestId}`)
     render(<SignupPage />)

@@ -4,6 +4,7 @@ import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { fetchAffiliate, writeReferralExperiment } from '@/app/lib/hosted-referrals'
 import SettingsLayout from '../../layout'
 import { ReferralSetting } from '../../experimental/referral-setting'
+import { ReferralSettings } from '../../subscription/referral-settings'
 import AffiliatePage from '../page'
 
 const state = vi.hoisted(() => ({ user: { id: 'alice' }, pathname: '/settings/affiliate', epoch: 1 }))
@@ -48,6 +49,31 @@ it('does not request account data when the affiliate program is closed', async (
   expect(fetcher).toHaveBeenCalledTimes(1)
   expect(fetcher).toHaveBeenCalledWith(expect.stringMatching(/\/referrals\/affiliate-availability$/),
     expect.objectContaining({ credentials: 'omit', cache: 'no-store' }))
+})
+
+it('keeps earlier invitation totals visible without offering old codes when Affiliate opens', async () => {
+  state.pathname = '/settings/subscription'
+  writeReferralExperiment(true)
+  fetcher.mockResolvedValueOnce(Response.json({ eligible: false, code: null, pendingCount: 2, earnedCount: 1 }))
+  renderWithIntl(<SettingsLayout><ReferralSettings account="alice" epoch={1} /></SettingsLayout>)
+  expect(await screen.findByText('2 pending · 1 earned')).toBeVisible()
+  expect(screen.queryByText(/30 extra days/)).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Get invitation code' })).toBeNull()
+})
+
+it('lets a member check rewards on request with the switch off, without joining or showing a link', async () => {
+  state.pathname = '/settings/experimental'
+  fetcher.mockResolvedValueOnce(Response.json(member))
+  renderWithIntl(<SettingsLayout><ReferralSetting /></SettingsLayout>)
+  const rewards = await screen.findByRole('button', { name: 'Rewards' })
+  expect(fetcher).toHaveBeenCalledTimes(1)
+  fireEvent.click(rewards)
+  expect(await screen.findByText('€10.80')).toBeVisible()
+  expect(screen.getByText('6 months')).toBeVisible()
+  expect(screen.getByRole('switch', { name: 'Affiliate' })).not.toBeChecked()
+  expect(screen.queryByLabelText('Your link')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Get my link' })).toBeNull()
+  expect(fetcher).toHaveBeenLastCalledWith(expect.stringMatching(/\/subscription\/affiliate$/), expect.objectContaining({ method: 'GET' }))
 })
 
 it('opens from Experimental, requires consent, saves the chosen reward and copies a fragment link', async () => {
