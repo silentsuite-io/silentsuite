@@ -120,13 +120,16 @@ internal class ConditionalUploads(
 
     // An unknown base must not abort construction of an entire chunk. Preflight
     // mismatches here, but still re-read the row at preparation and dispatch.
-    fun waiting(row: LocalResource<*>): Boolean {
+    fun waiting(row: LocalResource<*>, reserve: ((LocalResource<*>, String, String?) -> Boolean)? = null): Boolean {
         val uid = row.fileName ?: return false
         if (uid in held) return true
         if (uid in prepared) return false
         val revision = row.providerRevision()
-        if (revision != null && synchronized(cache) { cache.itemEtag(items, collection, uid) } == revision)
-            return false
+        val cached = synchronized(cache) { cache.itemEtag(items, collection, uid) }
+        if (revision != null && cached == revision) return false
+        if (cached == null && reserve != null && synchronized(cache) {
+                cache.pendingCreateLoad(collection, uid) == null && uid !in cache.uploadAttempts(collection, generation)
+            } && reserve(row, uid, revision)) return false
         return try {
             if (revision == null && synchronized(cache) { cache.pendingCreateLoad(collection, uid) } == null)
                 throw PendingConflict()
@@ -135,6 +138,17 @@ internal class ConditionalUploads(
         } catch (_: PendingConflict) {
             defer(row)
             true
+        }
+    }
+
+    private val missing = mutableSetOf<String>()
+    val needsReplay get() = missing.isNotEmpty()
+
+    fun finishReplay() {
+        for (uid in missing) {
+            owner.check()
+            synchronized(cache) { cache.pendingCreateRemove(collection, uid) }
+            retire(uid)
         }
     }
 
@@ -148,14 +162,11 @@ internal class ConditionalUploads(
                 if (attempt.resolution != null) throw PendingConflict()
                 val row = lookup(uid)
                 if (row == null) {
-                    // The process may have stopped between deleting the tombstone and
-                    // retiring the attempt. A missing row alone proves nothing.
-                    val remote = fetch(uid)
-                    if (!attempt.deleted || !remote.isDeleted || remote.uid != uid ||
-                        !remote.verify() || remote.etag != attempt.revision) throw PendingConflict()
-                    confirmed(remote)
-                } else {
-                    if (row.key() != attempt.base.row) throw PendingConflict()
+                    // Nothing remains to acknowledge. Keep the attempt until a full listing
+                    // restores even an unchanged item that predates the saved cursor.
+                    missing += uid
+                    continue
+                } else if (row.key() == attempt.base.row) {
                     if (row.providerRevision() != attempt.revision) {
                         val current = load(uid) ?: continue
                         if (current.item.etag != attempt.revision) continue

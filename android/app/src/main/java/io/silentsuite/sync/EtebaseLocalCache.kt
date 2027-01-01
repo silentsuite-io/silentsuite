@@ -253,6 +253,8 @@ class EtebaseLocalCache private constructor(context: Context, username: String) 
 
     /** The cached revision of an item, read without decoding it; null when the item is not cached. */
     fun itemEtag(itemMgr: ItemManager, colUid: String, itemUid: String): String? {
+        // Legacy imports can carry arbitrary logical UIDs instead of cache keys.
+        if (!isUid(itemUid)) return null
         return try {
             fsCache.itemGet(itemMgr, colUid, itemUid).etag
         } catch (e: EtebaseException) {

@@ -66,10 +66,7 @@ class LocalGroup : AndroidGroup, LocalAddress {
                     val group = addressBook.findGroupById(id)
                     if (keepLocalChanges) {
                         if (cursor.isNull(2)) throw ContactsStorageException("Missing group version")
-                        batch.enqueue(BatchOperation.CpoBuilder.newAssert(addressBook.groupsSyncUri(), 1)
-                            .withSelection("${Groups._ID}=? AND ${Groups.VERSION}=? AND $COLUMN_PENDING_MEMBERS IS NOT NULL",
-                                arrayOf(id.toString(), cursor.getLong(2).toString())))
-                        group.reconcileMembers(batch, members)
+                        group.reconcileMembers(batch, members, cursor.getLong(2))
                     } else {
                         // insert memberships
                         val membersIds = members.map {uid ->
@@ -398,19 +395,49 @@ class LocalGroup : AndroidGroup, LocalAddress {
      * is (server ∪ local additions) − local removals; contacts deleted locally gain no membership and
      * keep their rows until their deletion is uploaded.
      *
-     * The operations are queued so any committed prefix is safe if [BatchOperation] yields or splits:
-     * first current rows only, then cached rows only and only toward the server's list (a cached row of
-     * a server member is never deleted, so local-removal evidence survives), and last the pending list
-     * is cleared and the group marked dirty when the target differs from the server. Until that last
-     * step commits the pending list remains, and recomputing from the rows gives the same target.
+     * Each raw contact's current and cached rows change together. Keep the pending list until
+     * the last guarded batch so a retry can recompute the same target after any committed prefix.
      */
-    private fun reconcileMembers(batch: BatchOperation, serverUids: List<String>) {
-        val id = requireNotNull(id)
+    private fun reconcileMembers(batch: BatchOperation, serverUids: List<String>, version: Long) {
         val addressBook = this.addressBook as LocalAddressBook
         val pendingDeletion = addressBook.findDeletedContacts().mapNotNull { it.id }.toSet()
-        val resolved = serverUids.distinct().mapNotNull { uid ->
+        val byId = serverUids.distinct().mapNotNull { uid ->
             (addressBook.findByUid(uid) as? LocalContact)?.id?.takeUnless { it in pendingDeletion }?.let { it to uid }
+        }.toMap()
+        val current = memberRawIds(GroupMembership.CONTENT_ITEM_TYPE, GroupMembership.GROUP_ROW_ID)
+        val cached = memberRawIds(CachedGroupMembership.CONTENT_ITEM_TYPE, CachedGroupMembership.GROUP_ID)
+        val server = byId.keys
+        val target = (server + (current - cached)) - (cached - current) - pendingDeletion
+
+        // Two writes per contact plus guards must fit under the provider's 450-operation limit.
+        val chunks = (server + current + cached).chunked(200).ifEmpty { listOf(emptyList()) }
+        var expectedCount = current.size
+        for ((index, chunk) in chunks.withIndex()) {
+            if (index > 0) batch.commit()
+            batch.enqueue(BatchOperation.CpoBuilder.newAssert(addressBook.groupsSyncUri(), 1)
+                .withSelection("${Groups._ID}=? AND ${Groups.VERSION}=? AND $COLUMN_PENDING_MEMBERS IS NOT NULL",
+                    arrayOf(id.toString(), version.toString())))
+            val ids = chunk.toSet()
+            val before = ids.intersect(current)
+            val after = ids.intersect(target)
+            reconcileChunk(batch, ids, byId, before, ids.intersect(cached), after, pendingDeletion, expectedCount)
+            expectedCount += after.size - (before - pendingDeletion).size
         }
+
+        // C: last; a group is never marked clean here
+        val done = BatchOperation.CpoBuilder.newUpdate(addressBook.syncAdapterURI(ContentUris.withAppendedId(Groups.CONTENT_URI, requireNotNull(id))))
+                .withValue(COLUMN_PENDING_MEMBERS, null)
+        if (target != server)
+            done.withValue(Groups.DIRTY, 1)
+        batch.enqueue(done)
+    }
+
+    private fun reconcileChunk(batch: BatchOperation, ids: Set<Long>, byId: Map<Long, String>,
+                               current: Set<Long>, cached: Set<Long>, target: Set<Long>,
+                               pendingDeletion: Set<Long>, expectedCount: Int) {
+        val id = requireNotNull(id)
+        val addressBook = this.addressBook as LocalAddressBook
+        val resolved = ids.mapNotNull { id -> byId[id]?.let { id to it } }
         val server = resolved.map { it.first }.toSet()
         // Detachment keeps the raw row ID but changes its UID. Recheck each pair
         // inside the write so staged members cannot move onto the wrong copy.
@@ -422,19 +449,18 @@ class LocalGroup : AndroidGroup, LocalAddress {
                 .withSelection("${ContactsContract.RawContacts.DELETED}=0 AND ($match)",
                     pairs.flatMap { listOf(it.first.toString(), it.second) }.toTypedArray()))
         }
-        val current = memberRawIds(GroupMembership.CONTENT_ITEM_TYPE, GroupMembership.GROUP_ROW_ID)
-        val cached = memberRawIds(CachedGroupMembership.CONTENT_ITEM_TYPE, CachedGroupMembership.GROUP_ID)
-        val target = (server + (current - cached)) - (cached - current) - pendingDeletion
         val dataUri = addressBook.syncAdapterURI(ContactsContract.Data.CONTENT_URI)
 
         // A member can change after the page was read, even without changing the group
         // row. Check this exact group and its raw contacts inside the same provider batch.
         val selection = "${GroupMembership.MIMETYPE}=? AND ${GroupMembership.GROUP_ROW_ID}=?"
         val args = arrayOf(GroupMembership.CONTENT_ITEM_TYPE, id.toString())
-        batch.enqueue(BatchOperation.CpoBuilder.newAssert(dataUri, current.size).withSelection(selection, args))
-        for (members in current.chunked(200)) {
+        batch.enqueue(BatchOperation.CpoBuilder.newAssert(dataUri, expectedCount).withSelection(selection, args))
+        // Check both additions and removals in this chunk, including a same-size swap.
+        for ((members, count) in listOf(current to current.size, (ids - current) to 0)) {
+            if (members.isEmpty()) continue
             val slots = members.joinToString(",") { "?" }
-            batch.enqueue(BatchOperation.CpoBuilder.newAssert(dataUri, members.size).withSelection(
+            batch.enqueue(BatchOperation.CpoBuilder.newAssert(dataUri, count).withSelection(
                 "$selection AND ${GroupMembership.RAW_CONTACT_ID} IN ($slots)", args + members.map { it.toString() }))
         }
 
@@ -459,13 +485,6 @@ class LocalGroup : AndroidGroup, LocalAddress {
             batch.enqueue(BatchOperation.CpoBuilder.newDelete(dataUri)
                     .withSelection("${CachedGroupMembership.RAW_CONTACT_ID}=? AND ${CachedGroupMembership.MIMETYPE}=? AND ${CachedGroupMembership.GROUP_ID}=?",
                             arrayOf(rawId.toString(), CachedGroupMembership.CONTENT_ITEM_TYPE, id.toString())))
-
-        // C: last; a group is never marked clean here
-        val done = BatchOperation.CpoBuilder.newUpdate(addressBook.syncAdapterURI(ContentUris.withAppendedId(Groups.CONTENT_URI, id)))
-                .withValue(COLUMN_PENDING_MEMBERS, null)
-        if (target != server)
-            done.withValue(Groups.DIRTY, 1)
-        batch.enqueue(done)
     }
 
     /** Raw contact IDs with a membership row of [mimeType] for this group. */

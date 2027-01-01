@@ -62,6 +62,8 @@ class BatchOperation(
                     }
                 Ical4Android.log.fine("… $affected record(s) affected")
 
+            } catch(e: ProviderRowTooLargeException) {
+                throw e
             } catch(e: Exception) {
                 throw CalendarStorageException("Couldn't apply batch operation", e)
             }
@@ -80,7 +82,7 @@ class BatchOperation(
      * @param end   index of last operation which will be run (exclusive!)
      * @throws RemoteException on calendar provider errors
      * @throws OperationApplicationException when the batch can't be processed
-     * @throws CalendarStorageException if the transaction is too large
+     * @throws ProviderRowTooLargeException if the transaction cannot be split
      */
     private fun runBatch(start: Int, end: Int) {
         if (end == start)
@@ -100,8 +102,7 @@ class BatchOperation(
             System.arraycopy(partResults, 0, results, start, partResults.size)
         } catch(e: TransactionTooLargeException) {
             if (atomic || end <= start + 1)
-                // only one operation, can't be split
-                throw CalendarStorageException("Can't transfer data to content provider (data row too large)")
+                throw ProviderRowTooLargeException()
 
             Ical4Android.log.warning("Transaction too large, splitting (losing atomicity)")
             val mid = start + (end - start)/2

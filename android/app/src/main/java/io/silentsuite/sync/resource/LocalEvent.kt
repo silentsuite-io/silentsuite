@@ -209,7 +209,8 @@ class LocalEvent : AndroidEvent, LocalResource<Event> {
      * server ID stays in the retry set until the replacement is stored. After a crash the
      * retry therefore finds either the old row or no row under that ID, never a second copy.
      */
-    internal fun detachForRepair(itemUid: String, uid: String = UUID.randomUUID().toString(), requireLive: Boolean = false, reserve: (String) -> String) {
+    internal fun detachForRepair(itemUid: String, uid: String = UUID.randomUUID().toString(), requireLive: Boolean = false,
+                                 moved: Boolean = false, reserve: (String) -> String) {
         val uri = eventsSyncURI()
         val row = requireNotNull(id).toString()
         val revision = eTag
@@ -234,7 +235,7 @@ class LocalEvent : AndroidEvent, LocalResource<Event> {
                 .withValue(COLUMN_ETAG, null)
                 .withValue(COLUMN_UPLOAD, null)
                 .withValue(COLUMN_UID, uid)
-                .withValue(Events.TITLE, title.orEmpty() + " (conflict copy)")
+                .apply { if (!moved) withValue(Events.TITLE, title.orEmpty() + " (conflict copy)") }
                 .withValue(Events.DIRTY, 1)
         }
         val children = "${Events.CALENDAR_ID}=? AND ${Events.ORIGINAL_ID}=?"
@@ -257,12 +258,16 @@ class LocalEvent : AndroidEvent, LocalResource<Event> {
                         .withSelection("$children AND ${Events._ID}=? AND $same", if (old == null) child else child + old)
                         .withValue(Events.ORIGINAL_SYNC_ID, file)
                         .withValue(COLUMN_UID, uid)
-                        .withValue(Events.TITLE, (old ?: title).orEmpty() + " (conflict copy)")
+                        .apply { if (!moved) withValue(Events.TITLE, (old ?: title).orEmpty() + " (conflict copy)") }
                         .withExpectedCount(1).build()
                 }
             } ?: throw CalendarStorageException("Could not read the series during repair")
         }
         calendar.provider.applyBatch(ops)
+        if (moved) {
+            fileName = file
+            eTag = null
+        }
     }
 
     override fun prepareForUpload(fileName: String, uid: String) {

@@ -245,7 +245,7 @@ constructor(protected val context: Context, protected val account: Account, prot
                 uploaded = CalendarUploadReport(serviceType)
                 resolveConflicts()
             }
-            val rebuild = replayFromStart(sharedToken)
+            val rebuild = replayFromStart(sharedToken) || conditional.needsReplay
             firstDownload = sharedToken == null || rebuild
             retryOnly = retryingItems && !rebuild
             replaying = rebuild || retryingItems
@@ -423,6 +423,7 @@ constructor(protected val context: Context, protected val account: Account, prot
     }
 
     private fun finished(): ProviderOutcome {
+        conditional.finishReplay()
         if (numDiscarded > 0) {
             notifyDiscardedChange()
         }
@@ -799,6 +800,31 @@ constructor(protected val context: Context, protected val account: Account, prot
         return result
     }
 
+    private fun reserveNewIdentity(row: LocalResource<*>, file: String, revision: String?): Boolean {
+        // Older importers put the logical UID in the filename until the first upload.
+        // LocalGroup.uuid prefers the filename, so read the actual vCard UID here.
+        if (revision == null) {
+            val logical = if (row is LocalGroup) row.contact?.uid else row.uuid
+            if (logical != file) return false
+            row.prepareForUpload(reserveCreate(file).uid, file)
+            return true
+        }
+        // A missing file alone is ambiguous. A matching source revision in another
+        // calendar of this account identifies a move that retained the old sync ID.
+        if (row !is LocalEvent) return false
+        val moved = synchronized(etebaseLocalCache) {
+            etebaseLocalCache.collections(colMgr, type = Constants.ETEBASE_TYPE_CALENDAR).any { source ->
+                source.uid != cachedCollection.col.uid &&
+                    etebaseLocalCache.itemEtag(colMgr.getItemManager(source), source.uid, file) == revision
+            }
+        }
+        if (!moved) return false
+        row.detachForRepair(file, row.uuid ?: UUID.randomUUID().toString(), requireLive = true, moved = true) {
+            reserveCreate(it).uid
+        }
+        return true
+    }
+
     // Rows newly held while checking bases still occupied slots in the query.
     // Refill those slots so a full page of unknown bases cannot starve the next row.
     private fun eligibleDirty(limit: Int, deferred: Set<String>): List<T> {
@@ -808,7 +834,7 @@ constructor(protected val context: Context, protected val account: Account, prot
             val rows = localCollection!!.findDirty(limit + before)
             val eligible = rows.filterNot { row ->
                 row.fileName?.let { it in blocked || it in deferred ||
-                    (!discardsLocalChanges() && conditional.waiting(row)) } == true
+                    (!discardsLocalChanges() && conditional.waiting(row, ::reserveNewIdentity)) } == true
             }
             if (conditional.held.size == before || rows.size < limit + before) return eligible
         }

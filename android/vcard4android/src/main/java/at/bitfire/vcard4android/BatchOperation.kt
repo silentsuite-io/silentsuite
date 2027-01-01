@@ -76,6 +76,8 @@ class BatchOperation(
                     }
                 Constants.log.fine("… $affected record(s) affected")
 
+            } catch(e: ProviderRowTooLargeException) {
+                throw e
             } catch(e: Exception) {
                 throw ContactsStorageException("Couldn't apply batch operation", e)
             }
@@ -114,8 +116,7 @@ class BatchOperation(
             System.arraycopy(partResults, 0, results, start, partResults.size)
         } catch(e: TransactionTooLargeException) {
             if (atomic || end <= start + 1)
-                // only one operation, can't be split
-                throw ContactsStorageException("Can't transfer data to content provider (data row too large)")
+                throw ProviderRowTooLargeException()
 
             Constants.log.warning("Transaction too large, splitting (losing atomicity)")
             val mid = start + (end - start)/2

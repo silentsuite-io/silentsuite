@@ -222,7 +222,28 @@ class RustSyncRuntimeTest {
         assertTrue(second.upload().sent.isEmpty())
     }
 
+    private fun aMoveInPlaceGetsANewIdentityInTheTargetCalendar() {
+        for (side in ownCalendars().toList()) {
+            val source = fixture.newCollection(Constants.ETEBASE_TYPE_CALENDAR)
+            val text = timed("Moved")
+            val item = fixture.add(source, text).single()
+            fixture.refreshCollections(side.account, AccountSettings(context, side.account))
+            val cache = EtebaseLocalCache.getInstance(context, side.account.name)
+            synchronized(cache) { cache.itemSet(fixture.items(source), source.uid, item) }
+            // Some calendar apps change just CALENDAR_ID, retaining the source identity.
+            LocalEvent(side.calendar, Event.eventsFromReader(StringReader(text)).single(), item.uid, item.etag).add()
+            side.rename("Moved", "Target")
+            val moved = side.upload()
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, moved.outcome)
+            assertEquals(listOf("Target"), moved.titles)
+            assertFalse(item.uid in fake.itemUids(side.remote.uid))
+            assertEquals(item.etag, fixture.items(source).fetch(item.uid).etag)
+            assertTrue(side.upload().sent.isEmpty())
+        }
+    }
+
     @Test fun newChangedAndDeletedEventsReachTheServerTheSameWay() {
+        aMoveInPlaceGetsANewIdentityInTheTargetCalendar()
         twoCalendarsConvergeAfterConcurrentChanges()
         val (kotlin, rust) = ownCalendars(timed("Moved"), timed("Removed"), weekly("Weekly"))
         assertEquals(emptyList<Int>(), upload(kotlin, rust).sent)
@@ -483,7 +504,24 @@ class RustSyncRuntimeTest {
         assertTrue(resumed.sent.isEmpty())
     }
 
+    private fun aLostReplyDoesNotHideAnEventAfterProviderStorageIsCleared() {
+        for (side in ownCalendars(timed("Original")).toList()) {
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, side.upload().outcome)
+            side.rename("Original", "Saved")
+            fake.loseAnswer("POST", side.batchPath)
+            assertEquals(SyncManager.ProviderOutcome.FAILURE, side.upload(false).outcome)
+            assertEquals(1, provider.delete(asSyncAdapter(Events.CONTENT_URI, side.account),
+                "${Events.CALENDAR_ID}=?", arrayOf(side.calendar.id.toString())))
+            val restored = side.upload()
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, restored.outcome)
+            assertEquals(listOf("Saved"), restored.rows.map { it.title })
+            assertTrue(restored.sent.isEmpty())
+            assertTrue(side.upload().sent.isEmpty())
+        }
+    }
+
     @Test fun anUploadWithoutAnAnswerIsRepeatedWithoutADuplicate() {
+        aLostReplyDoesNotHideAnEventAfterProviderStorageIsCleared()
         undoDuringDeletionAndReplacementDuringUpload()
         recoveryNeedsProofForTheSpecificRow()
         val interrupted = ownCalendars(timed("Original"))
@@ -941,7 +979,38 @@ class RustSyncRuntimeTest {
      * Times whole syncs, provider writes and decryption included. `-e listingEvents 500` sets the size.
      * See [RustSyncFixture.timedOrder].
      */
+    private fun anOversizedSeriesUpdateDoesNotBlockLaterPages() {
+        val original = weekly("Weekly").replace("COUNT=8", "COUNT=100")
+        val id = original.lines().first { it.startsWith("UID:") }
+        val large = buildString {
+            append(original.substringBefore("END:VCALENDAR"))
+            for (week in 1L..90L) {
+                val day = java.time.LocalDate.of(2030, 3, 4).plusWeeks(week)
+                    .format(java.time.format.DateTimeFormatter.BASIC_ISO_DATE)
+                append("BEGIN:VEVENT\r\n$id\r\nDTSTAMP:20300301T100000Z\r\n")
+                append("RECURRENCE-ID:${day}T080000Z\r\nDTSTART:${day}T090000Z\r\nDTEND:${day}T093000Z\r\n")
+                append("SUMMARY:Change $week\r\nDESCRIPTION:$week").append("x".repeat(7500))
+                append("\r\nEND:VEVENT\r\n")
+            }
+            append("END:VCALENDAR\r\n")
+        }
+        fake.itemPageSize = 1
+        for (side in ownCalendars(original).toList()) {
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, side.upload().outcome)
+            side.onServer("Weekly") { setContent(large) }
+            fixture.add(side.remote, timed("Later"))
+            val held = side.upload(false)
+            assertEquals(1, held.failed)
+            assertEquals(listOf("Later", "Weekly"), held.rows.map { it.title }.sortedBy { it })
+            side.onServer("Weekly") { setContent(original.replace("Weekly", "Fixed")) }
+            val repaired = side.upload()
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, repaired.outcome)
+            assertEquals(listOf("Fixed", "Later"), repaired.rows.map { it.title }.sortedBy { it })
+        }
+    }
+
     @Test fun aLargeCalendarMatchesAndReportsItsTimes() {
+        anOversizedSeriesUpdateDoesNotBlockLaterPages()
         val count = InstrumentationRegistry.getArguments().getString("listingEvents")?.toInt() ?: 60
         add(*Array(count) { if (it % 10 == 0) weekly("Weekly $it") else timed("Event $it") })
         val sides = fixture.timedOrder.map { Side(it) }
