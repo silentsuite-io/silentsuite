@@ -266,6 +266,7 @@ function localIsoDay(offset: number): string {
  * `value` follows TaskDateInput: '' no date, an ISO day, or null while the typed text is invalid.
  */
 function QuickDueControl({
+  focusTitle,
   value,
   onChange,
   typing,
@@ -273,6 +274,7 @@ function QuickDueControl({
   disabled,
   readOnly,
 }: {
+  focusTitle: () => void
   value: string | null
   onChange: (isoDate: string | null) => void
   typing: boolean
@@ -319,6 +321,8 @@ function QuickDueControl({
   }
 
   const clear = () => {
+    // Keep :focus-within while the clear button unmounts so Due stays focusable.
+    focusTitle()
     onChange('')
     onTypingChange(false)
     requestAnimationFrame(() => buttonRef.current?.focus())
@@ -514,6 +518,7 @@ function TaskQuickAdd() {
           title={!canWrite ? readOnlyTitle : undefined}
         />
         <QuickDueControl
+          focusTitle={() => inputRef.current?.focus()}
           value={dueDate}
           onChange={setDueDate}
           typing={typingDue}
@@ -531,10 +536,10 @@ function TaskQuickAdd() {
         </button>
       </form>
       {error && (
-        <>
+        <div className="visible">
           <p role="alert" className="mt-2 rounded-md bg-red-500/10 px-3 py-2 text-sm text-red-400">{error}</p>
           <ReportFailureLink code="task_save_failed" newTab />
-        </>
+        </div>
       )}
     </div>
   )

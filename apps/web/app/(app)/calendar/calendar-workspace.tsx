@@ -634,7 +634,7 @@ function CalendarPageBody() {
 
       {/* Desktop toolbar */}
       <div
-        className="relative hidden flex-wrap items-center justify-between gap-2 [container-type:inline-size] md:flex"
+        className="relative z-30 hidden flex-wrap items-center justify-between gap-2 [container-type:inline-size] md:flex"
       >
         {/* Keep the navigation in layout so opening search never moves the grid. */}
         <div className={`relative flex min-w-0 flex-wrap items-center gap-2 ${showSearch ? 'invisible' : ''}`}>
