@@ -1431,6 +1431,7 @@
       "contacts": "Adressbücher"
     },
     "syncNow": "Jetzt synchronisieren",
+    "fixPermissions": "Berechtigungen korrigieren",
     "permissions": "Berechtigungen prüfen",
     "lastIssue": "Letztes Synchronisierungsproblem · {reason} · {time}",
     "previousIssue": "Behobenes Synchronisierungsproblem · {reason} · {time}",

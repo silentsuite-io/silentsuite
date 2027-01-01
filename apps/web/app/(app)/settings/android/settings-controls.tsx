@@ -7,6 +7,7 @@ import { haptic } from '@/app/lib/haptics'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { PremiumPrompt } from '@/app/components/premium-prompt'
+import { useCalendarOpen } from '@/app/components/use-calendar-open'
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
@@ -393,6 +394,17 @@ export function AndroidSettingsControls({ topic, plan }: {
   const open = (command: AndroidSettingsCommand) => () => void run(command)
   const retry = () => window.dispatchEvent(new Event('focus'))
   const account = snapshot?.account
+  const calendar = topic === 'sync' && !screen ? account?.integrations.calendar : undefined
+  // Keep the existing all-types Sync now action and its scope visible in one place.
+  const calendarNeedsSync = calendar?.mode === 'both' && calendar.availability === 'ready'
+    && calendar.status?.lastSuccessAt === null
+  const syncDisabled = syncStatus === 'offline' || syncStatus === 'syncing'
+  const calendarOpen = useCalendarOpen(calendar?.mode === 'both' && (calendar.availability === 'ready'
+    || calendar.availability === 'permissionRequired') ? calendar.status : undefined,
+    calendar?.availability === 'permissionRequired', busy, !!error,
+    open({ operation: 'openSystemApp', args: { type: 'calendar' } }),
+    open({ operation: 'syncAll', args: {} }),
+    open({ operation: 'openIntegrationPermissions', args: { type: 'calendar' } }))
   const device = snapshot?.device
   const placeholder = loading ? '' : t('unavailable')
 
@@ -543,8 +555,10 @@ export function AndroidSettingsControls({ topic, plan }: {
                 {current?.mode === 'androidOnly' && (
                   <Row label={system(`collections.${type}`)} href={`/${type}/`} />
                 )}
-                {current?.mode === 'both' && current.availability === 'ready' && (
-                  <Row label={system(`open.${type}`)} onClick={open({ operation: 'openSystemApp', args: { type } })} />
+                {current?.mode === 'both' && current.availability === 'ready' && (type === 'calendar'
+                  ? <Row {...calendarOpen} disabled={calendarOpen.disabled || (calendarNeedsSync && syncDisabled)}
+                      value={calendarNeedsSync ? system('allTypes') : undefined} />
+                  : <Row label={system(`open.${type}`)} onClick={open({ operation: 'openSystemApp', args: { type } })} />
                 )}
                 {type === 'tasks' && missingTaskApp ? (
                   <NoticeRow action={repairs?.taskReminder && <TextButton onClick={open({ operation: 'hideTaskReminder', args: {} })}>{t('hideReminder')}</TextButton>}>
@@ -553,6 +567,7 @@ export function AndroidSettingsControls({ topic, plan }: {
                 ) : current?.availability === 'waiting' ? (
                   <NoticeRow>{t('waiting')}</NoticeRow>
                 ) : onAndroid && current.availability === 'permissionRequired' ? (
+                  type === 'calendar' && current.mode === 'both' ? <Row {...calendarOpen} /> :
                   <NoticeRow action={<TextButton onClick={open({ operation: 'openIntegrationPermissions', args: { type } })}>{t('reviewPermission')}</TextButton>}>{t('permissionRequired')}</NoticeRow>
                 ) : onAndroid && current.availability === 'unavailable' && <NoticeRow>{t('unavailable')}</NoticeRow>}
               </div>
@@ -569,8 +584,8 @@ export function AndroidSettingsControls({ topic, plan }: {
             <SwitchRow label={t('backgroundRefresh')} checked={account.backgroundRefresh} onChange={enabled => void run({ operation: 'setBackgroundRefresh', args: { enabled } })} />
           )}
           {account?.hasLegacyWifiNetwork && <Row label={t('removeSavedWifi')} onClick={open({ operation: 'clearLegacyWifiNetwork', args: {} })} />}
-          <Row label={shared('syncNow')} disabled={syncStatus === 'offline' || syncStatus === 'syncing'}
-            onClick={open({ operation: 'syncAll', args: {} })} />
+          {!calendarNeedsSync && <Row label={shared('syncNow')} disabled={syncDisabled}
+            onClick={open({ operation: 'syncAll', args: {} })} />}
         </Group>
         <Group>
           <SwitchRow label={t('advancedSync')} checked={showAdvancedSync} onChange={setShowAdvancedSync} />

@@ -1431,6 +1431,7 @@
       "contacts": "Rubriche"
     },
     "syncNow": "Sincronizza ora",
+    "fixPermissions": "Correggi autorizzazioni",
     "permissions": "Controlla autorizzazioni",
     "lastIssue": "Ultimo problema di sincronizzazione · {reason} · {time}",
     "previousIssue": "Problema di sincronizzazione risolto · {reason} · {time}",

@@ -1,5 +1,6 @@
 'use client'
 
+import { useCalendarOpen } from './use-calendar-open'
 import { usePublicHolidays } from '@/app/lib/use-public-holidays'
 import { holidayYears, localDate } from '@/app/lib/public-holidays'
 import Link from 'next/link'
@@ -15,7 +16,7 @@ import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { AndroidSettingsError, connectAndroidSettings, type AndroidSettingsResult } from '@/app/lib/android-settings-channel'
 
 type Snapshot = AndroidSettingsResult<'readSystemSync'>
-type Action = 'openSystemApp' | 'openIntegrationPermissions'
+type Action = 'syncSystemType' | 'openSystemApp' | 'openIntegrationPermissions'
 
 // Android-only mode must never mount the web calendar or access its events.
 function UpcomingHolidays() {
@@ -123,6 +124,7 @@ export function AndroidSystemSync({ type }: { type: Snapshot['type'] }) {
   )
   return <SystemSyncPage data={snapshot} busy={busy} settingsHref="/settings/android/#system-sync"
     error={actionError ? actionError === 'openSystemApp' ? t('noApp') : settings('changeFailed') : null}
+    onSync={() => controls.current?.run('syncSystemType')}
     onOpen={() => controls.current?.run('openSystemApp')}
     onRepair={() => controls.current?.run('openIntegrationPermissions')} onMore={() => controls.current?.more()} />
 }
@@ -137,9 +139,9 @@ const nameLabels = {
 } as const
 
 /** One view for a type whose data is maintained by the device. Its collections are created and changed here. */
-export function SystemSyncPage({ data, busy, error, settingsHref, onOpen, onRepair, onMore }: {
+export function SystemSyncPage({ data, busy, error, settingsHref, onSync, onOpen, onRepair, onMore }: {
   data: Snapshot; busy: boolean; error: string | null; settingsHref: string
-  onOpen: () => void; onRepair: () => void; onMore: () => void
+  onSync: () => void; onOpen: () => void; onRepair: () => void; onMore: () => void
 }) {
   const t = useTranslations('SystemSync')
   const settings = useTranslations('AndroidSettings')
@@ -164,7 +166,10 @@ export function SystemSyncPage({ data, busy, error, settingsHref, onOpen, onRepa
     openApp.current?.focus()
   }, [intent, data.type])
   const active = ['CHECKING', 'SYNCING', 'SETTLING', 'QUEUED', 'REQUESTED'].includes(data.label)
-  const repair = data.permissionRequired || data.label === 'PERMISSION_NEEDED'
+  const calendar = data.type === 'calendar'
+  // After granting access the last sync failure can still say permission needed.
+  const repair = data.permissionRequired || (!calendar && data.label === 'PERMISSION_NEEDED')
+  const action = useCalendarOpen(calendar ? data : undefined, repair, busy, !!error, onOpen, onSync, onRepair)
   const last = data.lastSuccessAt ? new Date(data.lastSuccessAt) : null
   const lastSuccess = last && t('lastSuccess', { time: last.toLocaleString(locale, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) })
   // The header shows a sync in progress. The card keeps the last success, so nothing moves twice.
@@ -206,7 +211,9 @@ export function SystemSyncPage({ data, busy, error, settingsHref, onOpen, onRepa
         </div>
         <div className="flex items-center justify-between gap-2 [overflow-wrap:anywhere]">
           {data.provider && <button ref={openApp} type="button" className={button + ' text-balance bg-[rgb(var(--primary-strong))] text-white hover:bg-[rgb(var(--primary-strong-hover))]'}
-            disabled={busy} onClick={onOpen}>{t(`open.${data.type}`)}<ExternalLink aria-hidden size={16} className="shrink-0" /></button>}
+            disabled={calendar ? action.disabled || (!repair && !last && !data.canSync) : busy}
+            onClick={calendar ? action.onClick : onOpen}>{calendar ? action.label : t(`open.${data.type}`)}
+            {(!calendar || (last && !repair)) && <ExternalLink aria-hidden size={16} className="shrink-0" />}</button>}
           <Link href={settingsHref} aria-label={`${settings('syncInterval')} ${interval} ${t('allTypes')}`}
             className="flex min-h-11 max-w-[46%] shrink-0 items-center gap-1 text-sm">
             <span>
@@ -216,7 +223,7 @@ export function SystemSyncPage({ data, busy, error, settingsHref, onOpen, onRepa
             <ChevronRight aria-hidden size={16} className="shrink-0" />
           </Link>
         </div>
-        {repair && <button type="button" className={secondary} disabled={busy} onClick={onRepair}>{t('permissions')}</button>}
+        {repair && (!calendar || !data.provider) && <button type="button" className={secondary} disabled={busy} onClick={onRepair}>{t('permissions')}</button>}
         {requested && !data.provider && !error && <p role="status" className="text-sm">{t('noApp')}</p>}
         {error && <p role="alert" className="text-sm">{error}</p>}
       </div>

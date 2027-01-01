@@ -1431,6 +1431,7 @@
       "contacts": "Address books"
     },
     "syncNow": "Sync now",
+    "fixPermissions": "Fix permissions",
     "permissions": "Check permissions",
     "lastIssue": "Last sync issue · {reason} · {time}",
     "previousIssue": "Resolved sync issue · {reason} · {time}",

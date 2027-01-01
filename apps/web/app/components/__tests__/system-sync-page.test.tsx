@@ -242,3 +242,52 @@ it.each([true, false])('directs a queued add to the system app only when availab
   expect(intent.current).toBeNull()
   expect(commands.map(command => command.operation)).toEqual(['readSystemSync'])
 })
+
+it('waits for permission and the first calendar result before launching once', async () => {
+  let data: Snapshot = { ...sample, lastSuccessAt: null, permissionRequired: true, canSync: false, label: 'PERMISSION_NEEDED' }
+  const commands = install(c => c.operation === 'readSystemSync' ? data : null)
+  renderWithIntl(<AndroidSystemSync type="calendar" />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Fix permissions' }))
+  expect(commands.at(-1)?.operation).toBe('openIntegrationPermissions')
+  data = { ...data, permissionRequired: false, canSync: true, label: 'NEVER_SYNCED' }
+  fireEvent.focus(window)
+  fireEvent.click(await screen.findByRole('button', { name: 'Sync now' }))
+  expect(commands.at(-1)).toMatchObject({ operation: 'syncSystemType', args: { type: 'calendar' } })
+  data = { ...data, label: 'REQUESTED' }
+  fireEvent(window, new Event('systemsyncchange'))
+  await screen.findByText('Sync requested')
+  expect(commands.some(c => c.operation === 'openSystemApp')).toBe(false)
+  data = { ...data, label: 'SYNCED', lastSuccessAt: Date.now() }
+  fireEvent(window, new Event('systemsyncchange'))
+  await waitFor(() => expect(commands.at(-1)?.operation).toBe('openSystemApp'))
+  fireEvent.focus(window)
+  await screen.findByText(/Last synced/)
+  expect(commands.filter(c => c.operation === 'openSystemApp')).toHaveLength(1)
+})
+
+it('does not open on failure or a later unrelated successful sync', async () => {
+  let data: Snapshot = { ...sample, label: 'NEVER_SYNCED', lastSuccessAt: null }
+  const commands = install(c => c.operation === 'readSystemSync' ? data : null)
+  renderWithIntl(<AndroidSystemSync type="calendar" />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Sync now' }))
+  data = { ...data, label: 'NETWORK' }
+  fireEvent(window, new Event('systemsyncchange'))
+  await screen.findByText('Check your connection')
+  await waitFor(() => expect(screen.getByText('Sync now')).toBeEnabled())
+  data = { ...data, label: 'SYNCED', lastSuccessAt: Date.now() }
+  fireEvent(window, new Event('systemsyncchange'))
+  await screen.findByText(/Last synced/)
+  expect(commands.some(c => c.operation === 'openSystemApp')).toBe(false)
+})
+
+it('drops a pending calendar launch when the app leaves the foreground', async () => {
+  let data: Snapshot = { ...sample, label: 'NEVER_SYNCED', lastSuccessAt: null }
+  const commands = install(c => c.operation === 'readSystemSync' ? data : null)
+  renderWithIntl(<AndroidSystemSync type="calendar" />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Sync now' }))
+  fireEvent(document, new Event('visibilitychange'))
+  data = { ...data, label: 'SYNCED', lastSuccessAt: Date.now() }
+  fireEvent(window, new Event('systemsyncchange'))
+  await screen.findByText(/Last synced/)
+  expect(commands.some(c => c.operation === 'openSystemApp')).toBe(false)
+})
