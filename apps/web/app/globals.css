@@ -335,6 +335,11 @@
   padding: 2px 0;
 }
 
+/* The outer header already draws the full-width divider below its padding. */
+.sx-silentsuite-calendar .sx__week-header-border {
+  display: none;
+}
+
 .sx-silentsuite-calendar .sx__week-grid__date {
   /* Keep every weekday above its number, even across a mix of one and two digits. */
   flex-flow: column nowrap;
@@ -1550,4 +1555,20 @@ div:has(> [data-opening-agenda]) > header .workspace-status { visibility: hidden
   .holiday-country-option:focus [data-country-flag] {
     transform: none !important;
   }
+}
+
+/* A 4px fill is 4, 5, 6 or 8 device pixels at common zoom levels. Keep
+   the hue and limit lightness against the sidebar and selected-day tint. */
+.calendar-dot {
+  background-color: color-mix(in srgb, currentColor 45%, black);
+  background-color: oklch(from currentColor min(l, 0.54) c h / 1);
+}
+
+.dark .calendar-dot {
+  background-color: color-mix(in srgb, currentColor 45%, white);
+  background-color: oklch(from currentColor max(l, 0.72) c h / 1);
+}
+
+.calendar-dot-today {
+  background-color: color-mix(in srgb, currentColor 18%, white);
 }

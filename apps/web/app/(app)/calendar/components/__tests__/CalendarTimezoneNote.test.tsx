@@ -28,16 +28,18 @@ describe('CalendarTimezoneNote', () => {
 
   it('names the display zone quietly when the device shows the same time', () => {
     device.tz = 'Europe/Berlin'
-    renderWithIntl(<CalendarTimezoneNote displayTz="Europe/Berlin" refDate={winter} />)
+    renderWithIntl(<CalendarTimezoneNote collapseLocal displayTz="Europe/Berlin" refDate={winter} />)
     const note = screen.getByText('Times in Europe/Berlin (GMT+1)')
     expect(note.className).toContain('text-[rgb(var(--muted))]')
     expect(note.className).not.toContain('amber')
+    expect(note).toHaveClass('[@container(max-width:72rem)]:sr-only')
   })
 
   it('also names the device zone, highlighted, when it differs', () => {
     device.tz = 'America/New_York'
-    renderWithIntl(<CalendarTimezoneNote displayTz="Europe/Berlin" refDate={winter} />)
+    renderWithIntl(<CalendarTimezoneNote collapseLocal displayTz="Europe/Berlin" refDate={winter} />)
     const note = screen.getByText('Times in Europe/Berlin (GMT+1), this device: America/New York (EST)')
     expect(note.className).toContain('amber')
+    expect(note).not.toHaveClass('[@container(max-width:72rem)]:sr-only')
   })
 })

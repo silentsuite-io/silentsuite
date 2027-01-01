@@ -95,9 +95,9 @@ describe('MiniCalendar event dots', () => {
 
     render(<MiniCalendar />)
 
-    const may5Colors = dotsFor('Tuesday, May 5, 2026').map((dot) => dot.style.backgroundColor)
+    const may5Colors = dotsFor('Tuesday, May 5, 2026').map((dot) => dot.style.color)
     expect(may5Colors).toEqual(expect.arrayContaining(['rgb(16, 185, 129)', 'rgb(239, 68, 68)']))
-    expect(dotsFor('Wednesday, May 6, 2026')[0]).toHaveStyle({ backgroundColor: '#10b981' })
+    expect(dotsFor('Wednesday, May 6, 2026')[0]).toHaveStyle({ color: '#10b981' })
   })
 
   it('shows recurring event dots on occurrence days', () => {
@@ -113,9 +113,9 @@ describe('MiniCalendar event dots', () => {
 
     render(<MiniCalendar />)
 
-    expect(dotsFor('Monday, May 4, 2026')[0]).toHaveStyle({ backgroundColor: '#10b981' })
-    expect(dotsFor('Tuesday, May 5, 2026')[0]).toHaveStyle({ backgroundColor: '#10b981' })
-    expect(dotsFor('Wednesday, May 6, 2026')[0]).toHaveStyle({ backgroundColor: '#10b981' })
+    expect(dotsFor('Monday, May 4, 2026')[0]).toHaveStyle({ color: '#10b981' })
+    expect(dotsFor('Tuesday, May 5, 2026')[0]).toHaveStyle({ color: '#10b981' })
+    expect(dotsFor('Wednesday, May 6, 2026')[0]).toHaveStyle({ color: '#10b981' })
   })
 
   it('shows a moved occurrence on its new day and no dot for a cancelled one', () => {
@@ -207,7 +207,7 @@ describe('MiniCalendar event dots', () => {
 
     render(<MiniCalendar />)
 
-    expect(dotsFor('Friday, May 8, 2026')[0]).toHaveStyle({ backgroundColor: '#10b981' })
+    expect(dotsFor('Friday, May 8, 2026')[0]).toHaveStyle({ color: '#10b981' })
   })
 
   it('hides a detached cancelled occurrence like the grid does', () => {
@@ -270,7 +270,7 @@ describe('MiniCalendar recurring dots use the event zone (#886)', () => {
     const occurrence = new Date('2026-05-31T23:00:00.000Z')
     // Setup guard: on LA and UTC hosts this is Sunday, May 31, 2026 (inside the May grid).
     expect(hostDayLabel(occurrence)).toMatch(/May 3[01], 2026/)
-    expect(dotsFor(hostDayLabel(occurrence))[0]).toHaveStyle({ backgroundColor: '#10b981' })
+    expect(dotsFor(hostDayLabel(occurrence))[0]).toHaveStyle({ color: '#10b981' })
   })
 
   it('control: a same-zone monthly series still shows its dot', () => {
@@ -286,7 +286,7 @@ describe('MiniCalendar recurring dots use the event zone (#886)', () => {
 
     render(<MiniCalendar />)
 
-    expect(dotsFor('Tuesday, May 12, 2026')[0]).toHaveStyle({ backgroundColor: '#10b981' })
+    expect(dotsFor('Tuesday, May 12, 2026')[0]).toHaveStyle({ color: '#10b981' })
   })
 })
 
@@ -320,7 +320,7 @@ describe('MiniCalendar day and week DURATION occurrences across DST (WEB-03 foll
 
     const nominalLast = new Date('2026-03-08T23:29:59Z')
     const fixedLast = new Date('2026-03-09T00:29:59Z')
-    expect(dotsFor(hostDayLabel(nominalLast))[0]).toHaveStyle({ backgroundColor: '#10b981' })
+    expect(dotsFor(hostDayLabel(nominalLast))[0]).toHaveStyle({ color: '#10b981' })
     // Only on hosts where the extra hour would reach another day (UTC, for example).
     if (hostDayLabel(fixedLast) !== hostDayLabel(nominalLast)) {
       expect(dotsFor(hostDayLabel(fixedLast))).toHaveLength(0)
@@ -353,7 +353,7 @@ describe('MiniCalendar day and week DURATION occurrences across DST (WEB-03 foll
       const firstCell = new Date(2026, 9, 26)
       const occurrenceEnd = new Date('2026-10-26T00:30:00Z')
       const dots = dotsFor(hostDayLabel(firstCell))
-      if (occurrenceEnd > firstCell) expect(dots[0]).toHaveStyle({ backgroundColor: '#10b981' })
+      if (occurrenceEnd > firstCell) expect(dots[0]).toHaveStyle({ color: '#10b981' })
       else expect(dots).toHaveLength(0)
     } finally {
       usePreferencesStore.setState({ firstDayOfWeek })

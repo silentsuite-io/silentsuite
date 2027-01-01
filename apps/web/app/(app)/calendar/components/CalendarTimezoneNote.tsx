@@ -9,11 +9,13 @@ interface CalendarTimezoneNoteProps {
   /** Date the calendar is showing; picks the right offset around DST changes. */
   refDate: Date
   compact?: boolean
+  /** Only the routine zone label can give way to the desktop controls. */
+  collapseLocal?: boolean
   className?: string
 }
 
 /** Quiet "Times in <zone>" note; names the device zone too when its clock reads differently. */
-export function CalendarTimezoneNote({ displayTz, refDate, compact, className = '' }: CalendarTimezoneNoteProps) {
+export function CalendarTimezoneNote({ displayTz, refDate, compact, collapseLocal, className = '' }: CalendarTimezoneNoteProps) {
   const t = useTranslations('CalendarTimezone')
   const deviceTz = deviceTimezone()
   const zone = timezoneDisplayName(displayTz, refDate)
@@ -39,7 +41,7 @@ export function CalendarTimezoneNote({ displayTz, refDate, compact, className = 
     <span
       className={`min-w-0 truncate text-xs ${
         differs ? 'font-medium text-amber-700 dark:text-amber-400' : 'text-[rgb(var(--muted))]'
-      } ${className}`}
+      } ${collapseLocal && !differs ? '[@container(max-width:72rem)]:sr-only' : ''} ${className}`}
       title={text}
     >
       {text}
