@@ -1,0 +1,76 @@
+name: Apple test builds
+on:
+  push:
+    branches: [feature/native-parity-macos-export]
+    paths: ['.github/workflows/apple-test.yml', '.github/apple-test/**']
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: macos-15
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - kind: baseline
+            revision: 59ae65753e0c53b9d55e2f1205a200ccf9252d28
+          - kind: candidate
+            revision: 3d504240109d23dc998b91999cf7e728f58f47c5
+          - kind: phone
+            revision: c442cf95d597e274b2fd4bf0faafa9863430adfc
+          - kind: loopback
+            revision: c442cf95d597e274b2fd4bf0faafa9863430adfc
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/apple-test
+          path: scripts
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.revision }}
+          persist-credentials: false
+          path: source
+      - uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9
+        if: matrix.kind == 'baseline' || matrix.kind == 'candidate'
+        with:
+          toolchain: '1.98.0'
+          targets: aarch64-apple-darwin
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+        if: matrix.kind == 'phone' || matrix.kind == 'loopback'
+        with:
+          package_json_file: source/package.json
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        if: matrix.kind == 'phone' || matrix.kind == 'loopback'
+        with:
+          node-version: '22.23.5'
+          package-manager-cache: false
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
+        if: matrix.kind == 'loopback'
+        with:
+          enable-cache: false
+      - working-directory: source
+        run: bash ../scripts/.github/apple-test/package.sh "${{ matrix.kind }}" "${{ matrix.revision }}"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: test-build-arm64-${{ matrix.kind }}
+          path: test-build-*
+          retention-days: 1
+          if-no-files-found: error
+  rehearse:
+    needs: package
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          pattern: test-build-arm64-*
+          merge-multiple: true
+      - run: |
+          shasum -a 256 -c *.sha256
+          for archive in *.tgz; do tar -xzf "$archive"; done
+          node_path="$PWD/loopback/node"
+          "$node_path" loopback/desktop/test/fixtures/hosts.mjs | sudo tee -a /etc/hosts >/dev/null
+          bash loopback/rehearse.sh
