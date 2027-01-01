@@ -76,6 +76,8 @@ jobs:
           from silentsuite_bridge import tray
 
           assert tray.TRAY_AVAILABLE, "silentsuite_bridge.tray fell back: pystray or Pillow failed to import"
+          # Real pystray checks callback signatures when building account submenus.
+          tray.BridgeTray()._build_menu(["sample@example.test"])
           image = tray._create_icon_image(tray.COLOR_GREEN)
           assert image.size == (64, 64) and image.mode == "RGBA", (image.size, image.mode)
           menu = pystray.Menu(pystray.MenuItem("Quit", lambda icon, item: icon.stop()))
