@@ -241,6 +241,26 @@ try {
     assert.equal(await restored.page.evaluate(() => performance.timeOrigin), restoredTimeOrigin)
   })
 
+  await scenario('first-sign-in-unanswered-retry', async ({ open, email }) => {
+    const current = await open()
+    const { page } = current
+    const proof = '**/api/v1/billing/status-proof/'
+    await page.route(proof, route => route.abort())
+    await signIn(page, { email })
+    const notice = page.getByRole('alert').filter({ hasText: "Can't reach this server" })
+    await notice.waitFor()
+    await page.context().setOffline(true)
+    await retry(page).click()
+    await waitFor(() => retry(page).isEnabled(), 'Retry did not finish')
+    await notice.waitFor()
+    assert.equal(await page.getByText(/still signed in/i).count(), 0)
+    assertUnadmitted(await snapshot(current))
+    await page.unroute(proof)
+    await page.context().setOffline(false)
+    await retry(page).click()
+    await calendar(page).waitFor()
+  })
+
   for (const state of ['missing', 'incomplete', 'unavailable', 'gateway']) {
     await scenario('first-sign-in-' + state, async ({ open, email }) => {
       const current = await open()
