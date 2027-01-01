@@ -3807,6 +3807,7 @@
   "ConnectedEventErrors": {
     "single": "Choose a single event without reminders or labels.",
     "readOnly": "This event is read-only.",
+    "seriesTime": "Nothing was saved. To change the dates or times of this series, edit it in the original calendar.",
     "series": "Only the whole series can be deleted here.",
     "noFields": "No supported fields changed.",
     "storage": "Unlock encrypted storage to save this change.",

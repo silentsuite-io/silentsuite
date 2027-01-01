@@ -231,6 +231,15 @@ it('uses the original bytes and exact override key, and deletes only a whole res
   const member = data.members.get(resourceId)!
   const event = member.event
   const slot = new Date('2026-12-16T12:00Z')
+  const times = { startDate: new Date('2026-12-17T12:30Z'), endDate: new Date('2026-12-17T13:30Z') }
+  expect(() => operation(source, 'update', event, member, times)).toThrow(/edit it in the original calendar/)
+  expect(() => operation(source, 'update', event, member, { title: 'Edited', endDate: times.endDate })).toThrow()
+  expect(operation(source, 'update', event, member, times, slot)).toMatchObject({
+    changes: [{ field: 'DTSTART' }, { field: 'DTEND' }],
+  })
+  expect(operation(source, 'update', event, member, { title: 'Edited', startDate: event.startDate })).toMatchObject({
+    changes: [{ field: 'SUMMARY', before: 'Workshop', after: 'Edited' }],
+  })
   expect(operation(source, 'update', event, member, { title: 'Edited' }, slot)).toMatchObject({
     componentKey: { uid: 'work', recurrenceId: { form: 'utc', value: '20261216T120000Z' } },
     changes: [{ field: 'SUMMARY', before: 'Moved', after: 'Edited' }],

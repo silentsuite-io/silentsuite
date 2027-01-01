@@ -522,6 +522,16 @@ describe('CalendarGrid timed-event integration', () => {
     expect(mocks.requestAnimationFrame.mock.calls.length).toBe(initialRafCalls)
   })
 
+  it.each(['caldav:fixture', 'caldav:hosted:fixture:1'])('does not drag a connected series in %s', calendarId => {
+    const onEventClick = vi.fn()
+    const { target } = renderGestureHarness(false, { calendarId, recurrenceRule: 'FREQ=WEEKLY;BYDAY=MO,WE,FR' }, onEventClick)
+    fireEvent.mouseDown(target, { button: 0, clientX: 20, clientY: 200 })
+    fireEvent.mouseMove(target, { clientX: 25, clientY: 260 })
+    fireEvent.mouseUp(target, { clientX: 25, clientY: 260 })
+    expect(onEventClick).not.toHaveBeenCalled()
+    expect(mocks.calendarState.updateEvent).not.toHaveBeenCalled()
+  })
+
   it('#738: a generated birthday in a managed calendar cannot be dragged, moved or resized', () => {
     birthdayGrid.managed = ['bday-1']
     mocks.calendarState.updateEvent.mockClear()

@@ -1320,8 +1320,9 @@ export function EventDialog({
           } else {
             setSaveError(te(result === 'unconfirmed' ? 'unconfirmedSave' : 'reopenToEdit'))
           }
-        } catch {
-          if (isCurrentAccountEpoch(openedEpoch)) setSaveError(te('notSaved'))
+        } catch (error) {
+          const known = isConnected && connectedEventErrorKey(error)
+          if (isCurrentAccountEpoch(openedEpoch)) setSaveError(known ? connectedErrors(known) : te('notSaved'))
         } finally {
           savingScope.current = false
           setSaving(false)
@@ -1329,6 +1330,7 @@ export function EventDialog({
       }
     },
     [
+      connectedErrors,
       scopeDialog,
       isEdit,
       canWrite,

@@ -3807,6 +3807,7 @@
   "ConnectedEventErrors": {
     "single": "Wähle einen einzelnen Termin ohne Erinnerungen und Labels.",
     "readOnly": "Dieser Termin ist schreibgeschützt.",
+    "seriesTime": "Nichts wurde gespeichert. Ändere das Datum oder die Uhrzeit dieser Serie im ursprünglichen Kalender.",
     "series": "Hier kannst du nur die ganze Serie löschen.",
     "noFields": "Es wurden keine unterstützten Felder geändert.",
     "storage": "Entsperre den verschlüsselten Speicher, um diese Änderung zu speichern.",

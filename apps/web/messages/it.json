@@ -3807,6 +3807,7 @@
   "ConnectedEventErrors": {
     "single": "Scegli un singolo evento senza promemoria né etichette.",
     "readOnly": "Questo evento è di sola lettura.",
+    "seriesTime": "Nessuna modifica salvata. Per cambiare le date o gli orari della serie, modificala nel calendario di origine.",
     "series": "Qui si può eliminare solo l’intera serie.",
     "noFields": "Nessun campo supportato è stato modificato.",
     "storage": "Sblocca l’archivio crittografato per salvare questa modifica.",

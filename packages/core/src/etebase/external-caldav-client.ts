@@ -140,6 +140,13 @@ export function occurrenceKey(event: CalendarEvent, slot: Date): TemporalValue {
   return temporal(topLevelProperty(lines, 'DTSTART')!);
 }
 
+// Both hosts reject master time changes on recurring resources. The field patch
+// cannot move the rule or its exceptions along with DTSTART and DTEND.
+function changesSeriesTime(lines: string[], hasOverrides: boolean, changes: ReplicaOperation['changes']) {
+  return changes.some(({ field }) => field === 'DTSTART' || field === 'DTEND') &&
+    (hasOverrides || ['RRULE', 'RDATE', 'EXDATE', 'EXRULE'].some(name => topLevelProperty(lines, name)));
+}
+
 export function replicaPatch(record: ReplicaEvent, patch: Partial<CalendarEvent>, slot?: Date) {
   const { event, scheduled, parts } = projectReplicaEvent(record);
   if (scheduled) throw new Error('Scheduled events are view-only.');
@@ -173,6 +180,9 @@ export function replicaPatch(record: ReplicaEvent, patch: Partial<CalendarEvent>
     if (before.form !== after.form || +parseICalDateValue(after.value, tz).date !== +patch[key]!) throw new Error('Ambiguous event time.');
     if (JSON.stringify(before) !== JSON.stringify(after)) changes.push({ field, before, after });
   }
+  if (!recurrenceId && changesSeriesTime(lines, parts.overrides.length > 0, changes)) {
+    throw new Error('Nothing was saved. To change the dates or times of this series, edit it in the original calendar.');
+  }
   return { componentKey: { uid: event.uid, recurrenceId }, changes };
 }
 
@@ -199,6 +209,7 @@ export function reviewReplicaOperation(record: ReplicaEvent, op: ReplicaOperatio
       if (current !== change.after) changes.push({ ...change, before: current });
     }
   }
+  if (!key && changesSeriesTime(lines, parts.overrides.length > 0, changes)) return null;
   return { ...op, changes, baseProviderVersion: record.meta.providerVersion, predecessorOpUid: null, state: 'queued' as const };
 }
 
