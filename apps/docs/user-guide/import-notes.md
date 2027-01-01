@@ -1,6 +1,6 @@
 # Import Markdown notes
 
-In the web app, turn on **Settings → Experimental → Import Markdown notes**. The switch starts off for each account in this browser.
+In the web app, open **Settings → Import** and turn on **Import Markdown notes**. The switch starts off for each account in this browser.
 
 1. Open **Settings → Import → Notes** and choose a notebook. Anyone who can read that notebook can read the notes you add.
 2. Choose one or more UTF-8 `.md` files, or use **Choose folder** for an Obsidian vault. For a [SilentSuite export](./notes.md#export), unzip it first and choose one notebook folder at a time.

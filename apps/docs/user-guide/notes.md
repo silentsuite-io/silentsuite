@@ -402,7 +402,7 @@ Read-only members can read notes but cannot change them. For text a member typed
 
 ## Import
 
-In the web app, you can [import Markdown notes](./import-notes.md) from files or a folder. Turn it on under **Settings → Experimental**.
+In the web app, you can [import Markdown notes](./import-notes.md) from files or a folder. Turn it on under **Settings → Import**.
 
 ## Export
 

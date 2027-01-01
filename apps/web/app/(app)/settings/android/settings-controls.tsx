@@ -123,7 +123,6 @@ export function AndroidSettingsControls({ topic, plan }: {
   const [birthdays, setBirthdays] = useState<AndroidSettingsResult<'readBirthdaysState'> | null>(null)
   const transfer = useTranslations('AndroidTransfers')
   const tExperiments = useTranslations('Experiments')
-  const experiments = useTranslations('Experiments')
   const importHelp = useTranslations('AndroidImportGuide')
   const [destination, setDestination] = useState<AndroidSettingsResult<'readTransfers'>['collections'][number]>()
   const [wake, setWake] = useState<AndroidSettingsResult<'readCalendarWake'> | null>(null)
@@ -859,10 +858,6 @@ export function AndroidSettingsControls({ topic, plan }: {
         </Group>
       )}
       {topic === 'transfers' && !destination && <ConnectedCalendarsSetting />}
-      {/* The Android WebView has no file chooser. Open Import without passing account data. */}
-      {topic === 'transfers' && account?.useWebHome && !destination && (
-        <Group><Row label={experiments('noteImport')} href="https://app.silentsuite.io/settings/import" /></Group>
-      )}
       <fieldset disabled={!snapshot || busy} className="min-w-0 space-y-4" aria-label={experimental ? t('experimentalControls') : t('controls')}>
         {rows()}
       </fieldset>
