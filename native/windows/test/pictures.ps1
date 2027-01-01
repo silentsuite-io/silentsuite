@@ -428,12 +428,20 @@ function Test-MonthResize {
     Wait-Name 'Show week of Saturday, December 19, 2026' $types::Button | Out-Null
     Wait-Event 'Late train' | Out-Null
     Invoke-Element (Wait-Id 'PreviousButton')
-    $first = (Wait-Name 'Show week of Monday, October 26, 2026' $types::Button).Current.BoundingRectangle
-    $last = (Wait-Name 'Show week of Sunday, December 6, 2026' $types::Button).Current.BoundingRectangle
+    # Each WeekLine has a one-pixel top border outside the date buttons.
+    # Star sizing distributes fractional pixels among the six rows.
+    $weeks = foreach ($date in 'Monday, October 26', 'Monday, November 2', 'Monday, November 9',
+                                'Monday, November 16', 'Monday, November 23', 'Sunday, December 6') {
+        (Wait-Name "Show week of $date, 2026" $types::Button).Current.BoundingRectangle
+    }
+    $heights = $weeks | Measure-Object Height -Minimum -Maximum
+    Assert ($heights.Count -eq 6 -and $heights.Minimum -gt 0 -and $heights.Maximum - $heights.Minimum -le 1) 'six equal week heights'
+    for ($i = 1; $i -lt 6; $i++) {
+        $gap = $weeks[$i].Top - $weeks[$i - 1].Bottom
+        Assert ($gap -eq 1) "week $i ends at the next separator (gap $gap)"
+    }
     $bottom = $corner.Top + $strip + $edge + $height
-    Assert ($first.Height -gt 0 -and [Math]::Abs($last.Height - $first.Height) -le 1 -and
-        [Math]::Abs($last.Bottom - $first.Top - 6 * $first.Height) -le 6 -and
-        $last.Bottom -le $bottom -and $last.Bottom -ge $bottom - 20) 'six full equal weeks fit the laptop pane'
+    Assert ($weeks[-1].Bottom -le $bottom -and $weeks[-1].Bottom -ge $bottom - 20) 'six full equal weeks fit the laptop pane'
     Take 'calendar-month-six-weeks'
 
     # Four weeks in February have space for regular chips again.

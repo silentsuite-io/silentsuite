@@ -1144,6 +1144,8 @@ Check 'the private birthday calendar opens its source contact and can be turned 
     Invoke-Element (Wait-Id 'SyncButton')
     Wait-Name 'Hide Birthdays' $types::Button | Out-Null
     Wait-Synced
+    Invoke-Element (Wait-Id 'SearchButton')
+    Wait-For 'birthday search focus' { (Find-Id 'SearchBox').Current.HasKeyboardFocus } | Out-Null
     Set-Text 'SearchBox' 'Old Card'
     Open-Line "$([char]::ConvertFromUtf32(0x1f382)) Old Card" 'TitleBox'
     Wait-Name 'This birthday comes from your contacts. Edit the contact to change it.' | Out-Null
@@ -1158,6 +1160,7 @@ Check 'the private birthday calendar opens its source contact and can be turned 
     Invoke-Element (Wait-Name 'Hide Fixture contacts' $types::Button)
     Wait-NoLine 'Old Card'
     Choose-Page 'Calendar'
+    if (-not (Find-Id 'SearchBox')) { Invoke-Element (Wait-Id 'SearchButton') }
     Set-Text 'SearchBox' 'Old Card'
     Open-Line "$([char]::ConvertFromUtf32(0x1f382)) Old Card" 'TitleBox'
     Wait-Name 'Open Contacts' $types::Button | Out-Null
