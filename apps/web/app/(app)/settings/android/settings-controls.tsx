@@ -618,6 +618,9 @@ export function AndroidSettingsControls({ topic, plan }: {
   }
 
   function appearanceRows() {
+    const calendar = account?.integrations.calendar
+    const warning = calendar?.availability === 'ready' && calendar.mode !== 'webOnly'
+      ? account?.calendarReminderWarning : undefined
     const blocked = (['calendar', 'tasks'] as const).filter(type =>
       account?.integrations[type].mode === 'webOnly' && !reminders?.[type])
     const reminderStatus = !reminders?.enabled ? null
@@ -646,6 +649,7 @@ export function AndroidSettingsControls({ topic, plan }: {
         {account?.useWebHome && reminders && (
           <Group>
             <SwitchRow label={t('enableReminders')} checked={reminders.enabled} onChange={enabled => void run({ operation: 'setReminders', args: { enabled } })} />
+            {warning && <div role="status"><NoticeRow>{t(warning === 'missing' ? 'calendarAppMissing' : 'calendarNotificationsBlocked')}</NoticeRow></div>}
             {reminderStatus && <div role="status"><NoticeRow>{reminderStatus}</NoticeRow></div>}
             {reminders.enabled && !reminders.retrying && blocked.map(type => (
               <Row key={type} label={t('remindersBlocked', { type: integrationLabels[type] })} onClick={open({ operation: 'removePhoneCopies', args: { type } })} />

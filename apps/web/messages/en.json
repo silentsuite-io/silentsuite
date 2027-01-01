@@ -1578,6 +1578,8 @@
     "diagnostics": "Diagnostics",
     "reminders": "Reminders",
     "disableReminders": "Turn off reminders",
+    "calendarAppMissing": "No calendar app found for reminders.",
+    "calendarNotificationsBlocked": "Turn on notifications for your calendar app.",
     "enableReminders": "Notify me in SilentSuite",
     "remindersBlocked": "Remove old {type} copies to be reminded",
     "remindersLimited": "Only the next 128 per type are scheduled",

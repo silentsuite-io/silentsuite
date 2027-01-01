@@ -1578,6 +1578,8 @@
     "diagnostics": "Diagnose",
     "reminders": "Erinnerungen",
     "disableReminders": "Erinnerungen ausschalten",
+    "calendarAppMissing": "Keine Kalender-App für Erinnerungen gefunden.",
+    "calendarNotificationsBlocked": "Aktiviere Benachrichtigungen für deine Kalender-App.",
     "enableReminders": "In SilentSuite benachrichtigen",
     "remindersBlocked": "Alte Kopien entfernen, um erinnert zu werden ({type})",
     "remindersLimited": "Nur die nächsten 128 je Typ sind geplant",

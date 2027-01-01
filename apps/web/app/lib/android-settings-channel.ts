@@ -285,6 +285,7 @@ export const androidSettingsReadResults = {
     backgroundRefresh: z.boolean().optional(),
     newSync: z.enum(['off', 'on', 'paused']),
     calendarWidgetsAvailable: z.boolean(),
+    calendarReminderWarning: z.enum(['missing', 'blocked']).optional(),
     repairs: z.object({
       unreadable: z.boolean(),
       masterPaused: z.boolean(),

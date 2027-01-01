@@ -1578,6 +1578,8 @@
     "diagnostics": "Диагностика",
     "reminders": "Напоминания",
     "disableReminders": "Отключить напоминания",
+    "calendarAppMissing": "Не найдено приложение календаря для напоминаний.",
+    "calendarNotificationsBlocked": "Включите уведомления для приложения календаря.",
     "enableReminders": "Уведомлять в SilentSuite",
     "remindersBlocked": "Чтобы получать напоминания, удалите старые копии ({type})",
     "remindersLimited": "Для каждого типа запланированы только ближайшие 128 напоминаний",

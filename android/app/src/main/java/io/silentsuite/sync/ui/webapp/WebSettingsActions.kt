@@ -475,6 +475,13 @@ internal class WebSettingsActions(
                             val snapshot = runCatching {
                                 accountSnapshot(row, account, pendingNotes, androidSettings, syncReport)
                             }.getOrNull()
+                            if (androidSettings && snapshot != null && snapshot.optBoolean("useWebHome") &&
+                                snapshot.optBoolean("activeConsent") &&
+                                snapshot.getJSONObject("integrations").getJSONObject("calendar").getString("availability") == "ready") {
+                                val warning = withContext(Dispatchers.IO) { SystemAppActions.calendarReminderWarning(activity) }
+                                if (!allowed()) return@launch
+                                if (warning != null) snapshot.put("calendarReminderWarning", warning)
+                            }
                             if (failures != null) snapshot?.optJSONObject("repairs")?.apply {
                                 put("failures", reports.offers(failures))
                                 put("failureDraft", activity.reportDraft != null)
