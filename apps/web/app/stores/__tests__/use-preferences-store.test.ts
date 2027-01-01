@@ -52,7 +52,12 @@ describe('usePreferencesStore synced preferences', () => {
   })
 
   it('keeps Calendar controls off by default, local to this device and persisted', async () => {
-    expect(usePreferencesStore.getState().showCalendarControls).toBe(false)
+    expect(usePreferencesStore.getInitialState()).toMatchObject({ showCalendarControls: false, highlightHolidays: false })
+    localStorage.setItem('silentsuite-preferences', JSON.stringify({ version: 3, state: { holidayCountry: 'DE', holidayRegion: 'BE' } }))
+    await usePreferencesStore.persist.rehydrate()
+    expect(usePreferencesStore.getState()).toMatchObject({
+      holidayCountry: 'DE', holidayRegion: 'BE', showCalendarControls: false, highlightHolidays: false,
+    })
     usePreferencesStore.getState().setShowCalendarControls(true)
     expect(usePreferencesStore.getState().showCalendarControls).toBe(true)
     const serialized = serializePreferences(usePreferencesStore.getState().toSyncedPreferences())

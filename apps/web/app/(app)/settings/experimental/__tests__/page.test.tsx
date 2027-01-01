@@ -381,9 +381,14 @@ it('offers public holidays in Experimental and starts with no country selected',
 
 it('keeps Calendar view buttons behind a Settings switch that starts off, with the holiday picker and hint in Settings', () => {
   renderSettings('en')
+  const highlight = screen.getByRole('switch', { name: 'Highlight public holidays' })
+  expect(highlight).not.toBeChecked()
+  fireEvent.click(highlight)
+  expect(usePreferencesStore.getState().highlightHolidays).toBe(true)
+  fireEvent.click(highlight)
   const toggle = screen.getByRole('switch', { name: 'Show view buttons on Calendar' })
   expect(toggle).not.toBeChecked()
-  expect(screen.getByText('Adds Agenda, Week, Month, 3 days and 7 days buttons above the calendar on this device.')).toBeVisible()
+  expect(screen.getByText('On phones, buttons replace the view menu. On computers, Week and Month stay unchanged.')).toBeVisible()
   fireEvent.click(toggle)
   expect(toggle).toBeChecked()
   expect(usePreferencesStore.getState().showCalendarControls).toBe(true)

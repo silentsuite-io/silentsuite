@@ -1517,16 +1517,25 @@ div:has(> [data-opening-agenda]) > header .workspace-status { visibility: hidden
   pointer-events: none;
   animation: holiday-region-out 130ms cubic-bezier(.4,0,1,1) both;
 }
-.holiday-agenda-line,
-.sx-silentsuite-calendar .sx__event.sx-cal-color-public-holidays {
+[data-highlight-holidays] .holiday-agenda-line {
+  @apply rounded-md py-1.5;
+  background: rgb(var(--surface));
+}
+[data-highlight-holidays] .holiday-agenda-line::before {
+  content: '';
+  @apply h-1.5 w-1.5 shrink-0 rounded-full;
+  background: #64748b;
+}
+[data-highlight-holidays] .holiday-agenda-line,
+[data-highlight-holidays] .sx-silentsuite-calendar .sx__event.sx-cal-color-public-holidays {
   animation: holiday-chip-in 200ms ease-out both;
 }
 @media (prefers-reduced-motion: reduce) {
   .holiday-country-listbox,
   .holiday-country-value,
   .holiday-region-control,
-  .holiday-agenda-line,
-  .sx-silentsuite-calendar .sx__event.sx-cal-color-public-holidays {
+  [data-highlight-holidays] .holiday-agenda-line,
+  [data-highlight-holidays] .sx-silentsuite-calendar .sx__event.sx-cal-color-public-holidays {
     animation: none !important;
   }
   .holiday-country-option,

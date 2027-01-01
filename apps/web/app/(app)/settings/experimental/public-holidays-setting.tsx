@@ -13,6 +13,8 @@ export function PublicHolidaysSetting() {
   const locale = useLocale()
   const showCalendarControls = usePreferencesStore((s) => s.showCalendarControls) === true
   const setShowCalendarControls = usePreferencesStore((s) => s.setShowCalendarControls)
+  const highlightHolidays = usePreferencesStore(s => s.highlightHolidays === true)
+  const setHighlightHolidays = usePreferencesStore(s => s.setHighlightHolidays)
   const rows = usePublicHolidays()
   const years = holidayYears(rows)
 
@@ -39,6 +41,11 @@ export function PublicHolidaysSetting() {
         </p>
       )}
       {nextHoliday && <p className="text-sm font-semibold leading-6 text-[rgb(var(--foreground))]">{nextHoliday}</p>}
+      <label className="flex min-h-11 items-center justify-between gap-4 text-sm font-medium">
+        {t('highlightHolidays')}
+        <input type="checkbox" role="switch" className="h-5 w-5 shrink-0 accent-emerald-600"
+          checked={highlightHolidays} onChange={event => setHighlightHolidays(event.target.checked)} />
+      </label>
       <div className="border-t border-[rgb(var(--border))] pt-3">
         <label className="flex min-h-11 items-center justify-between gap-4 text-sm font-medium text-[rgb(var(--foreground))]">
           {t('calendarViewButtons')}

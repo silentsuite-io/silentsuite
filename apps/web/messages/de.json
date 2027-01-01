@@ -975,7 +975,8 @@
     "publicHolidaysMainland": "Frankreich und Korsika ohne Elsass-Mosel",
     "publicHolidaysChoose": "Region wählen",
     "calendarViewButtons": "Ansichtsschaltflächen im Kalender anzeigen",
-    "calendarViewButtonsDescription": "Zeigt Agenda, Woche, Monat, 3 Tage und 7 Tage als Schaltflächen über dem Kalender auf diesem Gerät.",
+    "calendarViewButtonsDescription": "Auf dem Smartphone ersetzen die Schaltflächen das Ansichtsmenü. Am Computer bleiben Woche und Monat unverändert.",
+    "highlightHolidays": "Feiertage hervorheben",
     "publicHolidaysRegionNeeded": "Wähle ein Bundesland oder eine Region, um Feiertage anzuzeigen."
   },
   "Notifications": {

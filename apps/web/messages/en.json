@@ -975,7 +975,8 @@
     "publicHolidaysMainland": "Mainland France and Corsica excluding Alsace-Moselle",
     "publicHolidaysChoose": "Choose a region",
     "calendarViewButtons": "Show view buttons on Calendar",
-    "calendarViewButtonsDescription": "Adds Agenda, Week, Month, 3 days and 7 days buttons above the calendar on this device.",
+    "calendarViewButtonsDescription": "On phones, buttons replace the view menu. On computers, Week and Month stay unchanged.",
+    "highlightHolidays": "Highlight public holidays",
     "publicHolidaysRegionNeeded": "Choose a state or region to show holidays."
   },
   "Notifications": {

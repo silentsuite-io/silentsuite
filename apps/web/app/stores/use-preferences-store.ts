@@ -44,6 +44,7 @@ interface PersistedPreferencesState extends Partial<SyncedPreferenceValues> {
   holidayCountry?: unknown
   holidayRegion?: unknown
   showCalendarControls?: unknown
+  highlightHolidays?: unknown
   syncedPreferenceUpdatedAt?: Partial<SyncedPreferenceTimestamps>
 }
 
@@ -52,6 +53,7 @@ function migrateStoredPreferences(persisted: unknown): unknown {
   const state = { ...persisted } as PersistedPreferencesState
   if (!isHolidayCountry(state.holidayCountry)) state.holidayCountry = null
   if (typeof state.showCalendarControls !== 'boolean') state.showCalendarControls = false
+  if (typeof state.highlightHolidays !== 'boolean') state.highlightHolidays = false
 
   // Before version 3 a browser stored its own zone here even when nobody had chosen one.
   if (!state.syncedPreferenceUpdatedAt?.defaultTimezone) state.defaultTimezone = SYSTEM_TIMEZONE
@@ -85,8 +87,9 @@ interface PreferencesState {
   /** Local to this device, never synced: the country whose public holidays the calendar shows, or none. */
   holidayCountry: HolidayCountry | null
   holidayRegion: string | null
-  /** Local to this device, never synced: show the view buttons and holiday country choice on Calendar. */
+  /** Local to this device, never synced: show phone view buttons and highlight holidays independently. */
   showCalendarControls: boolean
+  highlightHolidays: boolean
   defaultTimezone: string // SYSTEM_TIMEZONE or an IANA timezone, e.g. 'Europe/Amsterdam'
   dateFormat: import('@silentsuite/core').DateFormat
   feedbackPromptFirstSeenAt: number
@@ -111,6 +114,7 @@ interface PreferencesState {
   setHapticFeedback: (enabled: boolean) => void
   setHolidayCountry: (country: HolidayCountry | null, region?: string) => void
   setShowCalendarControls: (show: boolean) => void
+  setHighlightHolidays: (show: boolean) => void
   setDefaultTimezone: (tz: string) => void
   updateFeedbackPrompt: (values: Partial<Pick<SyncedPreferenceValues, FeedbackPromptKey>>) => void
   setTaskSectionExpanded: (section: 'completed' | 'cancelled', expanded: boolean) => void
@@ -129,6 +133,7 @@ export const usePreferencesStore = create<PreferencesState>()(
       holidayCountry: null,
       holidayRegion: null,
       showCalendarControls: false,
+      highlightHolidays: false,
       syncedPreferenceUpdatedAt: zeroTimestamps(),
       markReleaseNotesSeen: (version) => set((state) => ({
         lastSeenReleaseNotes: version,
@@ -183,6 +188,7 @@ export const usePreferencesStore = create<PreferencesState>()(
         holidayRegion: isHolidayCountry(country) && validRegion(country, region) ? region : null,
       }),
       setShowCalendarControls: (showCalendarControls) => set({ showCalendarControls: showCalendarControls === true }),
+      setHighlightHolidays: (highlightHolidays) => set({ highlightHolidays: highlightHolidays === true }),
       setDefaultTimezone: (value) => set((state) => ({
         defaultTimezone: value.trim() ? value : SYSTEM_TIMEZONE,
         syncedPreferenceUpdatedAt: { ...state.syncedPreferenceUpdatedAt, defaultTimezone: Date.now() },

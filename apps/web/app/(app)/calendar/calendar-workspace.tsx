@@ -200,6 +200,7 @@ function CalendarPageBody() {
   const firstDayOfWeek = usePreferencesStore((s) => s.firstDayOfWeek)
   const holidayRows = usePublicHolidays()
   const showCalendarControls = usePreferencesStore((s) => s.showCalendarControls) === true
+  const highlightHolidays = usePreferencesStore(s => s.highlightHolidays === true)
   const years = holidayYears(holidayRows)
   const userTz = useUserTimezone()
 
@@ -609,7 +610,7 @@ function CalendarPageBody() {
   )
 
   return (
-    <div className={`flex h-full flex-col ${compactLayout ? 'gap-1 md:gap-3' : 'gap-3'}`}>
+    <div data-highlight-holidays={highlightHolidays || undefined} className={`flex h-full flex-col ${compactLayout ? 'gap-1 md:gap-3' : 'gap-3'}`}>
       {/* New events, edits and deletions are queued offline. Moving to another calendar and splitting a series are not. */}
       {!isOnline && (
         <div className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-400">

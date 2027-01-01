@@ -975,7 +975,8 @@
     "publicHolidaysMainland": "Метрополия без Эльзаса и Мозеля",
     "publicHolidaysChoose": "Выберите регион",
     "calendarViewButtons": "Показывать кнопки вида в календаре",
-    "calendarViewButtonsDescription": "Добавляет кнопки «Повестка», «Неделя», «Месяц», «3 дня» и «7 дней» над календарём на этом устройстве.",
+    "calendarViewButtonsDescription": "На телефоне кнопки заменяют меню выбора вида. На компьютере остаются «Неделя» и «Месяц».",
+    "highlightHolidays": "Выделять праздники",
     "publicHolidaysRegionNeeded": "Выберите штат или регион, чтобы показать праздники."
   },
   "Notifications": {

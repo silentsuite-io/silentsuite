@@ -975,7 +975,8 @@
     "publicHolidaysMainland": "Francia e Corsica esclusa Alsazia-Mosella",
     "publicHolidaysChoose": "Scegli una regione",
     "calendarViewButtons": "Mostra i pulsanti di vista nel Calendario",
-    "calendarViewButtonsDescription": "Aggiunge i pulsanti Agenda, Settimana, Mese, 3 giorni e 7 giorni sopra il calendario su questo dispositivo.",
+    "calendarViewButtonsDescription": "Sul telefono i pulsanti sostituiscono il menu delle viste. Sul computer restano Settimana e Mese.",
+    "highlightHolidays": "Evidenzia le festività",
     "publicHolidaysRegionNeeded": "Scegli uno Stato o una regione per mostrare le festività."
   },
   "Notifications": {
