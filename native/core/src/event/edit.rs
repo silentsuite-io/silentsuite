@@ -676,6 +676,10 @@ fn update_all(
     changed_slot: bool,
 ) -> Result<Edited> {
     let host = stamp.host;
+    // The editors show the rule but cannot show or replace individual extra dates.
+    if !event.more_dates.is_empty() && draft.repeat != before.repeat {
+        return Err(unsupported("a new repeat rule would remove extra dates"));
+    }
     // Older queued drafts used Custom for the patterns we now recognize.
     let mut repeat = draft.repeat.clone();
     if repeat == RepeatRule::Custom {
@@ -856,9 +860,6 @@ fn update_all(
             return Err(unsupported(
                 "multiple or parameterized rules cannot be edited",
             ));
-        }
-        if before.repeat == RepeatRule::Custom {
-            main.remove("RDATE");
         }
         let line = if matches!(repeat, RepeatRule::Pattern { .. }) {
             let written = written.as_ref().filter(|_| form == old_form);

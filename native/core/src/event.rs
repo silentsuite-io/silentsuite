@@ -297,12 +297,23 @@ impl Event {
         }
         let zone = self.repeat_zone().map(known_zone);
         let zone = zone.as_ref().unwrap_or(host);
-        let length = match &self.duration {
+        let Some(length) = self.length() else {
+            return start;
+        };
+        if self.all_day {
+            // A skipped midnight can start at 01:00, but the next date still starts at midnight.
+            let date = wall_time_in_zone(host, start).div_euclid(DAY_MS) * DAY_MS;
+            return wall_time_to_instant(host, date + length.days * DAY_MS);
+        }
+        length.after(start, zone)
+    }
+
+    fn length(&self) -> Option<Duration> {
+        match &self.duration {
             Some(duration) => Duration::read(duration, self.all_day),
             None if self.all_day => Some(Duration { days: 1, ms: 0 }),
             None => None,
-        };
-        length.map_or(start, |length| length.after(start, zone))
+        }
     }
 
     fn series<'a>(&'a self, host: &'a TimeZone) -> Option<Series<'a>> {
@@ -358,8 +369,11 @@ impl Event {
         if changed.end.is_some() || changed.duration.is_some() || (changed.all_day && !self.all_day)
         {
             changed.end_from(start, host)
-        } else if self.all_day && !changed.all_day && self.end.is_some() {
-            // A timed override inherits the original elapsed length, including its start hour.
+        } else if self.all_day && !changed.all_day {
+            // Days follow the override's clock. An explicit end gives an elapsed length.
+            if self.end.is_none() {
+                return self.length().map_or(start, |days| days.after(start, host));
+            }
             let first = self.start_at(host);
             start + (self.end_from(first, host) - first)
         } else {
