@@ -97,27 +97,29 @@ private struct MonthCell: View {
         let today = state.isToday(day)
         let compact = density == .compact
         let size: CGFloat = compact ? 16 : 28
-        VStack(spacing: 0) {
-            if first {
-                Text(day.formatted(.dateTime.weekday(.abbreviated).locale(state.language.locale)).uppercased())
-                    .font(Inter.font(compact ? 9.6 : 11, .medium))
-                    .frame(height: compact ? 10 : 17)
-                    .foregroundStyle(GridLook.day)
-                    .accessibilityHidden(true)
+        // Keep the date's accessibility frame separate from the full-cell tap target.
+        Color.clear.overlay(alignment: hidden > 0 ? .topLeading : .top) {
+            VStack(spacing: 0) {
+                if first {
+                    Text(day.formatted(.dateTime.weekday(.abbreviated).locale(state.language.locale)).uppercased())
+                        .font(Inter.font(compact ? 9.6 : 11, .medium))
+                        .frame(height: compact ? 10 : 17)
+                        .foregroundStyle(GridLook.day)
+                        .accessibilityHidden(true)
+                }
+                Text(day, format: .dateTime.day())
+                    .font(Inter.font(compact ? 11.2 : 12, today ? .bold : .normal))
+                    .foregroundStyle(today ? Color.white : Look.muted)
+                    .frame(width: size, height: size)
+                    .background(today ? GridLook.today : .clear, in: .circle)
+                    .accessibilityIdentifier(today ? "month-today" : "month-day")
+                    .accessibilityLabel(day.formatted(Date.FormatStyle(date: .complete, locale: state.language.locale)))
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityAction(named: Text("Show week")) { open() }
             }
-            Text(day, format: .dateTime.day())
-                .font(Inter.font(compact ? 11.2 : 12, today ? .bold : .normal))
-                .foregroundStyle(today ? Color.white : Look.muted)
-                .frame(width: size, height: size)
-                .background(today ? GridLook.today : .clear, in: .circle)
-                .accessibilityIdentifier(today ? "month-today" : "month-day")
-                .accessibilityLabel(day.formatted(Date.FormatStyle(date: .complete, locale: state.language.locale)))
-                .accessibilityAddTraits(.isHeader)
-                .accessibilityAction(named: Text("Show week")) { open() }
+            .padding(.top, compact ? 3 : 7)
+            .padding(.leading, hidden > 0 ? 6 : 0)
         }
-        .padding(.top, compact ? 3 : 7)
-        .padding(.leading, hidden > 0 ? 6 : 0)
-        .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: hidden > 0 ? .topLeading : .top)
         .overlay(alignment: .topTrailing) {
             if hidden > 0 {
                 Button(action: open) {

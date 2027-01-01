@@ -13,6 +13,7 @@ struct FreePlanChoices: View {
 
     @FocusState private var focused: Control?
     @State private var restoreFocus: Control?
+    @State private var focusSnapshot: UUID?
     @Namespace private var choices
     @Environment(\.resetFocus) private var resetFocus
 
@@ -83,7 +84,18 @@ struct FreePlanChoices: View {
         .task(id: readyID) {
             // The window is disabled during a write. Wait for the refreshed controls
             // and follow the same note even if sync has reordered the list.
-            guard !Task.isCancelled, let target = restoreFocus, case .note(let id) = target, let snapshot = account.choices, snapshot.id == readyID else { return }
+            guard let target = restoreFocus, let snapshot = account.choices, snapshot.id == readyID else { return }
+            // One plan write notifies each collection separately. Coalesce successive
+            // snapshots so an intermediate reload cannot disable the restored responder.
+            do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
+            guard !Task.isCancelled, restoreFocus == target, snapshot.id == readyID else { return }
+            if case .list(let groupID) = target {
+                guard let group = groups(snapshot.lists.lists).first(where: { $0.id == groupID }),
+                      canSelect(in: group, snapshot) else { restoreFocus = nil; return }
+                focusSnapshot = snapshot.id
+                return
+            }
+            guard case .note(let id) = target else { return }
             // AppKit resigned the disabled control. Request a fresh transition.
             if focused == target { focused = nil }
             await KeyUse.afterViewUpdate()
@@ -186,7 +198,7 @@ struct FreePlanChoices: View {
             Text(verbatim: group.title).line(.sm)
             FreeListPopup(ids: group.rows.map(\.id), labels: labels, placeholder: placeholder, selected: selected,
                           enabled: group.rows.map { snapshot.access.allowsList($0.id) },
-                          restore: restoreFocus == .list(group.id) && readyID == snapshot.id,
+                          restore: restoreFocus == .list(group.id) && focusSnapshot == snapshot.id && readyID == snapshot.id,
                           restored: { focused = .list(group.id); restoreFocus = nil }) { id in
                 guard group.rows.contains(where: { $0.id == id && !$0.selected }) else { return }
                 choose(.list(id), from: snapshot, control: .list(group.id))
