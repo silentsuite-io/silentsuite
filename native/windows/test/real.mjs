@@ -40,7 +40,7 @@ const proxy = createServer({
     const passed = request({
       // The server closes a connection that waits, which can cross with the next request.
       agent: false, host: '127.0.0.1', port: direct.port, servername: direct.hostname, ca: readFileSync(authority),
-      method: incoming.method, path: incoming.url, headers: incoming.headers,
+      method: incoming.method, path: incoming.url.replace(/^\/Work\//i, '/'), headers: incoming.headers,
     })
     passed.end(body)
     const [result] = await once(passed, 'response')
@@ -67,7 +67,7 @@ try {
       ...process.env,
       NODE_EXTRA_CA_CERTS: authority,
       SS_FIXTURE_SERVER: SYNC_A, // For the other client, which loses nothing.
-      SS_FIXTURE_APP_SERVER: proxied.origin,
+      SS_FIXTURE_APP_SERVER: proxied.origin + '/Work',
       SS_FIXTURE_USER: 'windows-app@example.test',
       SS_FIXTURE_PASSWORD: randomBytes(16).toString('hex'),
       SS_FIXTURE_WORK: work,

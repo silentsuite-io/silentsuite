@@ -119,6 +119,21 @@ Check 'a real account from sign-in to sign-out' {
     Invoke-Element (Wait-Name 'Delete event' $types::MenuItem)
     Wait-Closed
     Assert (-not (Get-Stored 'SUMMARY:Changed here')) 'no deleted event on the server'
+    $tomorrow = [DateTime]::Today.AddDays(1).ToString('yyyyMMdd')
+    $timed = (New-Text 'Late meeting').Replace('T100000', 'T100037') -replace '\d{8}T110000', ("${tomorrow}T000000")
+    $late = $timed | node $otherClient add
+    Invoke-Element (Wait-Id 'SyncButton')
+    Open-Event 'Late meeting'
+    $box = Get-Pattern (Wait-Name 'All day' $types::CheckBox) ([Windows.Automation.TogglePattern]::Pattern)
+    1..4 | ForEach-Object { $box.Toggle() }
+    Save-As 'Late updated'
+    Wait-Closed
+    $saved = @(Get-Stored 'SUMMARY:Late updated')
+    Assert ($saved.Count -eq 1) 'one edited event'
+    Assert ($saved[0].content.Contains('T100037')) 'seconds preserved'
+    Assert ($saved[0].content.Contains("${tomorrow}T000000")) 'exclusive midnight preserved'
+    node $otherClient delete $late | Out-Null
+
 
     # One and all of a series.
     $first = [DateTime]::new([DateTime]::Today.Year, [DateTime]::Today.Month, 1)
@@ -159,6 +174,10 @@ Check 'a real account from sign-in to sign-out' {
     Wait-Id 'PasswordField' | Out-Null
     Assert ((Get-Text 'NameField') -eq $env:SS_FIXTURE_USER) 'the name filled in'
     Assert ((Get-Text 'ServerField') -eq $env:SS_FIXTURE_APP_SERVER) 'the server filled in'
+    Set-Text "ServerField" ($env:SS_FIXTURE_APP_SERVER.Replace("/Work", "/work"))
+    Send-Password $env:SS_FIXTURE_PASSWORD
+    Wait-Name "The other account still has unsaved changes. Sign out of it first." | Out-Null
+    Set-Text "ServerField" $env:SS_FIXTURE_APP_SERVER
     Send-Password $env:SS_FIXTURE_PASSWORD
     Send-RecoveryCode '0000-0000-0000-0000'
     Wait-Name 'Wrong code.' | Out-Null

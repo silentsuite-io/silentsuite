@@ -11,7 +11,7 @@ on:
       - android/scripts/etebase-rs-*.patch
       - .github/workflows/native-windows.yml
   push:
-    branches: [main]
+    branches: [main, test/windows-editor-roundtrip]
     paths:
       - native/windows/**
       - native/core/**
