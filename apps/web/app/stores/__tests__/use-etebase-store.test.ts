@@ -3348,11 +3348,9 @@ describe('useEtebaseStore.updateCollectionMeta', () => {
 
     expect(result).toBe(true)
     expect(coreMock.updateCollectionMeta).toHaveBeenCalledWith(account, collection, {
-      name: 'Work',
-      description: 'Keep this',
       color: '#ff0000',
       mtime: expect.any(Number),
-    })
+    }, expect.any(Function))
     expect(useEtebaseStore.getState().collections.calendar[0]).toBe(updatedCollection)
     expect(useCalendarListStore.getState().calendars[0]).toMatchObject({
       id: 'cal-1',
@@ -3385,11 +3383,9 @@ describe('useEtebaseStore.updateCollectionMeta', () => {
 
     expect(result).toBe(true)
     expect(coreMock.updateCollectionMeta).toHaveBeenCalledWith(account, collection, {
-      name: 'Work Tasks',
-      description: 'Keep this',
       color: '#ff0000',
       mtime: expect.any(Number),
-    })
+    }, expect.any(Function))
     expect(useEtebaseStore.getState().collections.tasks[0]).toBe(updatedCollection)
     expect(useTaskListStore.getState().lists[0]).toMatchObject({
       id: 'tasks-1',
@@ -3440,11 +3436,9 @@ describe('useEtebaseStore.updateCollectionMeta', () => {
 
     expect(result).toBe(true)
     expect(coreMock.updateCollectionMeta).toHaveBeenCalledWith(account, collection, {
-      name: 'Work Contacts',
-      description: 'Keep this',
       color: '#ff0000',
       mtime: expect.any(Number),
-    })
+    }, expect.any(Function))
     expect(useEtebaseStore.getState().collections.contacts[0]).toBe(updatedCollection)
     expect(useContactListStore.getState().lists[0]).toMatchObject({
       id: 'contacts-1',
@@ -3500,9 +3494,8 @@ describe('useEtebaseStore.updateCollectionMeta', () => {
     expect(result).toBe(true)
     expect(coreMock.updateCollectionMeta).toHaveBeenCalledWith(account, collection, {
       name: 'Journal',
-      color: '#444444',
       mtime: expect.any(Number),
-    })
+    }, expect.any(Function))
     expect(useEtebaseStore.getState().collections.notes[0]).toBe(updatedCollection)
     expect(useNotebookStore.getState().lists[0]).toMatchObject({
       id: 'notes-1',
