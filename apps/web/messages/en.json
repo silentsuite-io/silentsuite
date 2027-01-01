@@ -469,6 +469,7 @@
     "confirmHint": "Enter the address this link was sent to. You'll choose your password next.",
     "unexpected": "Didn't start signing up for SilentSuite? Close this page. Nothing has been created.",
     "verification": "Email verification",
+    "editAddress": "Wrong address? Edit email",
     "sent": "We sent a link to <address>{email}</address>.",
     "sending": "Sending verification email...",
     "confirmed": "Email confirmed. Continue in the other tab. This tab is safe to close.",

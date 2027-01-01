@@ -3232,9 +3232,12 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
               onRememberDeviceChange={setRememberDevice}
             />}
             {(sendingEmail || awaitingEmailProof) && <section aria-label={t('verification')} className="flex flex-col items-center justify-center gap-5 py-8 text-center">
-              {!sendingEmail && !emailConfirmedElsewhere && sentEmailContext && <p className="text-sm">{t.rich('sent', {
-                email: sentEmailContext.email, address: text => <strong className="[overflow-wrap:anywhere]">{text}</strong>,
-              })}</p>}
+              {!sendingEmail && !emailConfirmedElsewhere && sentEmailContext && <div>
+                <p className="text-sm">{t.rich('sent', {
+                  email: sentEmailContext.email, address: text => <strong className="[overflow-wrap:anywhere]">{text}</strong>,
+                })}</p>
+                <button type="button" className="min-h-11 text-sm underline underline-offset-4" onClick={handleEmailBack}>{t('editAddress')}</button>
+              </div>}
               <p role="status" className="text-sm text-[rgb(var(--muted))]">{sendingEmail
                 ? t('sending')
                 : emailConfirmedElsewhere
@@ -3247,7 +3250,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
                   {resendWaitSeconds > 0 ? t('resendWait', { time: `${Math.floor(resendWaitSeconds / 60)}:${String(resendWaitSeconds % 60).padStart(2, '0')}` }) : t('resend')}
                 </Button>
               </>}
-              <Button variant="outline" onClick={handleEmailBack}>{t('back')}</Button>
+              {(sendingEmail || emailConfirmedElsewhere || !sentEmailContext) && <Button variant="outline" onClick={handleEmailBack}>{t('back')}</Button>}
             </section>}
           </>
         )}

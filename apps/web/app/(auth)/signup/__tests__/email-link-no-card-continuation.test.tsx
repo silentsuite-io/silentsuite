@@ -124,7 +124,7 @@ describe('email-link seven-day no-card continuation', () => {
       method: 'POST', redirect: 'error', body: expect.stringContaining(`"referralCode":"${code}"`),
     }))
     expect(JSON.stringify([localStorage, sessionStorage, window.history.state, window.location.href])).not.toContain(code)
-    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Wrong address? Edit email' }))
     expect(screen.getByLabelText('Invitation code (optional)')).toHaveValue('')
   })
 
@@ -268,7 +268,7 @@ describe('email-link seven-day no-card continuation', () => {
     expect(send).not.toHaveBeenCalled()
   })
 
-  it('shows a single email field and retires sent-link context on Back', async () => {
+  it('shows a single email field and retires sent-link context when correcting a mistyped address', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 202 })))
     render(<SignupPage />)
     expect(screen.queryByLabelText(/confirm email/i)).not.toBeInTheDocument()
@@ -279,15 +279,15 @@ describe('email-link seven-day no-card continuation', () => {
     const message = await screen.findByText('Check your email and open the link within 15 minutes. Then choose your password.')
     const panel = screen.getByRole('region', { name: 'Email verification' })
     expect(panel).toContainElement(message)
-    expect(panel).toContainElement(screen.getByRole('button', { name: /^back$/i }))
+    expect(panel).toContainElement(screen.getByRole('button', { name: 'Wrong address? Edit email' }))
     expect(panel).toHaveClass('flex', 'flex-col', 'items-center', 'justify-center')
     expect(screen.queryByText('Account setup')).not.toBeInTheDocument()
     expect(screen.getByText(/Step 2 of 4.*Confirm email/i)).toBeInTheDocument()
     expect(document.body).not.toHaveTextContent(/premium|payment|trial/i)
     expect(screen.queryByLabelText(/^email$/i)).not.toBeInTheDocument()
     expect(localStorage.getItem('silentsuite-signup-email-proof')).not.toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: /^back$/i }))
-    expect(screen.getByLabelText(/^email$/i)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Wrong address? Edit email' }))
+    expect(screen.getByLabelText(/^email$/i)).toHaveValue('first@example.test')
     expect(localStorage.getItem('silentsuite-signup-email-proof')).toBeNull()
   })
 
@@ -980,7 +980,7 @@ describe('email-link seven-day no-card continuation', () => {
     render(<SignupPage />)
     fireEvent.click(await screen.findByRole('button', { name: /^Send a new link to/ }))
     if (mode === 'acknowledged') await screen.findByText(/Check your email and open/)
-    fireEvent.click(screen.getByRole('button', { name: /^back$/i }))
+    fireEvent.click(screen.getByRole('button', { name: mode === 'acknowledged' ? 'Wrong address? Edit email' : 'Back' }))
     if (mode === 'inflight') await act(async () => deliver(new Response('{}', { status: 202 })))
     expect(screen.getByLabelText(/^email$/i)).toBeVisible()
     expect(localStorage.getItem('silentsuite-signup-email-proof') ?? '').not.toContain(replacement)
@@ -2653,7 +2653,7 @@ describe('email-link seven-day no-card continuation', () => {
         now.mockRestore()
       }
       const [first, second] = sentRequests(fetchMock)
-      fireEvent.click(screen.getByRole('button', { name: /^back$/i }))
+      fireEvent.click(screen.getByRole('button', { name: 'Wrong address? Edit email' }))
       const retired = () => fetchMock.mock.calls.filter(([input]) => String(input) === retireUrl)
         .map(([, init]) => JSON.parse(String((init as RequestInit).body)).requestId as string)
       await waitFor(() => expect(new Set(retired())).toEqual(new Set([first.requestId, second.requestId])))
@@ -2668,7 +2668,7 @@ describe('email-link seven-day no-card continuation', () => {
         return new Response('{}', { status: 202 })
       }))
       const [sent] = sentRequests(vi.mocked(fetch))
-      fireEvent.click(screen.getByRole('button', { name: /^back$/i }))
+      fireEvent.click(screen.getByRole('button', { name: 'Wrong address? Edit email' }))
       await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([input]) => String(input) === retireUrl)).toBe(true))
       cleanup()
       const online = vi.fn(async () => new Response('{"contractVersion":2}', { status: 202 }))

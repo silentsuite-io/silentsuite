@@ -469,6 +469,7 @@
     "confirmHint": "Inserisci l’indirizzo a cui abbiamo inviato il link. Poi scegli una password.",
     "unexpected": "Non hai iniziato la registrazione a SilentSuite? Chiudi questa pagina. Non è stato creato alcun account.",
     "verification": "Verifica email",
+    "editAddress": "Indirizzo sbagliato? Modifica email",
     "sent": "Abbiamo inviato un link a <address>{email}</address>.",
     "sending": "Invio dell’email di conferma…",
     "confirmed": "Email confermata. Continua nell’altra scheda. Puoi chiudere questa scheda.",

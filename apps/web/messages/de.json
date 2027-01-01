@@ -469,6 +469,7 @@
     "confirmHint": "Gib die Adresse ein, an die wir diesen Link geschickt haben. Danach legst du ein Passwort fest.",
     "unexpected": "Du hast dich nicht bei SilentSuite registriert? Schließe diese Seite. Es wurde kein Konto erstellt.",
     "verification": "E-Mail-Bestätigung",
+    "editAddress": "Adresse falsch? E-Mail-Adresse ändern",
     "sent": "Wir haben einen Link an <address>{email}</address> geschickt.",
     "sending": "Bestätigungsmail wird gesendet…",
     "confirmed": "E-Mail-Adresse bestätigt. Mach im anderen Tab weiter. Diesen Tab kannst du schließen.",
