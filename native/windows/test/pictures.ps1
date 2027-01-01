@@ -787,6 +787,7 @@ function Take-ContactFields {
     Send ' '
     Wait-NoLine 'Choir'
     Wait-Line 'Ada Lovelace' | Out-Null
+    Wait-Name '8 contacts' | Out-Null
     Take 'contacts-favorites'
     (Wait-Id 'AllContacts').SetFocus()
     Send ' '
@@ -797,8 +798,9 @@ function Take-ContactFields {
         $list = (Find-Name 'Contacts' $types::List).Current.BoundingRectangle
         $pane = (Find-Id 'EditorScroll').Current.BoundingRectangle
         $search = (Find-Id 'SearchBox').Current.BoundingRectangle
-        [Math]::Abs($pane.Left - $search.Left - 320 * $scale) -le 3 -and
-            $list.Right -lt $pane.Left -and $pane.Width -ge 340 * $scale -and $pane.Right -le $search.Right + 3
+        [Math]::Abs($list.Top - $search.Top - 114 * $scale) -le 3 -and
+            [Math]::Abs($pane.Left - $search.Left - 344 * $scale) -le 3 -and
+            $list.Right -lt $pane.Left -and $pane.Width -ge 336 * $scale -and $pane.Right -le $search.Right + 3
     } | Out-Null
     Take 'contacts-detail'
     (Wait-Id 'DetailsButton').SetFocus()

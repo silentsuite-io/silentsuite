@@ -53,15 +53,14 @@ public sealed partial class ContactSection : Section
     {
         var split = !Page.IsLocked && ContactLayout.ActualWidth >= 664;
         var detailOnly = !split && InlineEditor is not null;
-        ListWidth.Width = split ? new GridLength(296) :
+        ListWidth.Width = split ? new GridLength(312) :
             detailOnly ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
         DetailWidth.Width = split || detailOnly ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
         ContactListPane.Visibility = ContactHeader.Visibility = VisibleIf(!detailOnly && !Page.IsLocked);
         LockedContact.Visibility = VisibleIf(HasLockedDraft);
-        ContactListPane.BorderThickness = new Thickness(0, 0, split ? 1 : 0, 0);
-        ContactListPane.Padding = new Thickness(0, 0, split ? 16 : 0, 0);
+        NewLabel.Visibility = VisibleIf(ContactLayout.ActualWidth >= 768);
         ContactDetailPane.Visibility = VisibleIf(split || detailOnly);
-        ContactDetailPane.Margin = new Thickness(split ? 24 : 0, 0, 0, 0);
+        ContactDetailPane.Margin = new Thickness(split ? 32 : 0, 0, 0, 0);
         SelectContact.Visibility = VisibleIf(split && InlineEditor is null && lines.Count > 0);
     }
 
@@ -92,7 +91,13 @@ public sealed partial class ContactSection : Section
 
     private protected override async Task<Collection[]> ReadCollections() => Lists(await Core.AddressBooks());
 
-    private protected override Task LoadItems() => latestLoad = ReadContacts();
+    private protected override Task LoadItems()
+    {
+        // An edit can change the total even when the edited card is outside the search.
+        counts = null;
+        ContactCount.Text = "";
+        return latestLoad = ReadContacts();
+    }
 
     private async Task ReadContacts()
     {
@@ -105,8 +110,11 @@ public sealed partial class ContactSection : Section
         if (typed != search) List.ItemsSource = lines = [];
         search = typed;
         ShowItems();
-        if (typed != "") return;
-        counts = contacts.CountBy(contact => contact.BookId).ToDictionary();
+        if (typed != "" && counts is not null) return;
+        var all = typed == "" ? answer : await Core.Contacts("");
+        if (request != latestRequest) return;
+        ContactCount.Text = all.Length == 1 ? "1 contact" : $"{all.Length} contacts";
+        counts = all.CountBy(contact => contact.BookId).ToDictionary();
         Page.ShowCollections(this);
     }
 
@@ -119,7 +127,6 @@ public sealed partial class ContactSection : Section
         var favorites = FavoriteContacts.IsChecked == true;
         ContactLine[] now = [.. contacts.Where(c => shown.Contains(c.BookId) && (!favorites || c.Favorite))
             .Select(c => ContactLine.For(c) with { Selected = InlineEditor is not null && c.Id == lastOpened })];
-        ContactCount.Text = now.Length == 1 ? "1 contact" : $"{now.Length} contacts";
         EmptyText.Text = search.Trim().Length > 0 ? "No contacts found" : favorites ? "No favorites yet" : "No contacts";
         SelectContact.Visibility = VisibleIf(InlineEditor is null && now.Length > 0);
         Lines.KeepFocus(List, () => Lines.Update(lines, now));
@@ -264,7 +271,7 @@ public sealed partial class ContactSection : Section
             new PhotoEdit.Keep()));
     }
 
-    private void OnSearch(object sender, TextChangedEventArgs e) => Page.Try(LoadItems);
+    private void OnSearch(object sender, TextChangedEventArgs e) => Page.Try(() => latestLoad = ReadContacts());
 
     private void OnSearchKey(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs e)
     {

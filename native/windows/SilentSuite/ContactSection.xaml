@@ -12,47 +12,45 @@
     <TextBlock x:Name="LockedContact" Text="Connect to the internet to see your data."
         Visibility="Collapsed" TextWrapping="Wrap" />
     <StackPanel x:Name="ContactHeader" Spacing="12">
-      <Grid>
-        <Grid.ColumnDefinitions>
-          <ColumnDefinition Width="Auto" />
-          <ColumnDefinition Width="*" />
-          <ColumnDefinition Width="Auto" />
-        </Grid.ColumnDefinitions>
-        <TextBlock VerticalAlignment="Center" AutomationProperties.HeadingLevel="Level1"
-            Style="{ThemeResource SubtitleTextBlockStyle}" Text="Contacts" />
-        <TextBlock x:Name="ContactCount" Grid.Column="1" Margin="12,0" VerticalAlignment="Center"
-            TextTrimming="CharacterEllipsis" Foreground="{ThemeResource muted}" />
-        <Button x:Name="NewButton" Grid.Column="2" Click="OnNew" Style="{StaticResource MainButton}"
-            AutomationProperties.Name="New contact" MinHeight="32" Padding="12,4">
-          <Button.KeyboardAccelerators>
-            <KeyboardAccelerator Key="N" Modifiers="Control" />
-          </Button.KeyboardAccelerators>
-          <StackPanel Orientation="Horizontal" Spacing="6">
-            <local:Icon Symbol="plus" FontSize="14" VerticalAlignment="Center" Foreground="White" />
-            <TextBlock Text="New Contact" FontWeight="SemiBold" />
-          </StackPanel>
-        </Button>
-      </Grid>
       <TextBox x:Name="SearchBox" AutomationProperties.Name="Search contacts" PlaceholderText="Search contacts..."
           Style="{StaticResource SearchField}" TextChanged="OnSearch" HorizontalAlignment="Stretch">
         <TextBox.KeyboardAccelerators>
           <KeyboardAccelerator Key="F" Invoked="OnSearchKey" Modifiers="Control" />
         </TextBox.KeyboardAccelerators>
       </TextBox>
-      <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" Background="{ThemeResource surface}"
-          CornerRadius="8" Padding="4">
-        <RadioButton x:Name="AllContacts" Content="All" Style="{StaticResource Segment}" Height="44"
-            IsChecked="True" GroupName="ContactFilter" />
-        <RadioButton x:Name="FavoriteContacts" Content="Favorites" Style="{StaticResource Segment}"
-            Height="44" GroupName="ContactFilter" />
-      </StackPanel>
+      <Grid>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto" />
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" Background="{ThemeResource surface}"
+            CornerRadius="8" Padding="4">
+          <RadioButton x:Name="AllContacts" Content="All" Style="{StaticResource Segment}" Height="44"
+              IsChecked="True" GroupName="ContactFilter" />
+          <RadioButton x:Name="FavoriteContacts" Content="Favorites" Style="{StaticResource Segment}"
+              Height="44" GroupName="ContactFilter" />
+        </StackPanel>
+        <TextBlock x:Name="ContactCount" Grid.Column="1" Margin="8,0" VerticalAlignment="Center"
+            TextTrimming="CharacterEllipsis" Foreground="{ThemeResource muted}" />
+        <Button x:Name="NewButton" Grid.Column="2" Click="OnNew" Style="{StaticResource MainButton}"
+            AutomationProperties.Name="New contact" MinHeight="40" MinWidth="40" ToolTipService.ToolTip="New contact" Padding="12,4">
+          <Button.KeyboardAccelerators>
+            <KeyboardAccelerator Key="N" Modifiers="Control" />
+          </Button.KeyboardAccelerators>
+          <StackPanel Orientation="Horizontal" Spacing="6">
+            <local:Icon Symbol="plus" FontSize="14" VerticalAlignment="Center" Foreground="White" />
+            <TextBlock x:Name="NewLabel" Text="New contact" FontWeight="SemiBold" />
+          </StackPanel>
+        </Button>
+      </Grid>
     </StackPanel>
     <Grid Grid.Row="1">
       <Grid.ColumnDefinitions>
-        <ColumnDefinition x:Name="ListWidth" Width="296" />
+        <ColumnDefinition x:Name="ListWidth" Width="312" />
         <ColumnDefinition x:Name="DetailWidth" Width="*" />
       </Grid.ColumnDefinitions>
-      <Grid x:Name="ContactListPane" BorderBrush="{ThemeResource border}">
+      <Grid x:Name="ContactListPane">
         <ListView
             x:Name="List"
             AutomationProperties.Name="Contacts"
@@ -88,7 +86,7 @@
                       Initials="{x:Bind Initials}"
                       Tag="{x:Bind}" />
                   <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                    <TextBlock Text="{x:Bind Name}" FontWeight="Medium" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                    <TextBlock Text="{x:Bind Name}" FontWeight="Medium" TextTrimming="CharacterEllipsis" TextWrapping="Wrap" MaxLines="2" />
                     <TextBlock
                         Foreground="{ThemeResource muted}"
                         Style="{ThemeResource CaptionTextBlockStyle}"
@@ -103,7 +101,7 @@
                       AutomationProperties.Name="{x:Bind FavoriteName}"
                       Click="OnFavorite"
                       IsEnabled="{x:Bind CanWrite}"
-                      Style="{StaticResource QuietButton}"
+                      Style="{StaticResource QuietButton}" Width="44" Height="44" Padding="0"
                       Tag="{x:Bind}"
                       ToolTipService.ToolTip="{x:Bind FavoriteName}">
                     <FontIcon FontSize="17" Foreground="{ThemeResource banner-warning-text}" Glyph="{x:Bind Star}" />
@@ -116,7 +114,7 @@
         <TextBlock x:Name="EmptyText" HorizontalAlignment="Center" VerticalAlignment="Center"
             TextWrapping="Wrap" Visibility="Collapsed" />
       </Grid>
-      <Grid x:Name="ContactDetailPane" Grid.Column="1" Margin="24,0,0,0">
+      <Grid x:Name="ContactDetailPane" Grid.Column="1" Margin="32,0,0,0">
         <StackPanel x:Name="SelectContact" MaxWidth="256" VerticalAlignment="Center" HorizontalAlignment="Center">
           <Grid Width="64" Height="64" HorizontalAlignment="Center" Margin="0,0,0,16">
             <Border CornerRadius="16" Background="{ThemeResource primary}" Opacity="0.1" />
