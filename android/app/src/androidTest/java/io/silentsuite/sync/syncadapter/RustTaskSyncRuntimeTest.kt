@@ -115,6 +115,7 @@ class RustTaskSyncRuntimeTest {
 
         for (side in listOf(kotlin, rust)) {
             side.edit("Changed") { summary = "Changed on the phone" }
+            side.checkRetainedEdit()
             side.edit("Done") { status = Status.VTODO_COMPLETED }
             side.remove("Removed")
             side.insert("New")
@@ -401,6 +402,14 @@ class RustTaskSyncRuntimeTest {
         fun edit(title: String, change: Task.() -> Unit) {
             val row = find(title)
             row.updateAsDirty(checkNotNull(row.task).apply(change))
+        }
+
+        fun checkRetainedEdit() {
+            try {
+                assertTrue(list.keepUnsentChanges(context))
+            } finally {
+                cancelUnsentChanges(context)
+            }
         }
 
         fun rejectCopiedParent(childFirst: Boolean) = runBlocking {

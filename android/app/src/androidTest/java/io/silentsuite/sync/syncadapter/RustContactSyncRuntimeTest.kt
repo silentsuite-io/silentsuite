@@ -152,6 +152,7 @@ class RustContactSyncRuntimeTest {
 
         for (side in listOf(kotlin, rust)) {
             side.renameGroup("Work", "Office")
+            side.checkRetainedLabel()
             side.leave("Grace", "Team")
             side.insert("New", "Home")
             side.join("New", "Team")
@@ -851,6 +852,15 @@ class RustContactSyncRuntimeTest {
             val copy = book.findAll().filterIsInstance<LocalGroup>().single { it.id != originalGroup }
             assertEquals(listOf(checkNotNull(member.id)), copy.getMembers())
             assertEquals(listOf(grace), book.findGroupById(originalGroup).getMembers())
+        }
+
+        fun checkRetainedLabel() {
+            try {
+                assertTrue(book.hasPendingLabelEdits())
+                assertTrue(book.keepUnsentChanges(context))
+            } finally {
+                cancelUnsentChanges(context)
+            }
         }
 
         fun checkPendingRepair(title: String) {

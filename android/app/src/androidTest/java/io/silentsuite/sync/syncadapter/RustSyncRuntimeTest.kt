@@ -138,6 +138,16 @@ class RustSyncRuntimeTest {
             assertEquals(1, side.upload(false).failed)
             side.rename("Weekly", "Phone")
             assertEquals(1, side.upload(false).failed)
+            val before = rows(side.calendar)
+            val original = checkNotNull(before.single { it.title == "Phone" }.syncId)
+            val local = checkNotNull(side.calendar.findByFilename(original))
+            // A stop while reserving the copy must leave the series under its old identity.
+            try {
+                local.detachForRepair(original) { throw InterruptedException() }
+                error("The reservation should have stopped")
+            } catch (_: InterruptedException) {
+                assertEquals(before, rows(side.calendar))
+            }
             side.onServer(null) { delete() }
             val stopped = fixture.atLog("Detached pending conflict", 1, { throw InterruptedException() }) {
                 side.upload(false)
@@ -317,6 +327,11 @@ class RustSyncRuntimeTest {
         upload(kotlin, rust)
         for (side in listOf(kotlin, rust)) {
             side.changeOccurrence("Weekly", 1) { put(Events.TITLE, "Only this week") }
+            try {
+                assertTrue(side.calendar.keepUnsentChanges(context))
+            } finally {
+                cancelUnsentChanges(context)
+            }
             side.changeOccurrence("Weekly", 2) { put(Events.STATUS, Events.STATUS_CANCELED) }
         }
         val sent = upload(kotlin, rust)
