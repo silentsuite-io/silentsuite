@@ -1,0 +1,44 @@
+name: Replay Apple test builds
+on:
+  push:
+    branches: [feature/native-parity-macos-export]
+    paths: ['.github/workflows/apple-replay.yml', '.github/apple-test/rehearse.sh', '.github/apple-test/peer.mjs']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  replay:
+    runs-on: macos-15
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/apple-test
+            native/macos/test
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          run-id: 53159251468
+          github-token: ${{ github.token }}
+          pattern: test-build-arm64-*
+          merge-multiple: true
+      - name: Verify the original archives and prepare a disposable machine
+        run: |
+          shasum -a 256 -c <<'DIGESTS'
+          1e901c4e5eef779b7f3a1f65d8d64a99191a37111bfff10241041690ac1f2ae3  test-build-baseline.tgz
+          f901eac63925216892cb002ea071f0a82b4a118af6781642930cf4becb679e3c  test-build-candidate.tgz
+          319d055edc5c71965ef3b27d0bb32579f6c2f85c5a38690f2c11c89d9862adfc  test-build-loopback.tgz
+          fe837608a0ccc764a6a5b3a69b8b685fc5a0026961dc487891f405589c04adfb  test-build-phone.tgz
+          DIGESTS
+          for archive in test-build-{baseline,candidate,phone,loopback}.tgz; do tar -xzf "$archive"; done
+          loopback/node loopback/desktop/test/fixtures/hosts.mjs | sudo tee -a /etc/hosts >/dev/null
+          defaults write -g AppleKeyboardUIMode -int 3
+      - name: Simulator with production and loopback builds
+        id: phone
+        run: bash .github/apple-test/rehearse.sh phone
+      - name: Native Mac with full display
+        if: ${{ !cancelled() && steps.phone.outcome != 'skipped' }}
+        run: |
+          swift native/macos/test/screen.swift & trap 'kill %1' EXIT
+          bash .github/apple-test/rehearse.sh mac

@@ -11,15 +11,18 @@ cleanup() {
   rm -r "$work"
 }
 trap cleanup EXIT
-for build in baseline candidate; do
-  codesign --verify --deep --strict "$build/products/Release/SilentSuite.app"
-  ditto "$build/products/Release/SilentSuite.app" "$work/SilentSuite.app"
-  codesign --verify --deep --strict "$work/SilentSuite.app"
-  mv "$work/SilentSuite.app" "$work/$build.app"
-done
-xcodebuild test-without-building -quiet -xctestrun candidate/products/*.xctestrun \
-  -destination 'platform=macOS,arch=arm64' -parallel-testing-enabled NO \
-  -only-testing:SilentSuiteUITests/CalendarTests/testSixWeekMonthFitsAndOverflowOpensTheWeek
+if [[ ${1:-both} != phone ]]; then
+  for build in baseline candidate; do
+    codesign --verify --deep --strict "$build/products/Release/SilentSuite.app"
+    ditto "$build/products/Release/SilentSuite.app" "$work/SilentSuite.app"
+    codesign --verify --deep --strict "$work/SilentSuite.app"
+    mv "$work/SilentSuite.app" "$work/$build.app"
+  done
+  xcodebuild test-without-building -xctestrun candidate/products/*.xctestrun \
+    -destination 'platform=macOS,arch=arm64' -parallel-testing-enabled NO \
+    -only-testing:SilentSuiteUITests/CalendarTests/testSixWeekMonthFitsAndOverflowOpensTheWeek
+fi
+[[ ${1:-both} != mac ]] || exit 0
 bash loopback/local-ca.sh "$work/ca"
 loopback/node loopback/serve.mjs "$work" &
 server=$!
@@ -42,9 +45,9 @@ defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool NO
 device=$(xcrun simctl create SilentSuiteTest "${pair% *}" "${pair#* }")
 xcrun simctl bootstatus "$device" -b
 xcrun simctl keychain "$device" add-root-cert "$work/ca/ca.pem"
-for mode in production fixture; do
-  testname=Production
-  if [[ $mode == fixture ]]; then testname=Hosted; fi
+for testname in Production Hosted Recovery Views; do
+  mode=fixture
+  if [[ $testname == Production ]]; then mode=production; fi
   xcrun simctl install "$device" "phone/$mode/Release-iphonesimulator/SilentSuite.app"
   xcodebuild test-without-building -quiet -xctestrun phone/"$mode"/*.xctestrun \
     -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \

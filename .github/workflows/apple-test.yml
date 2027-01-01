@@ -2,7 +2,7 @@ name: Apple test builds
 on:
   push:
     branches: [feature/native-parity-macos-export]
-    paths: ['.github/workflows/apple-test.yml', '.github/apple-test/**']
+    paths: ['.github/apple-test/package.sh']
 permissions:
   contents: read
 
