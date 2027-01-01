@@ -938,7 +938,7 @@ class SyncStatusStore internal constructor(
     private fun age(now: Long, timestamp: Long) = if (now <= timestamp) 0L else now - timestamp
     private fun childFailureRank(category: FailureCategory) = listOf(FailureCategory.AUTHENTICATION, FailureCategory.PERMISSION,
         FailureCategory.CONFIGURATION, FailureCategory.STORAGE, FailureCategory.NETWORK, FailureCategory.PROVIDER,
-         FailureCategory.CHILD_REMOVED, FailureCategory.UNKNOWN).indexOf(category).let { if (it < 0) Int.MAX_VALUE else it }
+        FailureCategory.CHILD_REMOVED, FailureCategory.UNKNOWN, FailureCategory.INTERRUPTED).indexOf(category).let { if (it < 0) Int.MAX_VALUE else it }
 
     private fun ContactsGeneration.hasEvidence() = expected.isNotEmpty() || terminal.isNotEmpty()
     private fun ContactsGeneration.isFullyTerminal() = expected.isNotEmpty() && terminal.keys == expected
@@ -992,7 +992,7 @@ class SyncStatusStore internal constructor(
         private const val SHA256_HEX_LENGTH = 64
         private val CHILD_FAILURE_CATEGORIES = setOf(FailureCategory.NETWORK, FailureCategory.AUTHENTICATION,
             FailureCategory.PERMISSION, FailureCategory.PROVIDER, FailureCategory.STORAGE,
-            FailureCategory.CONFIGURATION, FailureCategory.UNKNOWN)
+            FailureCategory.CONFIGURATION, FailureCategory.UNKNOWN, FailureCategory.INTERRUPTED)
         private val STORE_LOCK = Any()
         private val failedWrites = mutableMapOf<String, Long>()
         private fun isSafeOpaqueId(value: String) = value.length in 1..MAX_OPAQUE_ID_LENGTH &&

@@ -686,6 +686,24 @@ internal class SystemSyncPolicy(
         true
     }
 
+    // Android can discard a cancelled job's SyncResult altogether. Request one ordinary
+    // follow-up, through the parent for address books so the next run owns a new generation.
+    internal fun retryInterrupted(extras: Bundle): Boolean = synchronized(lock) {
+        val run = currentRun.get() ?: return@synchronized false
+        if (!runWanted() || extras.getBoolean(EXTRA_INTERRUPTION_RETRY)) return@synchronized false
+        val row = run.key.row
+        val target = primary(row, run.key.type) ?: return@synchronized false
+        if (!ContentResolver.getMasterSyncAutomatically() || !target.automatic() || !target.syncable())
+            return@synchronized false
+        if (isSyncPending(row.account, target.authority)) return@synchronized true
+        val retry = Bundle()
+        retry.putBoolean(EXTRA_INTERRUPTION_RETRY, true)
+        putSyncMainIdentity(retry, SyncStatusStore(app).identity(row.account))
+        dispatch(row.account, target.authority, retry, userInitiated = false) {
+            dispatchSync(row.account, target.authority, retry)
+        }
+    }
+
     internal fun <T> whileScheduling(action: () -> T): T = synchronized(lock, action)
 
     private fun allowed(row: Row, type: Type, authority: String, setting: Setting, userInitiated: Boolean): Boolean {
@@ -698,6 +716,7 @@ internal class SystemSyncPolicy(
     }
 
     companion object {
+        internal const val EXTRA_INTERRUPTION_RETRY = "io.silentsuite.sync.INTERRUPTION_RETRY"
         @Volatile
         internal var permissionGrantedForTesting: ((String) -> Boolean)? = null
             set(value) {
@@ -729,9 +748,15 @@ internal class SystemSyncPolicy(
             PostLoginSetupState.ACCOUNT_CREATED, PostLoginSetupState.RECOVERY_REQUIRED)
         private class Run(val key: RunKey, val authority: String, val current: () -> Boolean) {
             @Volatile var cancelled = false
+            var interrupted = false
         }
         private val active = mutableMapOf<RunKey, MutableSet<Run>>()
         private val currentRun = ThreadLocal<Run>()
+
+        // A provider can consume the interrupt. A full-sync request alone can also
+        // mean that the sync engine asked for a normal fallback.
+        internal fun markInterrupted() { currentRun.get()?.interrupted = true }
+        internal fun wasInterrupted() = currentRun.get()?.interrupted == true
 
         internal fun runWanted(): Boolean = currentRun.get()?.let { !it.cancelled && it.current() } != false
 

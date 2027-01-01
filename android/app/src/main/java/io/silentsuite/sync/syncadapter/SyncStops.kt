@@ -1,13 +1,16 @@
 package io.silentsuite.sync.syncadapter
 
 import android.content.Context
+import java.util.concurrent.CopyOnWriteArraySet
 
 /**
  * Counts syncs that were stopped before they finished, by Android (network lost, time used up) or by
- * pausing sync in the app. A stopped sync shows no error, so without this a phone that keeps stopping
- * them looks healthy in the debug info. Holds a count and a time per type, nothing about the account.
+ * pausing sync in the app. Holds a count and a time per type, nothing about the account.
  */
 internal object SyncStops {
+    // Android may publish "inactive" before the worker has saved its final result.
+    val listeners = CopyOnWriteArraySet<() -> Unit>()
+
     data class Stops(val count: Int, val lastAt: Long)
 
     private fun preferences(context: Context) =

@@ -28,6 +28,12 @@ class SyncDiagnosticsTest {
         assertEquals("child", bookTrigger(Int.MAX_VALUE))
     }
 
+    @Test fun stoppedRunLogsOneEnd() {
+        val lines = mutableListOf<String>()
+        logSyncRun("CALENDAR", "user", { 12L }, { lines.add(it) }) { SyncExit.STOPPED }
+        assertEquals(listOf("Sync start CALENDAR user", "Sync end CALENDAR STOPPED 0ms"), lines)
+    }
+
     @Test fun dispatchDoesNotClaimThatContactsFinished() {
         val lines = mutableListOf<String>()
         var time = 20L

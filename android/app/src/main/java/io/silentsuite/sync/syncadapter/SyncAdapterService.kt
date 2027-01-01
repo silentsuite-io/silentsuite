@@ -222,7 +222,11 @@ abstract class SyncAdapterService : Service() {
                         onPerformSyncDo(account, extras, authority, provider, syncResult)
                     }
                 }
+                // Preserve earlier failures and leave dispatched children in charge of their result.
+                val interrupted = Thread.interrupted() || SystemSyncPolicy.wasInterrupted()
                 SystemSyncPolicy.checkRun()
+                if (interrupted && completion != Completion.FAILURE && completion != Completion.DISPATCHED)
+                    throw InterruptedException()
                 succeeded = completion == Completion.SUCCESS && !syncResult.hasError()
                 when (completion) {
                     Completion.SUCCESS -> recordCompletedOutcome(account, extras, before, syncResult)
@@ -260,6 +264,8 @@ abstract class SyncAdapterService : Service() {
                 persistStatus(syncResult) { finishWithoutOutcome(account, extras) }
                 SyncExit.INCOMPLETE
             } catch (e: StaleSyncRunException) {
+                Thread.interrupted()
+                syncResult.fullSyncRequested = false
                 Logger.log.info("Sync stopped: its account or integration is no longer current")
                 persistStatus(syncResult) { finishWithoutOutcome(account, extras) }
                 SyncExit.STOPPED
@@ -270,13 +276,27 @@ abstract class SyncAdapterService : Service() {
                 persistStatus(syncResult) { finishWithoutOutcome(account, extras) }
                 SyncExit.BUSY
             } catch (e: InterruptedException) {
-                // Android stopped this sync (network lost, time used up) and schedules the next one itself:
-                // not a failure to report. The status store can't write while the interrupt is still set.
+                // Clear the flag before committing status. An intentional pause or an old
+                // account must never enqueue work for a replacement.
                 Thread.interrupted()
-                Logger.log.info("Sync stopped by Android before it finished")
-                if (SystemSyncPolicy.runWanted()) syncResult.fullSyncRequested = true
-                persistStatus(syncResult) { finishWithoutOutcome(account, extras) }
-                SyncExit.STOPPED
+                if (!SystemSyncPolicy.runWanted()) {
+                    syncResult.fullSyncRequested = false
+                    persistStatus(syncResult) { finishWithoutOutcome(account, extras) }
+                    return SyncExit.STOPPED
+                }
+                syncResult.fullSyncRequested = !extras.getBoolean(SystemSyncPolicy.EXTRA_INTERRUPTION_RETRY)
+                val result = recordFailure(account, extras, SyncStatusStore.FailureCategory.INTERRUPTED)
+                if (result == SyncStatusStore.MutationResult.STORAGE_FAILURE) signalPersistenceRetry(syncResult)
+                if (result != SyncStatusStore.MutationResult.REJECTED) {
+                    SyncStops.listeners.forEach { it() }
+                    try {
+                        if (SystemSyncPolicy(context).retryInterrupted(extras))
+                            syncResult.fullSyncRequested = false
+                    } catch (e: RuntimeException) {
+                        Logger.log.warning("Could not request interrupted sync retry: ${e.javaClass.simpleName}")
+                    }
+                }
+                return SyncExit.STOPPED
             } catch (e: TemporaryServerErrorException) {
                 if (!SystemSyncPolicy.runWanted()) {
                     persistStatus(syncResult) { finishWithoutOutcome(account, extras) }

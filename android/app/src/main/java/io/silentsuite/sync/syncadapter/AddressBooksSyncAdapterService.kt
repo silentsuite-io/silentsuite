@@ -36,6 +36,7 @@ internal fun contactsParentFailureCategory(category: SyncStatusStore.FailureCate
         SyncStatusStore.FailureCategory.PERMISSION,
         SyncStatusStore.FailureCategory.NETWORK,
         SyncStatusStore.FailureCategory.AUTHENTICATION,
+        SyncStatusStore.FailureCategory.INTERRUPTED,
         SyncStatusStore.FailureCategory.STORAGE -> category
         else -> SyncStatusStore.FailureCategory.PARENT_REFRESH
     }

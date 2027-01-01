@@ -64,6 +64,7 @@ internal fun cancelledIfInterrupted(
 ): SyncManager.ProviderOutcome = try {
     sync()
 } catch (_: InterruptedException) {
+    SystemSyncPolicy.markInterrupted()
     onInterrupted()
     SyncManager.ProviderOutcome.CANCELLED
 }
@@ -374,7 +375,7 @@ constructor(protected val context: Context, protected val account: Account, prot
         } catch (_: StaleSyncRunException) {
             return ProviderOutcome.CANCELLED
         } catch (e: InterruptedException) {
-            // Restart sync if interrupted
+            SystemSyncPolicy.markInterrupted()
             syncResult.fullSyncRequested = true
             return ProviderOutcome.CANCELLED
         } catch (_: RustSyncException) {
