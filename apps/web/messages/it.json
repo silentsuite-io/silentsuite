@@ -3173,7 +3173,7 @@
   },
   "ChangeEmail": {
     "devices": "I telefoni e il Bridge per computer già connessi continuano a sincronizzare. Mostrano ancora la vecchia email. Prima di uscire da un dispositivo per usare lì la nuova email, aprilo e verifica che tutto sia sincronizzato: uscendo dall’app Android si rimuove la copia locale di calendari, contatti e attività, e il Bridge per computer conserva le modifiche non sincronizzate solo nel vecchio account.",
-    "receipts": "Le ricevute della carta inviate dal fornitore di pagamento potrebbero arrivare ancora al vecchio indirizzo.",
+    "receipts": "Poco dopo la modifica, riceverai le ricevute dei pagamenti con carta al nuovo indirizzo.",
     "sent": "Controlla la nuova casella di posta e apri il link per completare la modifica.",
     "unknown": "Se quell’indirizzo può ricevere email, un link di conferma è in arrivo. Aprilo per completare la modifica.",
     "rejected": "Non siamo riusciti a recapitare email a quell’indirizzo. Controllalo e riprova.",
@@ -3220,7 +3220,7 @@
     "platforms": "Piattaforme supportate",
     "now": "Disponibile ora",
     "planned": "App nativa prevista",
-    "ios": "iOS non è ancora supportato; funzioni e tempi dell’app non sono stati decisi.",
+    "ios": "Puoi usare l’app web su iPhone e iPad. Non si sincronizza con le app Calendario, Contatti e Promemoria di Apple.",
     "desktop": "Cerchi l’integrazione con il computer? <link>Vedi Impostazioni → Bridge per computer</link>."
   },
   "DeleteAccount": {

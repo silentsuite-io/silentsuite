@@ -22,7 +22,7 @@ The hosted server at `server.silentsuite.io` (or your self-hosted URL) speaks th
 
 ## On the Roadmap
 
-- **[iOS](./ios.md):** Planned. iOS is not supported yet.
+- A [native iOS app](./ios.md) is planned. You can [install the web app on iPhone or iPad](./web.md#install-on-iphone-or-ipad) today.
 
 <span id="compatible-third-party-apps"></span>
 <span id="via-the-dav-bridge"></span>

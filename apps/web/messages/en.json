@@ -3173,7 +3173,7 @@
   },
   "ChangeEmail": {
     "devices": "Phones and the desktop Bridge that are signed in keep syncing. They keep showing your old email. Before you sign out on a device to use the new email there, open it and make sure everything has synced: signing out of the Android app removes its local copy of your calendars, contacts and tasks, and the desktop Bridge keeps unsynced changes only under the old account.",
-    "receipts": "Card receipts from the payment provider may still go to your old address.",
+    "receipts": "Card receipts go to your new address soon after the change.",
     "sent": "Check your new inbox and open the link there to finish the change.",
     "unknown": "If that address can receive email, a confirmation link is on its way. Open it to finish the change.",
     "rejected": "We could not deliver email to that address. Check it and try again.",
@@ -3220,7 +3220,7 @@
     "platforms": "Supported platforms",
     "now": "Available now",
     "planned": "Native app planned",
-    "ios": "iOS isn't supported yet, and the app's scope and timing haven't been decided.",
+    "ios": "Use the web app on iPhone and iPad. It doesn’t sync with Apple Calendar, Contacts or Reminders.",
     "desktop": "Looking for desktop integration? <link>See Settings → Desktop bridge</link>."
   },
   "DeleteAccount": {

@@ -284,7 +284,7 @@ test('channel buttons use theme-appropriate high-contrast focus indicators', () 
   assert.match(themeCss, /\.dark \.android-channel-button\[href\]:focus-visible\s*\{[^}]*outline-color:\s*var\(--vp-c-brand-1\)/s)
 })
 
-test('current docs and Settings expose iOS only as unsupported roadmap work', () => {
+test('docs and Settings distinguish iPhone web access from native sync', () => {
   assert.match(hostedIos, /## Planned/)
   assert.match(hostedIos, /scope and timing haven't been decided/)
   assert.match(hostedIos, /does not support iOS native sync yet/)
@@ -292,7 +292,8 @@ test('current docs and Settings expose iOS only as unsupported roadmap work', ()
   assert.ok(settingsMobile.includes("t('planned')"))
   assert.ok(settingsMobile.includes("t('ios')"))
   assert.equal(MobilePage.planned, 'Native app planned')
-  assert.equal(MobilePage.ios, "iOS isn't supported yet, and the app's scope and timing haven't been decided.")
+  for (const guide of [appsIndex, hostedGuideIndex]) assert.match(guide, /web\.md#install-on-iphone-or-ipad/)
+  assert.match(MobilePage.ios, /web app on iPhone and iPad/)
   const mobileCopy = Object.values(MobilePage).join('\n')
   assert.doesNotMatch(mobileCopy, /coming soon/i)
   assert.doesNotMatch(settingsMobile, /coming soon/i)

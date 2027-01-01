@@ -3173,7 +3173,7 @@
   },
   "ChangeEmail": {
     "devices": "Angemeldete Telefone und die Desktop-Bridge synchronisieren weiter. Sie zeigen weiterhin deine alte E-Mail-Adresse. Bevor du dich auf einem Gerät abmeldest, um dort die neue Adresse zu nutzen, öffne es und prüfe, ob alles synchronisiert ist: Beim Abmelden löscht die Android-App ihre lokale Kopie deiner Kalender, Kontakte und Aufgaben, und die Desktop-Bridge behält nicht synchronisierte Änderungen nur unter dem alten Konto.",
-    "receipts": "Kartenbelege des Zahlungsanbieters gehen vielleicht weiter an deine alte Adresse.",
+    "receipts": "Kurz nach der Änderung gehen Kartenbelege an deine neue Adresse.",
     "sent": "Sieh in deinem neuen Postfach nach und öffne dort den Link, um die Änderung abzuschließen.",
     "unknown": "Wenn diese Adresse E-Mails empfangen kann, ist ein Bestätigungslink unterwegs. Öffne ihn, um die Änderung abzuschließen.",
     "rejected": "An diese Adresse konnten wir keine E-Mail zustellen. Prüfe sie und versuche es erneut.",
@@ -3220,7 +3220,7 @@
     "platforms": "Unterstützte Plattformen",
     "now": "Jetzt verfügbar",
     "planned": "Native App geplant",
-    "ios": "iOS wird noch nicht unterstützt. Umfang und Zeitpunkt der App stehen noch nicht fest.",
+    "ios": "Auf dem iPhone und iPad kannst du die Web-App nutzen. Sie synchronisiert keine Daten mit den Apple-Apps Kalender, Kontakte und Erinnerungen.",
     "desktop": "Du möchtest SilentSuite am Computer einbinden? <link>Siehe Einstellungen → Desktop-Bridge</link>."
   },
   "DeleteAccount": {
