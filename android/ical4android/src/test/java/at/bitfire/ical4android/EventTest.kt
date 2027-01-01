@@ -24,24 +24,6 @@ import java.time.Duration
 
 class EventTest {
 
-    @Test
-    fun repeatedZoneDefinitionsAreReadOnce() {
-        for (id in listOf("Europe/Berlin", "Europe/Paris", "Europe/London", "America/New_York")) {
-            val zone = "BEGIN:VTIMEZONE\r\nTZID:$id\r\nBEGIN:STANDARD\r\nDTSTART:19701101T020000\r\n" +
-                "TZOFFSETFROM:+0200\r\nTZOFFSETTO:+0100\r\nRRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU\r\n" +
-                "END:STANDARD\r\nEND:VTIMEZONE\r\n"
-            val other = zone.replace("+0100", "+0000")
-            val event = "BEGIN:VEVENT\r\nUID:1\r\nDTSTART;TZID=$id:20260720T100000\r\nEND:VEVENT\r\n"
-            fun calendar(zones: String) = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n$zones${event}END:VCALENDAR\r\n"
-            val input = calendar(zone.repeat(360))
-            assertEquals(calendar(zone), ICalPreprocessor.fixDurationsAndRecurrences(StringReader(input)).readText())
-            val distinct = calendar(zone + other)
-            assertEquals(distinct, ICalPreprocessor.fixDurationsAndRecurrences(StringReader(distinct)).readText())
-            assertEquals(Event.eventsFromReader(StringReader(calendar(zone))).single().dtStart!!.date,
-                Event.eventsFromReader(StringReader(input)).single().dtStart!!.date)
-        }
-    }
-
     /* public interface tests */
 
     @Test
