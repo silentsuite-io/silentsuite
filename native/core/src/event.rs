@@ -1154,6 +1154,8 @@ mod tests {
         let start = wall_time_to_instant(&host, date);
         let end = wall_time_to_instant(&host, date + DAY_MS);
         for lines in [
+            "DTSTART;VALUE=DATE:20260906",
+            "DTSTART;VALUE=DATE:20260906\nDURATION:P1D",
             "DTSTART;VALUE=DATE:20260906\nDTEND;VALUE=DATE:20260907",
             "DTSTART;VALUE=DATE:20260830\nDTEND;VALUE=DATE:20260831\nRRULE:FREQ=WEEKLY",
         ] {
@@ -1162,6 +1164,21 @@ mod tests {
             assert_eq!(shown.len(), 1);
             assert_eq!(shown[0].end, end);
         }
+    }
+
+    #[test]
+    fn a_timed_override_keeps_its_hour_when_inheriting_days() {
+        let host = TimeZone::get("America/Santiago").unwrap();
+        let event = series(
+            "DTSTART;VALUE=DATE:20260830\nDURATION:P1D\nRRULE:FREQ=WEEKLY",
+            "RECURRENCE-ID;VALUE=DATE:20260906\nDTSTART:20260906T120000",
+        );
+        let noon = civil_at(2026, 8, 6).unwrap() + 12 * 3_600_000;
+        let start = wall_time_to_instant(&host, noon);
+        let end = wall_time_to_instant(&host, noon + DAY_MS);
+        let shown = event.shown_in(&(start..end), &host);
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].end, end);
     }
 
     #[test]

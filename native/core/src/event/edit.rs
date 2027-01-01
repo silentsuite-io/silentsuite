@@ -1848,6 +1848,18 @@ mod tests {
         }
 
         let mixed = item(&format!("{DAILY}\n{dates}"));
+        let renamed = change_all(&mixed, 1, |draft| draft.title = "Renamed".to_owned());
+        assert!(renamed.contains(dates));
+        let changed = change(&mixed, 1, EditScope::AllOccurrences, |draft| {
+            draft.repeat = RepeatRule::Every {
+                frequency: RepeatFrequency::Weekly,
+                interval: 1,
+                weekdays: vec![],
+                ends: RepeatEnd::Forever,
+            };
+        });
+        assert!(matches!(changed, Err(CoreError::Unsupported { .. })));
+
         let (series, _) = separate_one(&mixed, 1);
         assert!(series.contains(dates));
     }
