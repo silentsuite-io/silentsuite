@@ -1572,3 +1572,10 @@ div:has(> [data-opening-agenda]) > header .workspace-status { visibility: hidden
 .calendar-dot-today {
   background-color: color-mix(in srgb, currentColor 18%, white);
 }
+
+/* The note's save line explains offline editing. Keep its full live description available
+   to assistive technology. Only collapse a plain queue count, never warnings or actions. */
+main:has([data-note-offline][aria-expanded="false"]) [data-note-offline-details],
+div:has(> main [data-note-offline]) > div:has(> [data-pending-count-only]:only-child) {
+  @apply sr-only;
+}
