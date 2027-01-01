@@ -5,6 +5,8 @@ import android.Manifest
 import android.accounts.Account
 import android.accounts.AccountManager
 import android.content.ComponentName
+import android.content.ContentProviderClient
+import android.content.SyncResult
 import android.content.ContentResolver
 import android.content.ContentValues
 import android.content.Intent
@@ -57,9 +59,43 @@ class SystemSyncPolicyRuntimeTest {
     private val generation = "system-sync-generation"
 
     @Test fun setupPersistsThreeIndependentModesBeforeConfiguringAuthorities() {
+        interruptedCalendarKeepsLastSuccess()
         mixedSetupModes()
         calendarEnabledAfterAppOnlySetup()
         providerGrantsAfterAppOnlySetup()
+    }
+
+    private fun interruptedCalendarKeepsLastSuccess() = withAccount { account ->
+        val store = SyncStatusStore(context)
+        val calendar = SyncStatusStore.Service.CALENDAR
+        val last = System.currentTimeMillis() - 60_000
+        assertTrue(store.recordSuccess(account, calendar, last))
+        val adapter = object : SyncAdapterService.SyncAdapter(context) {
+            override val outcomeService = calendar
+            override fun onPerformSyncDo(account: Account, extras: Bundle, authority: String,
+                                         provider: ContentProviderClient, syncResult: SyncResult): Completion {
+                if (extras.getBoolean("beforeDownload")) throw InterruptedException()
+                // The manager can consume the interrupt before returning through the provider boundary.
+                cancelledIfInterrupted({ syncResult.fullSyncRequested = true }) { throw InterruptedException() }
+                return Completion.SKIPPED
+            }
+        }
+        checkNotNull(context.contentResolver.acquireContentProviderClient(CalendarContract.AUTHORITY)).use { provider ->
+            for (early in listOf(false, true)) {
+                val result = SyncResult()
+                val extras = Bundle().apply {
+                    putBoolean(SystemSyncPolicy.EXTRA_USER_REQUEST, true)
+                    putBoolean("beforeDownload", early)
+                }
+                adapter.onPerformSync(account, extras, CalendarContract.AUTHORITY, provider, result)
+                assertTrue("interruption needs another sync", result.fullSyncRequested)
+                val status = store.status(account, calendar)
+                assertNull(status.activeAttemptId)
+                assertEquals(last, status.lastSuccessAt)
+                assertEquals(SyncStatusStore.FailureCategory.INTERRUPTED, status.lastFailureCategory)
+                assertEquals(SyncStatusStore.TerminalResult.FAILURE, status.lastTerminalResult)
+            }
+        }
     }
 
     private fun calendarEnabledAfterAppOnlySetup() = withAccount { account ->

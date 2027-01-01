@@ -402,6 +402,28 @@ class ProviderBoundaryPolicyTest {
     private fun target(store: SyncStatusStore, main: Account, attemptId: String, child: Account) =
         requireNotNull(contactsChildTarget(store.identity(main), attemptId, store.childIdentity(child)))
 
+    @Test fun `interrupted address book closes its generation after the other book finishes`() {
+        val main = Account("main", "main-type")
+        val first = Account("one", "child-type")
+        val second = Account("two", "child-type")
+        val storage = MemoryStorage()
+        val store = boundaryStore(storage, main, first, second)
+        val service = SyncStatusStore.Service.CONTACTS
+        val interrupted = SyncStatusStore.FailureCategory.INTERRUPTED
+        assertTrue(store.beginAttempt(main, service, "download", 1, null))
+        assertEquals(SyncStatusStore.ContactsStart.Started("download"),
+            attachContactsChildrenAtAdapterBoundary(store, main, "download", setOf(first, second), 2))
+        assertEquals(SyncStatusStore.MutationResult.RECORDED, recordContactsChildAtAdapterBoundary(store,
+            target(store, main, "download", first), SyncStatusStore.ChildResult.FAILURE, interrupted, 3))
+        val resumed = boundaryStore(storage, main, first, second)
+        assertEquals("download", resumed.status(main, service).activeAttemptId)
+        assertEquals(SyncStatusStore.MutationResult.RECORDED, recordContactsChildAtAdapterBoundary(resumed,
+            target(resumed, main, "download", second), SyncStatusStore.ChildResult.SUCCESS, timestamp = 4))
+        assertEquals(null, resumed.status(main, service).activeAttemptId)
+        assertEquals(interrupted, resumed.status(main, service).lastFailureCategory)
+        assertEquals(interrupted, contactsParentFailureCategory(interrupted, parentIncomplete = false))
+    }
+
     @Test fun `contacts parent keeps explainable causes and collapses the rest`() {
         SyncStatusStore.FailureCategory.values().forEach { category ->
             val expected = when (category) {
