@@ -1837,8 +1837,10 @@ describe('useCalendarStore moves a repeating event to another day', () => {
 
   it.each([
     ['FREQ=DAILY;COUNT=7', '06-02', '06-04', ['06-01', '06-02', '06-03', '06-04', '06-05', '06-06']],
+    ['FREQ=DAILY;COUNT=7', '06-02', '06-06', ['06-01', '06-02', '06-03', '06-04', '06-05', '06-06']],
+    ['FREQ=WEEKLY;BYDAY=MO;COUNT=6', '06-08', '06-29', ['06-01', '06-08', '06-15', '06-22', '06-29']],
     ['FREQ=WEEKLY;BYDAY=MO,WE;COUNT=7', '06-08', '06-15', ['06-01', '06-03', '06-08', '06-10', '06-15', '06-17']],
-  ] as const)('keeps dates unique after splitting %s back onto a removed date', async (rule, target, cut, expected) => {
+  ] as const)('keeps dates unique after splitting %s back onto removed date %s from %s', async (rule, target, cut, expected) => {
     const date = (day: string) => new Date(`2026-${day}T09:00:00Z`)
     const master = series(rule, { startDate: date('06-01'), exceptions: [date(target)] })
     useCalendarStore.setState({ events: [master] })

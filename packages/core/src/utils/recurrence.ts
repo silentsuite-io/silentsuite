@@ -479,8 +479,20 @@ export function moveRecurrence(
   // A split can start on a free date and then overlap dates still in the old series.
   // EXDATE consumes a COUNT slot, so keep the last occurrence by extending the count.
   if (!several && own.length > 0 && own.length < dates.size) {
-    extra = [...live].filter((day) => day >= first).map((day) => day * DAY_MS + newTime).filter((at) => elsewhere.has(at));
-    if (count !== undefined && Number.isFinite(count)) parts = withPart(parts, 'COUNT', String(count + extra.length));
+    if (count !== undefined && Number.isFinite(count)) {
+      // A replacement can itself land on a kept date. Each kept date can consume at
+      // most one slot, so expand once and stop as soon as the count is satisfied.
+      const candidates = datesOf(withPart(endless, 'COUNT', String(count + elsewhere.size)), first, first, through);
+      for (const [index, day] of candidates.entries()) {
+        if (index >= count + extra.length) break;
+        if (dates.has(day) && !live.has(day)) continue; // Already removed by the moved series.
+        const at = day * DAY_MS + newTime;
+        if (elsewhere.has(at)) extra.push(at);
+      }
+      parts = withPart(parts, 'COUNT', String(count + extra.length));
+    } else {
+      extra = [...live].filter((day) => day >= first).map((day) => day * DAY_MS + newTime).filter((at) => elsewhere.has(at));
+    }
   }
   if (several) {
     // A finite series can also gain dates inside the range, e.g. moving the 31st to the 28th.
