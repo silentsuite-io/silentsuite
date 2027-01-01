@@ -222,6 +222,11 @@ describe('Free with ten owned notes', () => {
     expect(option(/Personal/)).toHaveTextContent('10-note limit reached')
     expect(main()).toHaveAttribute('title', '10-note limit reached')
     expect(main()).toHaveAccessibleDescription('in Personal 10-note limit reached')
+    expect(screen.getByText('in Personal')).toHaveAttribute('translate', 'no')
+    expect(screen.getAllByText('10-note limit reached')).toHaveLength(2)
+    for (const limit of screen.getAllByText('10-note limit reached')) {
+      expect(limit.closest('[translate]')?.getAttribute('translate')).not.toBe('no')
+    }
 
     fireEvent.change(field(), { target: { value: '' } })
     key(field(), 'ArrowDown')

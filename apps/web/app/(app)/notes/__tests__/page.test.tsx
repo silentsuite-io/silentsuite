@@ -1626,6 +1626,16 @@ describe('NotesPage', () => {
     const headerNewNote = () => screen.getAllByRole('button', { name: 'New note' }).find((button) => !button.closest('.md\\:hidden'))!
     const phoneNewNote = () => screen.getAllByRole('button', { name: 'New note' }).find((button) => button.closest('.md\\:hidden'))!
 
+    it('keeps focus when the closed notebook chooser becomes the phone add button', () => {
+      const resize = resizable(false, true)
+      open(true)
+      resize(false)
+      const chooser = screen.getAllByRole('button', { name: /Choose the notebook for a new note/ }).at(-1)!
+      act(() => chooser.focus())
+      resize(true)
+      expect(phoneNewNote()).toHaveFocus()
+    })
+
     it('keeps focus on New note across the phone breakpoint within one pane', () => {
       const resize = resizable(false, true)
       open(true)
@@ -2745,6 +2755,16 @@ describe('NotesPage', () => {
 
       fireEvent.click(button)
       expect(storeMock.noteState.createNote).not.toHaveBeenCalled()
+    })
+
+    it('keeps the connection hint when the offline copy is turned off while disconnected', () => {
+      loaded([], [{ ...NOTEBOOK, accessLevel: 0, offlineCreate: true }])
+      storeMock.etebaseState.offlineCopy = {}
+      const view = renderWithIntl(<NotesPage />)
+      storeMock.etebaseState.offlineCopy = null
+      view.rerender(<NotesPage />)
+      expect(screen.getByRole('button', { name: 'New note' })).toBeDisabled()
+      expect(screen.getByText(OFFLINE_EMPTY)).toBeInTheDocument()
     })
 
     it('offers no New note action in the empty list', () => {

@@ -247,8 +247,8 @@ const MAX_HELD_RECORD_TRIES = 3
 const heldRecordWrites = new Map<string, Promise<HeldTextDurability>>()
 // Held text records replay held as read-only while the note's closing save ran, taken in once it ends.
 const readOnlyAfterClosingSave = new Map<string, { ref: HeldNoteRecordRef; accountEpoch: number }>()
-// Take-ins of records replay held as read-only, while they run.
-const readOnlyTakeIns = new Set<Promise<void>>()
+// Reads of records held during replay, including conflicts and read-only refusals.
+const heldRecordTakeIns = new Set<Promise<void>>()
 // List rows for reopened held text, used when the note list loads without the note.
 const reopenedHeldRows = new Map<string, { row: StoredNote; accountEpoch: number }>()
 
@@ -1265,7 +1265,7 @@ function recheckOnReturn(): void {
     if (returnCheck.signsOver) returnCheck.again = true
     return
   }
-  const running = heldRecordWrites.size > 0 || readOnlyTakeIns.size > 0 || Boolean(heldTextReopen?.running)
+  const running = heldRecordWrites.size > 0 || heldRecordTakeIns.size > 0 || Boolean(heldTextReopen?.running)
   if (!running && ![...heldNoteRecords.values()].some((record) => record.stored !== null)) return
   const check = { signsOver: false, again: false }
   returnCheck = check
@@ -1284,7 +1284,7 @@ type HeldRecordBelief = NonNullable<ReturnType<typeof heldNoteRecords.get>>
  * before the removal, so the records are read once more after it ends.
  */
 async function recheckHeldRecords(): Promise<void> {
-  const running = [...heldRecordWrites.values(), ...(heldTextReopen?.running ? [heldTextReopen.running] : []), ...readOnlyTakeIns]
+  const running = [...heldRecordWrites.values(), ...(heldTextReopen?.running ? [heldTextReopen.running] : []), ...heldRecordTakeIns]
   await readHeldRecordsAgain()
   if (running.length === 0) return
   await Promise.allSettled(running)
@@ -2156,6 +2156,18 @@ function heldNoteRow(id: string, notebookId: string, draft: { title: string; con
  * Another record, a record of another note, or one that moved on changes nothing.
  */
 export async function heldNoteRecordReadOnly(id: string, ref: { id: string; rev?: number }, options: { tellOtherTabs?: boolean } = {}): Promise<void> {
+  return takeInHeldNoteRecord(id, ref, 'read-only', options.tellOtherTabs)
+}
+
+// A clean Notes page can show a replay conflict immediately. Leave the offline edit in
+// its original format for a pending save or a page which has yet to open its records.
+export function heldNoteRecordChanged(id: string, ref: { id: string; rev: number }): Promise<void> {
+  if (heldTextReopen?.accountEpoch !== getAccountEpoch() || !heldTextReopen.done
+    || hasUnsavedNoteText(id) || closingNoteSaves.has(id)) return Promise.resolve()
+  return takeInHeldNoteRecord(id, ref, 'unproved')
+}
+
+async function takeInHeldNoteRecord(id: string, ref: { id: string; rev?: number }, refusal: 'read-only' | 'unproved', tellOtherTabs = false): Promise<void> {
   const notesAccess = captureAndroidNotesAccess('notes')
   if (!notesAccess()) return
   const accountEpoch = getAccountEpoch()
@@ -2172,18 +2184,19 @@ export async function heldNoteRecordReadOnly(id: string, ref: { id: string; rev?
       // Read after the record: the held record itself is not custody; a queue that cannot be read counts as other custody.
       const outstanding = await hasOutstandingNoteCustody(id)
       if (!isCurrentAccountEpoch(accountEpoch) || !notesAccess()) return
-      if (record.reason === 'base-changed' && (getHeldNoteRecord(id)?.ref.id !== ref.id || getHeldNoteDraft(id)?.failed !== 'unproved')) return
-      adoptReopenedHeldNotes([record], accountEpoch, 'read-only', { noOtherCustody: !outstanding })
+      if (refusal === 'unproved' && record.reason !== 'base-changed') return
+      if (refusal === 'read-only' && record.reason === 'base-changed' && (getHeldNoteRecord(id)?.ref.id !== ref.id || getHeldNoteDraft(id)?.failed !== 'unproved')) return
+      adoptReopenedHeldNotes([record], accountEpoch, refusal, { noOtherCustody: !outstanding })
     } finally {
       // The replaying tab tells the others, whatever it took itself: each decides by its own page.
-      if (options.tellOtherTabs && isCurrentAccountEpoch(accountEpoch)) postHeldRecordReadOnly(id, ref.id)
+      if (tellOtherTabs && isCurrentAccountEpoch(accountEpoch)) postHeldRecordReadOnly(id, ref.id)
     }
   })()
-  readOnlyTakeIns.add(takeIn)
+  heldRecordTakeIns.add(takeIn)
   try {
     await takeIn
   } finally {
-    readOnlyTakeIns.delete(takeIn)
+    heldRecordTakeIns.delete(takeIn)
   }
 }
 

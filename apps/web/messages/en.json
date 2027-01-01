@@ -324,7 +324,7 @@
   "NowFree": {
     "title": "SilentSuite is now free",
     "keep": "Keep using SilentSuite on the Free plan. No card and no time limit.",
-    "limits": "Free includes one calendar, one task list, one address book, one notebook with up to 10 notes, one collection shared with you and limited storage. Your extra collections and notes stay readable. Other collections shared with you and your encrypted shares with others pause. You can still sync desktop apps through Bridge.",
+    "limits": "Free includes one calendar, one task list, one address book, one notebook with up to 10 notes, one collection shared with you and limited storage. Your extra collections and notes stay readable. Other collections shared with you pause. Your encrypted shares and external shares also pause. You can still sync desktop apps through Bridge.",
     "trial": "Your trial stays active until it ends.",
     "continue": "Continue on Free",
     "switching": "Switching…",

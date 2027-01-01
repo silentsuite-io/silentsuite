@@ -1,14 +1,14 @@
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 import { IDBFactory } from 'fake-indexeddb'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 
 const alarm = { id: '11111111-1111-4111-8111-111111111111', triggerAt: Date.now() }
 
-function worker() {
+function worker(scope = new EventTarget(), timer: (callback: () => void, delay: number) => void = () => {}) {
   const indexedDB = new IDBFactory()
-  const self = new EventTarget()
-  runInNewContext(readFileSync('public/notification-worker.js', 'utf8'), { self, indexedDB, setInterval: () => {} })
+  const self = scope
+  runInNewContext(readFileSync('public/notification-worker.js', 'utf8'), { self, indexedDB, Date, setTimeout: timer, setInterval: () => {} })
   return {
     message(data: object) {
       return new Promise<void>(resolve => {
@@ -45,4 +45,32 @@ it('preserves a newer snooze when the page confirms the original reminder late',
   await message({ type: 'SCHEDULE_ALARMS_V2', alarms: [{ ...alarm, snoozeUntil, fired: true }] })
   await message({ type: 'MARK_ALARM_FIRED', alarmId: alarm.id })
   expect((await read()).snoozeUntil).toBe(snoozeUntil)
+})
+
+it('backs up a five-minute snooze in the open page and delivers only once when both wake', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  try {
+    const postMessage = vi.fn()
+    const showNotification = vi.fn()
+    const scope = Object.assign(new EventTarget(), {
+      clients: { matchAll: async () => [{ postMessage }] },
+      registration: { getNotifications: async () => [], showNotification },
+    })
+    const timer = vi.fn()
+    const { message } = worker(scope, timer)
+    await message({ type: 'SCHEDULE_ALARMS_V2', alarms: [alarm] })
+    const until = Date.now() + 300000
+    const done = new Promise<void>(resolve => {
+      scope.dispatchEvent(Object.assign(new Event('notificationclick'), {
+        action: 'snooze-5', notification: { close() {}, data: { alarmId: alarm.id } }, waitUntil: resolve,
+      }))
+    })
+    await vi.waitFor(() => expect(timer).toHaveBeenCalledOnce())
+    expect(postMessage).toHaveBeenCalledWith({ type: 'ALARM_SNOOZED', alarmId: alarm.id, snoozeUntil: until })
+    vi.setSystemTime(until)
+    const page = message({ type: 'CHECK_ALARMS' })
+    timer.mock.calls[0]![0]()
+    await Promise.all([page, done])
+    expect(showNotification).toHaveBeenCalledOnce()
+  } finally { vi.useRealTimers() }
 })

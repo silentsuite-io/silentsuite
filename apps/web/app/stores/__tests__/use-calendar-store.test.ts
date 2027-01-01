@@ -1836,6 +1836,22 @@ describe('useCalendarStore moves a repeating event to another day', () => {
   })
 
   it.each([
+    ['FREQ=DAILY;COUNT=7', '06-02', '06-04', ['06-01', '06-02', '06-03', '06-04', '06-05', '06-06']],
+    ['FREQ=DAILY;COUNT=7', '06-02', '06-06', ['06-01', '06-02', '06-03', '06-04', '06-05', '06-06']],
+    ['FREQ=WEEKLY;BYDAY=MO;COUNT=6', '06-08', '06-29', ['06-01', '06-08', '06-15', '06-22', '06-29']],
+    ['FREQ=WEEKLY;BYDAY=MO,WE;COUNT=7', '06-08', '06-15', ['06-01', '06-03', '06-08', '06-10', '06-15', '06-17']],
+  ] as const)('keeps dates unique after splitting %s back onto removed date %s from %s', async (rule, target, cut, expected) => {
+    const date = (day: string) => new Date(`2026-${day}T09:00:00Z`)
+    const master = series(rule, { startDate: date('06-01'), exceptions: [date(target)] })
+    useCalendarStore.setState({ events: [master] })
+    await useCalendarStore.getState().updateRecurringEvent(master.id, {
+      startDate: date(target), endDate: new Date(+date(target) + HOUR / 2),
+    }, 'this_and_future', date(cut))
+    const reloaded = useCalendarStore.getState().events.map(event => deserializeCalendarEvent(serializeCalendarEvent(event)))
+    expect(starts(reloaded)).toEqual(at9(...expected))
+  })
+
+  it.each([
     ['cancelled there', ['DTSTART;TZID=Europe/Berlin:20260608T100000', 'STATUS:CANCELLED'], ['06-08']],
     ['moved away from there', ['DTSTART;TZID=Europe/Berlin:20260607T100000'], ['06-07', '06-08']],
     ['only renamed there', ['DTSTART;TZID=Europe/Berlin:20260608T100000', 'SUMMARY:Renamed'], ['06-08']],

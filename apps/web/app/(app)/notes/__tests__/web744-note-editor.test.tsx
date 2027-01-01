@@ -2496,7 +2496,7 @@ describe('#744 the rendered note editor saves only through its captured base', (
       expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}:held base-changed`])
       expect(await serverText(account, collection, item.uid)).toBe(PEER_BODY)
       expect(titleBox().value).toBe(QUEUED_TITLE)
-      expect(label()).toBe('')
+      expect(label()).toBe('Not saved')
     })
 
     it('says nothing when the note is opened again after its queued edit was discarded', async () => {

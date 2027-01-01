@@ -3,7 +3,7 @@ import { createElement } from 'react'
 import { screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { getAdmittedDesktopSession, useAuthStore } from '../use-auth-store'
+import { getAdmittedDesktopSession, useAuthStore, watchSignedOutElsewhere } from '../use-auth-store'
 import { markDesktopAdmission, readDesktopAdmission } from '@/app/lib/desktop-auth'
 import { BILLING_API_URL, ETEBASE_SERVER_URL } from '@/app/lib/config'
 import { getSessionScope, setSessionScope, tabScopedStateStorage, writeTabSession } from '@/app/lib/session-scope'
@@ -1498,7 +1498,7 @@ describe('useAuthStore', () => {
     })
 
 
-    it('restoreSession accepts a session-cookie refresh in a new tab when another active tab is present', async () => {
+    it.each(['restoreSession', 'refreshSession'] as const)('%s follows logout in a new tab before sync opens', async (method) => {
       secureStore['etebase_session'] = 'fake-session-data'
       sessionStorage.setItem('silentsuite-hosted-tab-id', 'tab-current')
       localStorage.setItem('silentsuite-hosted-validation-active-tabs', JSON.stringify({
@@ -1510,13 +1510,23 @@ describe('useAuthStore', () => {
         json: async () => ({ id: 'u1', email: 'x@y.com', planId: 'free', isAdmin: false, rememberDevice: false }),
       } as Response)
 
-      await useAuthStore.getState().restoreSession()
+      await useAuthStore.getState()[method]()
 
       const state = useAuthStore.getState()
       expect(state.isAuthenticated).toBe(true)
       expect(state.user).toMatchObject({ id: 'u1', rememberDevice: false })
       expect(secureStore['etebase_session']).toBe('fake-session-data')
       expect(fetch).toHaveBeenCalledTimes(1)
+
+      const unwatch = watchSignedOutElsewhere()
+      try {
+        const newValue = writeLogoutGeneration()
+        window.dispatchEvent(new StorageEvent('storage', { key: LOGOUT_GENERATION_KEY, newValue }))
+        expect(useAuthStore.getState().isAuthenticated).toBe(false)
+        expect(useAuthStore.getState().user).toBeNull()
+      } finally {
+        unwatch()
+      }
     })
 
     it('completeSignup sets onboardedAt to null for fresh accounts', () => {

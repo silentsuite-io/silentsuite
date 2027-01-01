@@ -377,7 +377,7 @@ export function NotebookPicker({ id, sheet, heading, notebooks, atLimitFor, defa
               <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: notebook.color }} aria-hidden="true" />
               <span className="min-w-0 flex-1 break-words">
                 {notebook.name}
-                {atLimitFor(notebook.id) && <span className="block text-xs">{t('noteLimitReached')}</span>}
+                {atLimitFor(notebook.id) && <span translate="yes" className="block text-xs">{t('noteLimitReached')}</span>}
               </span>
               {notebook.id === defaultId && (
                 <>

@@ -385,7 +385,9 @@ function useFocusAcrossRemount<T extends HTMLElement>(
   useLayoutEffect(() => { hadFocus.current = false })
   return useCallback((node: T | null) => {
     if (node === null) {
-      hadFocus.current = !!current.current?.contains(document.activeElement)
+      // Both parts of New note collapse into the same phone button.
+      const group = buttonRef && current.current?.closest('[role="group"]')
+      hadFocus.current = !!(group || current.current)?.contains(document.activeElement)
       current.current = null
       return
     }
@@ -1858,7 +1860,8 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
   // The last place left when the control that held focus is gone or turned off.
   const focusHeading = useCallback(() => headingRef.current?.focus(), [])
   // Offline is all that keeps New note off: the empty states then say so instead of inviting a note.
-  const createNeedsConnection = needsConnection && canWrite && newNoteTarget !== undefined
+  const createNeedsConnection = needsConnection && canWrite &&
+    (newNoteTarget !== undefined || visibleNotebooks.some(book => book.offlineCreate))
   // The picker offers every shown writable notebook, plus the note's own so it always shows.
   const pickerNotebooks = useMemo(
     () => orderedNotebooks.filter((notebook) => notebook.id === selectedNote?.notebookId || (notebook.visible && canWriteNotebook(notebook))),

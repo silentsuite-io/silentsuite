@@ -54,7 +54,7 @@ describe('AgendaView upcoming mode', () => {
     renderWithIntl(
       <AgendaView
         mode="upcoming"
-        currentDate={new Date('2026-06-01T12:00:00Z')}
+        currentDate={new Date(2026, 5, 1, 12)}
         calendars={calendars}
         events={[
           makeEvent('today', 'Today event', new Date('2026-06-01T13:00:00Z'), new Date('2026-06-01T14:00:00Z')),
@@ -80,7 +80,7 @@ describe('AgendaView upcoming mode', () => {
       new Date(Date.UTC(2026, 5, 1 + index, 10)),
     ))
 
-    renderWithIntl(<AgendaView mode="upcoming" currentDate={new Date('2026-06-01T12:00:00Z')} events={events} />)
+    renderWithIntl(<AgendaView mode="upcoming" currentDate={new Date(2026, 5, 1, 12)} events={events} />)
 
     expect(screen.getByText('Event 0')).toBeInTheDocument()
     expect(screen.getByText('Event 5')).toBeInTheDocument()
@@ -91,7 +91,7 @@ describe('AgendaView upcoming mode', () => {
     renderWithIntl(
       <AgendaView
         mode="upcoming"
-        currentDate={new Date('2026-06-01T12:00:00Z')}
+        currentDate={new Date(2026, 5, 1, 12)}
         calendars={calendars}
         events={[
           makeEvent('work-event', 'Work planning', new Date('2026-06-01T13:00:00Z'), new Date('2026-06-01T14:00:00Z'), {
@@ -110,7 +110,7 @@ describe('AgendaView upcoming mode', () => {
     renderWithIntl(
       <AgendaView
         mode="upcoming"
-        currentDate={new Date('2026-06-02T12:00:00Z')}
+        currentDate={new Date(2026, 5, 2, 12)}
         onEventClick={onEventClick}
         events={[
           makeEvent('daily-standup', 'Daily standup', new Date('2026-06-01T09:00:00Z'), new Date('2026-06-01T09:30:00Z'), {
@@ -133,7 +133,7 @@ describe('AgendaView upcoming mode', () => {
     renderWithIntl(
       <AgendaView
         mode="upcoming"
-        currentDate={new Date('2026-12-01T06:00:00Z')}
+        currentDate={new Date(2026, 11, 1, 12)}
         events={[
           makeEvent('berlin', 'Berlin sync', new Date('2026-12-01T08:00:00Z'), new Date('2026-12-01T08:30:00Z'), {
             timezone: 'Europe/Berlin',
@@ -197,7 +197,7 @@ describe('AgendaView upcoming dates in different browser and calendar zones', ()
     renderWithIntl(
       <AgendaView
         mode="upcoming"
-        currentDate={new Date('2026-12-06T12:00:00Z')}
+        currentDate={new Date(2026, 11, 6, 12)}
         events={[makeEvent('meeting', 'Team meeting', new Date(start), new Date(Date.parse(start) + 3600000))]}
       />,
     )
@@ -250,7 +250,7 @@ describe('AgendaView upcoming dates in different browser and calendar zones', ()
 describe('AgendaView empty state', () => {
   it('points writers at the + button', () => {
     auth.canWrite = true
-    renderWithIntl(<AgendaView currentDate={new Date('2026-06-01T12:00:00Z')} events={[]} />)
+    renderWithIntl(<AgendaView currentDate={new Date(2026, 5, 1, 12)} events={[]} />)
 
     expect(screen.getByText('No events today')).toBeInTheDocument()
     expect(screen.getByText(/Tap the \+ button/)).toBeInTheDocument()
@@ -258,7 +258,7 @@ describe('AgendaView empty state', () => {
 
   it('drops the + button hint while the account is read-only', () => {
     auth.canWrite = false
-    renderWithIntl(<AgendaView currentDate={new Date('2026-06-01T12:00:00Z')} events={[]} />)
+    renderWithIntl(<AgendaView currentDate={new Date(2026, 5, 1, 12)} events={[]} />)
 
     expect(screen.getByText('No events today')).toBeInTheDocument()
     expect(screen.getByText('Your schedule is clear.')).toBeInTheDocument()
@@ -309,7 +309,7 @@ describe('AgendaView public holidays', () => {
         new Date(Date.UTC(2026, 9, 1 + index, 9)),
         new Date(Date.UTC(2026, 9, 1 + index, 10)),
       ))
-      renderWithIntl(<AgendaView mode="upcoming" currentDate={new Date('2026-10-01T12:00:00Z')} events={events} />)
+      renderWithIntl(<AgendaView mode="upcoming" currentDate={new Date(2026, 9, 1, 12)} events={events} />)
       // German Unity Day 3 October joins the list, all six user events stay,
       // and the holiday is not a button that would open an editor.
       expect(await screen.findByText('German Unity Day')).toBeInTheDocument()
@@ -327,7 +327,7 @@ describe('AgendaView public holidays', () => {
   it('shows the next holidays alone when there are no user events', async () => {
     prefs.holidayCountry = 'DE'
     try {
-      renderWithIntl(<AgendaView mode="upcoming" currentDate={new Date('2026-10-01T12:00:00Z')} events={[]} />)
+      renderWithIntl(<AgendaView mode="upcoming" currentDate={new Date(2026, 9, 1, 12)} events={[]} />)
       expect(await screen.findByText('German Unity Day')).toBeInTheDocument()
       expect(screen.getByText('Christmas Day')).toBeInTheDocument()
     } finally {

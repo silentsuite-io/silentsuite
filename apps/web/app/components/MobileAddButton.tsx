@@ -36,7 +36,7 @@ export const MobileAddButton = forwardRef<HTMLButtonElement, Props>(function Mob
       style={covered ? { visibility: 'hidden' } : undefined}
       aria-label={label}
       onClick={(e) => { clearQueuedAdd(); haptic('tap'); onClick?.(e) }}
-      className={`fixed bottom-[calc(1rem+var(--android-bottom,env(safe-area-inset-bottom)))] right-4 z-30 flex h-14 w-14 items-center justify-center rounded-full bg-emerald-700 text-white shadow-lg transition-colors hover:bg-emerald-800 active:bg-emerald-900 disabled:opacity-50 md:hidden ${className}`}
+      className={`fixed bottom-[calc(1rem+var(--android-bottom,env(safe-area-inset-bottom)))] right-4 z-30 flex h-14 w-14 items-center justify-center rounded-full focus-visible:rounded-full bg-emerald-700 text-white shadow-lg transition-colors hover:bg-emerald-800 active:bg-emerald-900 disabled:opacity-50 md:hidden ${className}`}
     >
       <Plus aria-hidden="true" className="h-6 w-6" />
     </button>
