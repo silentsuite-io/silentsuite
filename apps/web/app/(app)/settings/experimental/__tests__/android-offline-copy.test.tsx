@@ -28,6 +28,7 @@ const identity = { id: 21, username: 'sdk-principal', loginVersion: 4 }
 const account = { user: { username: identity.username }, serverUrl: ETEBASE_SERVER_URL, authToken: 'synthetic' }
 const owner = 'test-owner'
 let binding: string | undefined
+let phonePalette: string | undefined
 const start = () => renderWithIntl(<AndroidHomePolicy><OfflineCopySetting /></AndroidHomePolicy>)
 
 beforeEach(async () => {
@@ -49,7 +50,7 @@ beforeEach(async () => {
     postMessage(raw: string) {
       const { id, operation } = JSON.parse(raw)
       expect(operation).toBe('readPresentation')
-      const result = { calendar: true, tasks: false, contacts: false, notesEditor: 'native', offlineBinding: binding }
+      const result = { calendar: true, tasks: false, contacts: false, notesEditor: 'native', offlineBinding: binding, phonePalette }
       queueMicrotask(() => port.dispatchEvent(new MessageEvent('message', {
         data: JSON.stringify({ version: 1, id, ok: true, result }),
       })))
@@ -63,6 +64,23 @@ afterEach(async () => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
   await secureClear()
+})
+
+it('refreshes the phone accent when Android returns to the foreground', async () => {
+  const root = document.documentElement
+  const shade = () => root.style.getPropertyValue('--phone-accent-600')
+  try {
+    phonePalette = '6355ac'.repeat(11)
+    await act(async () => { start() })
+    const initial = shade()
+    expect(initial).not.toBe('')
+    phonePalette = 'b07140'.repeat(11)
+    await act(async () => { window.dispatchEvent(new Event('focus')) })
+    expect(shade()).not.toBe(initial)
+  } finally {
+    phonePalette = undefined
+    root.removeAttribute('style')
+  }
 })
 
 it('admits provider connections only for the bound account without a system calendar opt-in', async () => {

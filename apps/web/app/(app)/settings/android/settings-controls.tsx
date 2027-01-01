@@ -1,5 +1,6 @@
 'use client'
 
+import { AppearanceSetting } from '../experimental/appearance-setting'
 import { useSyncStore } from '@/app/stores/use-sync-store'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
 import { haptic } from '@/app/lib/haptics'
@@ -862,6 +863,7 @@ export function AndroidSettingsControls({ topic, plan }: {
         {rows()}
       </fieldset>
       {topic === 'sync' && <OfflineCopySetting />}
+      {appearance && <AppearanceSetting android />}
       {topic === 'appearance' && (
         <Group>
           <ChoiceRow label={languageLabel} value={device?.appLanguage ?? undefined} placeholder={placeholder}

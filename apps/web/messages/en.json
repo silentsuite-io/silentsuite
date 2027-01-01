@@ -1335,7 +1335,8 @@
           "blue": "Blue",
           "violet": "Violet",
           "pink": "Pink",
-          "graphite": "Graphite"
+          "graphite": "Graphite",
+          "phone": "Like my phone"
         },
         "saveError": "Could not save this setting. Check that browser storage is available and try again."
       }

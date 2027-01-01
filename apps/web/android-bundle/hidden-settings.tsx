@@ -6,7 +6,6 @@ export function LanguageSetting() { return null }
 export function SharingTabs() { return null }
 export function ExternalSharingPublisher() { return null }
 export function ExternalSharingPage() { return null }
-export function AppearanceSetting() { return null }
 export function BirthdaysSetting() { return null }
 export default function NoteImport() { return null }
 export function NoteContactLinks(_props: { noteId: string; disabled: boolean }) { return null }
