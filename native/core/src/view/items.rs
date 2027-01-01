@@ -114,6 +114,8 @@ impl View {
                 revision: one.item.revision.clone(),
                 book_id: one.collection_id.to_owned(),
                 name: contact.name().to_owned(),
+                given: draft.given.clone(),
+                family: draft.family.clone(),
                 company: draft.company.clone(),
                 email: first(&draft.emails).unwrap_or_default(),
                 phone: first(&draft.phones).unwrap_or_default(),

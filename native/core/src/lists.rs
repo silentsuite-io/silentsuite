@@ -122,6 +122,34 @@ impl Search {
     }
 }
 
+/// As in contact-avatar.ts, prefixes and local display order don't change the initials.
+#[uniffi::export]
+pub fn contact_avatar_style(name: String, given: String, family: String) -> AvatarStyle {
+    const COLORS: [&str; 8] = [
+        "#047857", "#1D4ED8", "#7E22CE", "#BE185D", "#B45309", "#0E7490", "#BE123C", "#4338CA",
+    ];
+    let mut initials = String::new();
+    for part in [&given, &family] {
+        initials.extend(part.trim().chars().next());
+    }
+    if initials.is_empty() {
+        let mut words = name.split_whitespace();
+        initials.extend(words.next().and_then(|word| word.chars().next()));
+        initials.extend(words.next_back().and_then(|word| word.chars().next()));
+    }
+    if initials.is_empty() {
+        initials.push('?');
+    }
+    // Only the shift truncates to a signed 32-bit value in JavaScript.
+    let hash = name.encode_utf16().fold(0_i64, |hash, unit| {
+        i64::from(unit) + i64::from((hash as i32) << 5) - hash
+    });
+    AvatarStyle {
+        initials: initials.to_uppercase(),
+        background: COLORS[hash.unsigned_abs() as usize % COLORS.len()].to_owned(),
+    }
+}
+
 /// Family name, given name, shown name. A contact without a family name is found under its given
 /// name, or else under its shown name.
 pub(crate) fn contact_key(contact: &ContactDraft) -> [String; 3] {
@@ -180,6 +208,26 @@ impl ListEdit {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn avatars_match_the_web() {
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Example {
+            display_name: String,
+            given: String,
+            family: String,
+            initials: String,
+            color: String,
+        }
+        let data = include_str!("../../../packages/core/fixtures/contact-avatars.json");
+        let examples: Vec<Example> = serde_json::from_str(data).unwrap();
+        for row in examples {
+            let style = contact_avatar_style(row.display_name, row.given, row.family);
+            assert_eq!(style.initials, row.initials);
+            assert_eq!(style.background, row.color);
+        }
+    }
 
     const TODAY: CivilDate = CivilDate {
         year: 2026,

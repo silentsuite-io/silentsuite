@@ -881,6 +881,9 @@ fn contacts_are_found_and_changed() {
     assert_eq!(names("ENGINES"), ["Ada Lovelace"]);
     assert_eq!(names("friends"), ["Ada Lovelace"]);
     assert_eq!(names("23125 103"), ["Zoë Müller"]);
+    let grace = app.contacts("Grace").remove(0);
+    assert_eq!(grace.given, "Grace");
+    assert_eq!(grace.family, "Hopper");
     let fixed: Vec<ContactEntry> = app.contacts("");
     let fixed = fixed.iter().filter(|contact| !contact.can_write);
     let fixed: Vec<&str> = fixed.map(|contact| contact.name.as_str()).collect();

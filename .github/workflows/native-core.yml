@@ -19,6 +19,8 @@ on:
       - tests/fixtures/external-caldav/**
       - packages/core/fixtures/desktop-import-*.json
       - packages/core/fixtures/contact-fields.json
+      - packages/core/fixtures/contact-avatars.json
+      - apps/web/app/lib/contact-avatar.ts
       - packages/core/fixtures/note-contact-link-root-v1.json
       - apps/web/app/(app)/contacts/contact-fields.ts
       - apps/web/app/(app)/contacts/__tests__/desktop-fields.test.ts
@@ -58,6 +60,8 @@ on:
       - tests/fixtures/external-caldav/**
       - packages/core/fixtures/desktop-import-*.json
       - packages/core/fixtures/contact-fields.json
+      - packages/core/fixtures/contact-avatars.json
+      - apps/web/app/lib/contact-avatar.ts
       - packages/core/fixtures/note-contact-link-root-v1.json
       - apps/web/app/(app)/contacts/contact-fields.ts
       - apps/web/app/(app)/contacts/__tests__/desktop-fields.test.ts

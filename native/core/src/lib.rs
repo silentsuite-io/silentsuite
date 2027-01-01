@@ -53,6 +53,7 @@ use futures_channel::oneshot;
 use jiff::tz::TimeZone;
 use kind::Kind;
 pub use labels::label_style;
+pub use lists::contact_avatar_style;
 use lists::ListEdit;
 pub use markdown::{note_blocks, NoteAlignment, NotePart};
 use server::Hosted;
