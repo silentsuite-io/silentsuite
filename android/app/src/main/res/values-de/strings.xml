@@ -418,6 +418,7 @@
     <string name="web_recovery_sync_more">Mehr mit Android synchronisieren</string>
     <string name="web_recovery_unsent">Nicht gesendete Änderungen bleiben auf diesem Gerät.</string>
     <string name="web_calendar_needs_hosted_account">Diese Ansichten sind nur mit einem gehosteten SilentSuite-Konto verfügbar.</string>
+    <string name="web_calendar_unreadable">SilentSuite kann die Liste der Webprofile nicht lesen. Dein Konto ist noch auf diesem Gerät. Versuche erneut, dich abzumelden. Falls das nicht klappt, schreib an support@silentsuite.io.</string>
     <string name="web_calendar_offer_changed">Diese Auswahl ist veraltet. Öffne die Einstellungen, um die aktuellen Optionen zu sehen.</string>
     <string name="web_calendar_data_title">Daten der Web-App auf diesem Gerät</string>
     <string name="web_calendar_choice_body">Auf diesem Gerät gibt es möglicherweise nicht synchronisierte Änderungen an Kalendern, Aufgaben oder Kontakten. Öffne die Web-App, um zuerst zu synchronisieren, oder lösche die zugehörigen lokalen Daten.</string>

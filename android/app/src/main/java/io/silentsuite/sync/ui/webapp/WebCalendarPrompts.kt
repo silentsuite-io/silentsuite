@@ -23,6 +23,18 @@ internal object WebCalendarPrompts {
         val calendar = WebCalendar.get()
         val choice = calendar.beginChoice(row, expected)
         if (choice == null) {
+            if (calendar.records() == null) {
+                var retry = false
+                appDialog(activity)
+                    .setMessage(R.string.web_calendar_unreadable)
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .setPositiveButton(R.string.retry) { _, _ -> retry = true }
+                    .create().showUntilDestroyed(activity) {
+                        if (retry && calendar.current(row)) endUse(activity, row, expected, onDelete, onClose)
+                        else onClose()
+                    }
+                return
+            }
             changed(activity)
             onClose()
             return
@@ -205,6 +217,7 @@ internal object WebCalendarPrompts {
     }
 
     fun changed(activity: AppCompatActivity) {
-        Toast.makeText(activity, R.string.web_calendar_offer_changed, Toast.LENGTH_LONG).show()
+        val message = if (WebCalendar.get().records() == null) R.string.web_calendar_unreadable else R.string.web_calendar_offer_changed
+        Toast.makeText(activity, message, Toast.LENGTH_LONG).show()
     }
 }

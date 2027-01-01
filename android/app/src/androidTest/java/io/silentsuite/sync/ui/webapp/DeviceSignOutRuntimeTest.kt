@@ -319,6 +319,30 @@ class DeviceSignOutRuntimeTest {
         assertTrue(signOut(row, emptySet()) is CurrentAccountSignOutState.Complete)
         assertFalse(present(row))
         assertNull(DeviceSignOut.readMarker(context))
+
+        // An interrupted removal retries a failed cache wipe on the next launch.
+        val marker = DeviceSignOut.Marker(row, DeviceSignOut.NO_PROFILE, 0)
+        val cache = io.silentsuite.sync.EtebaseLocalCache.getInstance(context, row.name)
+        val directory = cache.replicaDirectory("test", null)
+        val pending = java.io.File(directory, "pending.db")
+        fun restart() {
+            val worker = requireNotNull(DeviceSignOut.finishIfRowGone(context))
+            worker.join(15_000)
+            assertFalse(worker.isAlive)
+        }
+        try {
+            pending.writeText("pending")
+            assertTrue(directory.setWritable(false))
+            assertTrue(DeviceSignOut.writeMarker(context, marker))
+            restart()
+            assertTrue(pending.exists())
+            assertEquals(marker, DeviceSignOut.readMarker(context))
+        } finally {
+            directory.setWritable(true)
+        }
+        restart()
+        assertFalse(directory.exists())
+        assertNull(DeviceSignOut.readMarker(context))
     }
 
     @Test fun syncFirstReturnsToThePageAndReopensWithAFreshCount() {
@@ -509,6 +533,19 @@ class DeviceSignOutRuntimeTest {
         val native = signOut(nativeOnly, emptySet(), profile = DeviceSignOut.NO_PROFILE) as CurrentAccountSignOutState.Complete
         assertFalse(native.sessionsUnverified)
         assertFalse(present(nativeOnly))
+
+        // Another observer collected the outcome. Missing confirmation is not proof of logout.
+        val lost = mainRow("lost", session = "lost-session")
+        val removal = AndroidCurrentAccountSignOut(context, Account(lost.name, lost.type), lost.creationId)
+        try {
+            val result = java.util.concurrent.CompletableFuture<Boolean>()
+            removal.removeMain(lost) { result.complete(it) }
+            assertTrue(result.get(10, java.util.concurrent.TimeUnit.SECONDS))
+            assertEquals(DepartingSession.Outcome.ENDED, DepartingSession.awaitOutcome(lost))
+            assertEquals(DepartingSession.Outcome.UNVERIFIED, removal.departingOutcome(lost))
+        } finally {
+            removal.close()
+        }
         assertNull(DeviceSignOut.readMarker(context))
     }
 

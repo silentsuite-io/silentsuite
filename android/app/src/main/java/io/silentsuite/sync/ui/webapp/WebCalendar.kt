@@ -32,7 +32,7 @@ import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.setup.ExactAccountRouting
 import java.io.File
 
-internal class WebCalendar private constructor(private val context: Context) {
+internal class WebCalendar @VisibleForTesting internal constructor(private val context: Context) {
     enum class Availability {
         AVAILABLE, BUILD_DISABLED, MISSING_BUNDLE, UNSUPPORTED_WEBVIEW, HOSTED_ACCOUNT_REQUIRED, UNAVAILABLE
     }

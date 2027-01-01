@@ -12,6 +12,8 @@ evidence_names=(
   parity-m3-logging-dark.png
   parity-recovery-light.png
   parity-recovery-dark.png
+  parity-unreadable-light.png
+  parity-unreadable-dark.png
   parity-recovery-actions-light.png
   parity-recovery-actions-dark.png
 )

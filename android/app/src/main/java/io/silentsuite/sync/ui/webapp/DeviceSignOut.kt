@@ -26,7 +26,7 @@ import io.silentsuite.sync.App
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.Constants
 import io.silentsuite.sync.log.Logger
-import io.silentsuite.sync.syncadapter.AccountAuthenticatorService
+import io.silentsuite.sync.syncadapter.SyncStatusStore
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.HttpClient
 import io.silentsuite.sync.externalcaldav.UnsentDrafts
@@ -290,30 +290,44 @@ internal object DeviceSignOut {
      * A sign-out was interrupted after its row was removed: finish the cleanup only, which deletes no user change.
      * Called from App.onCreate. A same-name row of another generation is never touched.
      */
-    fun finishIfRowGone(context: Context) {
-        val marker = readMarker(context) ?: return
+    fun finishIfRowGone(context: Context): Thread? {
+        val marker = readMarker(context) ?: return null
+        val row = marker.row
         val manager = AccountManager.get(context)
         val present = runCatching {
-            manager.getAccountsByType(marker.row.type).any {
-                it.name == marker.row.name && manager.getUserData(it, AccountSettings.KEY_CREATION_ID) == marker.row.creationId
+            manager.getAccountsByType(row.type).any {
+                it.name == row.name && manager.getUserData(it, AccountSettings.KEY_CREATION_ID).let { id ->
+                    id.isNullOrBlank() || id == row.creationId
+                }
             }
-        }.getOrNull() ?: return
-        if (present) return
-        Thread {
-            // The account service does this as Android reports a removal. A kill right after the removal loses that report.
-            runCatching { AccountAuthenticatorService.cleanupAccounts(context) }
-                .onFailure { Logger.log.warning("Address books of a signed-out account remain: ${it.javaClass.name}") }
-            if (!departProfile(context, marker)) return@Thread
-            if (marker.profile != NO_PROFILE)
-                ReminderDelivery.disable(context.applicationContext, ReminderDelivery.Owner(marker.row, marker.profile))
-            val sameName = runCatching { manager.getAccountsByType(marker.row.type).any { it.name == marker.row.name } }
-                .getOrDefault(true)
-            if (!sameName) runCatching { io.silentsuite.sync.EtebaseLocalCache.clearUserCache(context, marker.row.name) }
-            runCatching { io.silentsuite.sync.ui.ActiveAccountManager.clearIfActive(context, marker.row.name, marker.row.creationId) }
-            // As the coordinator's cleanup would have: a later sign-in starts with Background refresh off.
-            runCatching { BackgroundRefresh.set(context.applicationContext, false) }
-            deleteMarker(context, marker.row)
-        }.start()
+        }.getOrNull() ?: return null
+        if (present) return null
+        return Thread {
+            runCatching {
+                if (!departProfile(context, marker)) return@Thread
+                if (marker.profile != NO_PROFILE)
+                    ReminderDelivery.disable(context.applicationContext, ReminderDelivery.Owner(row, marker.profile))
+                val account = Account(row.name, row.type)
+                val store = SyncStatusStore(context)
+                val identity = store.identity(account, row.creationId)
+                fun replaced() = account in manager.getAccountsByType(row.type)
+                // Android may have missed the removal callback. Never infer a legacy book's owner across a sign-in.
+                for (child in manager.getAccountsByType(App.addressBookAccountType)) {
+                    val book = LocalAddressBook(context, child, null)
+                    if (book.mainAccountOrNull != account) continue
+                    val owner = manager.getUserData(child, LocalAddressBook.USER_DATA_MAIN_ACCOUNT_IDENTITY)
+                    if (owner != identity.storageKey && (!owner.isNullOrBlank() || replaced())) continue
+                    book.delete()
+                    if (child in manager.getAccountsByType(child.type)) return@Thread
+                }
+                // Cache storage is name-scoped, but status and the active selection belong to the exact generation.
+                if (!replaced()) io.silentsuite.sync.EtebaseLocalCache.clearUserCache(context, row.name)
+                if (!store.clear(identity)) return@Thread
+                if (!io.silentsuite.sync.ui.ActiveAccountManager.clearIfActive(context, row.name, row.creationId)) return@Thread
+                if (!replaced() && !BackgroundRefresh.set(context.applicationContext, false)) return@Thread
+                deleteMarker(context, row)
+            }.onFailure { Logger.log.warning("Sign-out cleanup will retry at startup: ${it.javaClass.name}") }
+        }.apply { start() }
     }
 
     // Sessions (D4)

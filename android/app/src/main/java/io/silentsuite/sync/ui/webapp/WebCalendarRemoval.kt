@@ -3,6 +3,7 @@ package io.silentsuite.sync.ui.webapp
 import android.accounts.Account
 import android.content.Context
 import io.silentsuite.sync.App
+import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.NotesRemovalAllowance
 
 internal object WebCalendarRemoval {
@@ -23,7 +24,7 @@ internal object WebCalendarRemoval {
             },
             onWebVeto = {
                 NotesRemovalAllowance.process.consume(row.type, row.name)
-                calendar.ownProfile(row)?.let { WebCalendarNotice.removalRefused(context, it, row) }
+                notifyRefusal(context, row)
             },
             notesAnswer = notesAnswer,
         )
@@ -33,8 +34,13 @@ internal object WebCalendarRemoval {
         val calendar = WebCalendar.get()
         val row = calendar.row(account) ?: return true
         if (calendar.allowsRemoval(row)) return true
-        calendar.ownProfile(row)?.let { WebCalendarNotice.removalRefused(context, it, row) }
+        notifyRefusal(context, row)
         return false
+    }
+
+    private fun notifyRefusal(context: Context, row: ExactAccountIdentity) {
+        val records = WebCalendar.get().records() ?: return WebCalendarNotice.unreadable(context, row)
+        records.singleOrNull { it.owner == row && it.live }?.let { WebCalendarNotice.removalRefused(context, it, row) }
     }
 
     fun webFirst(

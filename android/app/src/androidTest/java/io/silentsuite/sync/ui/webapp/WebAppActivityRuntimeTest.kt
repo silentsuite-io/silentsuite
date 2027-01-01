@@ -769,6 +769,7 @@ class WebAppActivityRuntimeTest {
                         }
                         val theme = if (night) "dark" else "light"
                         capture.accept("parity-recovery-$theme")
+                        captureUnreadable(panel, row, theme, capture)
                         onView(withId(R.id.web_recovery_sign_out))
                             .perform(androidx.test.espresso.action.ViewActions.scrollTo())
                             .check(matches(androidx.test.espresso.matcher.ViewMatchers.isCompletelyDisplayed()))
@@ -783,6 +784,35 @@ class WebAppActivityRuntimeTest {
             }
         } finally {
             tearDown()
+        }
+    }
+
+    private fun captureUnreadable(panel: WebRecoveryActivity, row: ExactAccountIdentity, theme: String,
+                                  capture: java.util.function.Consumer<String>) {
+        // Exercise a failed read without touching the app's ledger. A successful retry must still check ownership.
+        val dir = java.io.File(context.cacheDir, "ledger-${System.nanoTime()}")
+        assertTrue(dir.mkdirs())
+        try {
+            val file = java.io.File(dir, "web_profiles")
+            file.writeText("{")
+            val calendar = WebCalendar(object : android.content.ContextWrapper(context) {
+                override fun getNoBackupFilesDir() = dir
+            })
+            assertFalse(calendar.allowsRemoval(row))
+            assertNull(calendar.records())
+            onMain { panel.revalidate(calendar.records()) }
+            onView(withId(R.id.web_recovery_detail)).check(matches(
+                androidx.test.espresso.matcher.ViewMatchers.withText(R.string.web_calendar_unreadable)))
+            capture.accept("parity-unreadable-$theme")
+            assertEquals("{", file.readText())
+            val kept = WebCalendarProfile("webapp-v2-" + "a".repeat(32), row, 1, WebCalendarProfileState.KEPT, 1)
+            WebCalendarLedgerFile(file).save(WebCalendarLedger(1, listOf(kept)))
+            assertEquals(kept, calendar.ownProfile(row))
+            assertFalse(calendar.allowsRemoval(row))
+            assertTrue(calendar.current(row))
+        } finally {
+            onMain { panel.revalidate() }
+            dir.deleteRecursively()
         }
     }
 
