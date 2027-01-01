@@ -41,6 +41,20 @@ accounts = []
 tray._get_accounts = lambda: accounts.copy()
 web.get_sync_state = lambda: "connected"
 app = tray.BridgeTray()
+original_update = app.update_state
+
+
+def observe_update(*args, **kwargs):
+    import traceback
+    try:
+        original_update(*args, **kwargs)
+        print("Updated:", app._icon.title, flush=True)
+    except Exception:
+        traceback.print_exc()
+        raise
+
+
+app.update_state = observe_update
 thread = app.run_detached()
 wait(lambda: app._state == "disconnected" and app._icon.visible)
 icon = app._icon
