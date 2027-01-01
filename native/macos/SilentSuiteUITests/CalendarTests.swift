@@ -1066,7 +1066,7 @@ final class CalendarTests: AppTestCase {
             XCTAssertFalse(name.isEnabled)
             XCTAssertFalse(app.buttons["cancel-sign-in"].isEnabled)
             app.typeKey(key, modifierFlags: [])
-            XCTAssertTrue(review.waitForExistence(timeout: 5))
+            XCTAssertTrue(review.waitForExistence(timeout: 5), "Review stayed open after \(key)")
             XCTAssertTrue(count.exists)
         }
         review.click()

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import AppKit
 import SwiftUI
 
 struct FreePlanChoices: View {
@@ -12,6 +13,8 @@ struct FreePlanChoices: View {
 
     @FocusState private var focused: Control?
     @State private var restoreFocus: Control?
+    @State private var popup = Popup()
+    private final class Popup { weak var button: NSPopUpButton? }
     @Namespace private var choices
     @Environment(\.resetFocus) private var resetFocus
 
@@ -91,6 +94,7 @@ struct FreePlanChoices: View {
             guard snapshot.id == readyID else { return }
             defer {
                 if !Task.isCancelled, restoreFocus == target {
+                    popup.button = nil
                     restoreFocus = nil
                 }
             }
@@ -98,18 +102,19 @@ struct FreePlanChoices: View {
             case .list(let id):
                 guard groups(snapshot.lists.lists).contains(where: {
                     $0.id == id && canSelect(in: $0, snapshot)
-                }) else { return }
+                }), let button = popup.button, button.isEnabled,
+                      let window = button.window, window.isKeyWindow else { return }
+                window.makeFirstResponder(button)
+                return
             case .note(let id):
                 guard snapshot.access.allowsNotes, !account.readFailed, let rows = snapshot.notes?.notes, rows.count > 10,
                       let row = rows.first(where: { $0.id == id }),
                       row.selected || rows.count(where: \.selected) < 10 else { return }
             }
-            // The popup gives up first responder when disabled. Reset the
-            // mounted scope, even when SwiftUI still reports the old focus.
             resetFocus(in: choices)
             await KeyUse.afterViewUpdate()
             guard !Task.isCancelled, snapshot.id == readyID, restoreFocus == target else { return }
-            if focused == nil { focused = target }
+            if focused != target { focused = target }
         }
     }
 
@@ -191,24 +196,15 @@ struct FreePlanChoices: View {
         let labels = names(group.rows.map(\.name), fallback: group.title)
         let selected = group.rows.firstIndex(where: \.selected)
         let placeholder = language.string("Choose a collection")
-        let selection = Binding<String?>(get: { selected.map { group.rows[$0].id } }, set: { id in
-            guard let id, group.rows.contains(where: { $0.id == id && !$0.selected }) else { return }
-            choose(.list(id), from: snapshot, control: .list(group.id))
-        })
         return VStack(alignment: .leading, spacing: 4) {
             Text(verbatim: group.title).line(.sm)
-            Picker(selection: selection) {
-                Text(verbatim: placeholder).tag(nil as String?).disabled(true)
-                ForEach(Array(group.rows.enumerated()), id: \.element.id) { index, row in
-                    Text(verbatim: labels[index]).tag(Optional(row.id))
-                        .disabled(!snapshot.access.allowsList(row.id))
-                }
-            } label: { Text(verbatim: group.title) }
-            .labelsHidden()
-            .pickerStyle(.menu)
-            .controlSize(.large)
+            FreeListPopup(ids: group.rows.map(\.id), labels: labels, placeholder: placeholder, selected: selected,
+                          enabled: group.rows.map { snapshot.access.allowsList($0.id) }) { id, sender in
+                guard group.rows.contains(where: { $0.id == id && !$0.selected }) else { return }
+                popup.button = sender
+                choose(.list(id), from: snapshot, control: .list(group.id))
+            }
             .focused($focused, equals: .list(group.id))
-            .prefersDefaultFocus(restoreFocus == .list(group.id), in: choices)
             .frame(minWidth: 0, maxWidth: .infinity, minHeight: 40)
             .contentShape(.rect)
             .overlay {
@@ -259,5 +255,55 @@ struct FreePlanChoices: View {
             }
             .frame(height: 240)
         }
+    }
+}
+
+// SwiftUI's menu picker can move focus to the first checkbox after a write.
+// Keep the actual popup so AppKit can return to it when it is enabled again.
+private struct FreeListPopup: NSViewRepresentable {
+    let ids: [String]
+    let labels: [String]
+    let placeholder: String
+    let selected: Int?
+    let enabled: [Bool]
+    let choose: @MainActor (String, NSPopUpButton) -> Void
+
+    @MainActor final class Coordinator: NSObject {
+        var action: (@MainActor (String, NSPopUpButton) -> Void)?
+
+        @objc func changed(_ sender: NSPopUpButton) {
+            guard sender.isEnabled, let id = sender.selectedItem?.representedObject as? String else { return }
+            action?(id, sender)
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSPopUpButton {
+        let button = NSPopUpButton(frame: .zero, pullsDown: false)
+        button.controlSize = .large
+        button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        button.menu?.autoenablesItems = false
+        button.target = context.coordinator
+        button.action = #selector(Coordinator.changed(_:))
+        return button
+    }
+
+    func updateNSView(_ button: NSPopUpButton, context: Context) {
+        context.coordinator.action = choose
+        let titles = [placeholder] + labels
+        if button.itemTitles != titles {
+            button.removeAllItems()
+            for title in titles {
+                button.menu?.addItem(NSMenuItem(title: title, action: nil, keyEquivalent: ""))
+            }
+        }
+        button.item(at: 0)?.isEnabled = false
+        for index in enabled.indices {
+            button.item(at: index + 1)?.representedObject = ids[index]
+            button.item(at: index + 1)?.isEnabled = enabled[index]
+        }
+        button.selectItem(at: selected.map { $0 + 1 } ?? 0)
+        button.isEnabled = context.environment.isEnabled
     }
 }

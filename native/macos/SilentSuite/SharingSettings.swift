@@ -86,6 +86,7 @@ struct SharingSettings: View {
     @State private var displayed: Request?
     @State private var receivedFor: Request?
     @State private var inbox: SharingRead<ReceivedInvitation> = .loading
+    @State private var inventoryTask: Task<Void, Never>?
     @State private var checkedGeneration: Int?
     @State private var rows: [SharingRow] = []
     @State private var failed = false
@@ -416,9 +417,17 @@ struct SharingSettings: View {
                 }, canConfirm: allowed(item.change, on: item.row))
             }
         }
-        .task(id: read) {
-            guard let read else { return }
-            await load(read)
+        // A confirmation sheet can disappear in the same update as the new
+        // inventory key. Keep the read alive across that presentation change.
+        .onChange(of: read, initial: true) { _, next in
+            inventoryTask?.cancel()
+            inventoryTask = nil
+            guard let next else { return }
+            inventoryTask = Task { await load(next) }
+        }
+        .onDisappear {
+            inventoryTask?.cancel()
+            inventoryTask = nil
         }
         .task(id: inboxRequest) { await readInbox(inboxRequest) }
         .sheet(item: $presentation.invite) { item in
