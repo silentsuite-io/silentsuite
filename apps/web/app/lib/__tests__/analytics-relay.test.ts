@@ -101,6 +101,7 @@ describe('app analytics relay', () => {
       { ...page, url: 7 }, { ...page, url: 'not a url' }, { ...page, referrer: 7 }, { ...page, referrer: '' },
       { ...page, referrer: 'https://forum.example' }, { ...page, referrer: 'http://forum.example/' },
       { ...page, referrer: 'https://dev.localhost/' }, { ...page, referrer: 'https://wiki.corp/' },
+      { ...page, referrer: 'https://files.private/' },
       { ...page, referrer: 'https://192.0.2.7/' }, { ...page, referrer: 'https://nas.local/' }, { ...page, referrer: 'https://forum.example:8443/' },
     ]) expect((await relayAnalyticsEvent(relayRequest(body), fetcher)).status).toBe(204)
     expect(fetcher).not.toHaveBeenCalled()

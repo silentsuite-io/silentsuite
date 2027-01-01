@@ -114,6 +114,8 @@ describe('placeContacts', () => {
       { addresses: [address('', 'London')] },
       { addresses: [address('Narnia', 'Berlin')] },
       { addresses: [address('FR', 'Berlin')] },
+      { addresses: [address('', 'Roma')] },
+      { addresses: [address('', 'Sydney')] },
     ]
     expect(placeContacts(contacts, countryIndex, null, lookup)).toEqual([
       { contact: 0, country: 'DE', city: null },

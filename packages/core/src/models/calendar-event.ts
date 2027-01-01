@@ -265,6 +265,8 @@ export function addICalDuration(start: Date, duration: string, allDay: boolean, 
   } else {
     const local = new Date(start);
     local.setDate(local.getDate() + nominalDays);
+    // A skipped midnight can start a date at 01:00. Its exclusive end is still a date boundary.
+    if (allDay) local.setHours(0, 0, 0, 0);
     afterDays = local.getTime();
   }
   return new Date(afterDays + ((hours * 60 + minutes) * 60 + seconds) * 1000);
@@ -454,6 +456,7 @@ function readVEvent(veventStr: string): CalendarEvent {
 export function occurrenceEnd(
   event: Pick<CalendarEvent, 'allDay' | 'timezone' | 'floating' | 'duration' | 'startDate' | 'endDate'>,
   start: Date,
+  timedOverride = false,
 ): Date {
   if (event.allDay) {
     const days = (recurrenceCivil(event.endDate, undefined, true) - recurrenceCivil(event.startDate, undefined, true)) / 86_400_000;
@@ -465,6 +468,11 @@ export function occurrenceEnd(
     // Midnight can be skipped. The first instant of a date is still a day boundary.
     if (end.getTime() !== dayStart(end).getTime()) {
       due.setHours(end.getHours(), end.getMinutes(), end.getSeconds(), end.getMilliseconds());
+    } else if (timedOverride) {
+      // Inherit calendar days from the override's clock, even when midnight was skipped.
+      const moved = new Date(start);
+      moved.setDate(moved.getDate() + days);
+      return moved;
     }
     // Expansion repeats the first day's clock even when that day began at 01:00.
     // Only a different start time represents a moved occurrence.
