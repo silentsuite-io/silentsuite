@@ -46,6 +46,21 @@ class SyncFailureHistoryTest {
     }
 
     @Test
+    fun interruptedRunCanBeReportedAndRecovered() {
+        val service = Service.CALENDAR
+        assertEquals(MutationResult.RECORDED, store.beginAttemptResult(owner, service, "running", now, null))
+        assertEquals(MutationResult.RECORDED, store.recordFailureResult(owner, service, "running", null,
+            FailureCategory.INTERRUPTED, ++now))
+        val failed = snapshot(service).failure.observation
+        assertEquals(SyncFailureHistory.Stage.RUNNING, failed.stage)
+        assertEquals(FailureCategory.INTERRUPTED, failed.reason)
+        assertNull(failed.requestStarted)
+        assertEquals(MutationResult.RECORDED, store.beginAttemptResult(owner, service, "retry", ++now, null))
+        assertEquals(MutationResult.RECORDED, store.recordSuccessResult(owner, service, "retry", null, ++now))
+        assertEquals(1, snapshot(service).rows.count { it.observation.reason == null })
+    }
+
+    @Test
     fun expiryReportsOnlyPlatformIdleObservationsAndClassifiesSchedulerEvidence() {
         val requestedAt = now - 100
         assertTrue(store.recordRequested(owner, setOf(Service.CALENDAR, Service.CONTACTS, Service.NOTES), "private-request", requestedAt))

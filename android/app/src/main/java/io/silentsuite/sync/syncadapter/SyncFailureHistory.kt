@@ -26,7 +26,8 @@ internal class SyncFailureHistory(private val storage: SyncStatusStore.Storage) 
     ) {
         fun valid(): Boolean = when (reason) {
             FailureCategory.INTERRUPTED ->
-                stage == Stage.SCHEDULED && requestStarted == Started.NO ||
+                stage == Stage.RUNNING && requestStarted == null ||
+                    stage == Stage.SCHEDULED && requestStarted == Started.NO ||
                     stage == Stage.STATUS_CHECK && requestStarted in listOf(Started.YES, Started.UNKNOWN)
             else -> stage == Stage.RUNNING && requestStarted == null
         }

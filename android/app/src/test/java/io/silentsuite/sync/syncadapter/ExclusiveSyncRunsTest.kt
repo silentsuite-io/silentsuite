@@ -102,6 +102,6 @@ class ExclusiveSyncRunsTest {
         assertTrue("adapters are created per bind, so the runs must be shared by all of them",
             source.substringAfterLast("companion object {").contains("private val exclusiveRuns = ExclusiveSyncRuns()"))
         val busy = source.substringAfter("catch (e: SyncRunBusyException)").substringBefore("} catch (")
-        assertTrue("Android repeats a postponed request", busy.contains("signalPersistenceRetry(syncResult)"))
+        assertTrue("Android repeats a postponed request", busy.contains("syncResult.stats.numIoExceptions++"))
     }
 }

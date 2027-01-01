@@ -5,9 +5,11 @@ import android.Manifest
 import android.accounts.Account
 import android.accounts.AccountManager
 import android.content.ComponentName
+import android.content.ContentProviderClient
 import android.content.ContentResolver
 import android.content.ContentValues
 import android.content.Intent
+import android.content.SyncResult
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
@@ -19,6 +21,7 @@ import android.util.Log
 import androidx.test.rule.GrantPermissionRule
 import androidx.test.platform.app.InstrumentationRegistry
 import at.bitfire.ical4android.TaskProvider
+import com.etebase.client.exceptions.TemporaryServerErrorException
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.App
 import io.silentsuite.sync.PackageChangedReceiver
@@ -57,9 +60,67 @@ class SystemSyncPolicyRuntimeTest {
     private val generation = "system-sync-generation"
 
     @Test fun setupPersistsThreeIndependentModesBeforeConfiguringAuthorities() {
+        interruptedCalendarKeepsLastSuccess()
         mixedSetupModes()
         calendarEnabledAfterAppOnlySetup()
         providerGrantsAfterAppOnlySetup()
+    }
+
+    private fun interruptedCalendarKeepsLastSuccess() = withAccount { account ->
+        val store = SyncStatusStore(context)
+        val calendar = SyncStatusStore.Service.CALENDAR
+        val last = System.currentTimeMillis() - 60_000
+        assertTrue(store.recordSuccess(account, calendar, last))
+        val adapter = object : SyncAdapterService.SyncAdapter(context) {
+            override val outcomeService = calendar
+            override fun onPerformSyncDo(account: Account, extras: Bundle, authority: String,
+                                         provider: ContentProviderClient, syncResult: SyncResult): Completion {
+                if (extras.containsKey("server")) {
+                    SystemSyncPolicy.serverRetry()!!.observe(503, extras.getString("server"), 100)
+                    throw TemporaryServerErrorException("Service unavailable")
+                }
+                if (extras.getBoolean("busy")) throw SyncRunBusyException()
+                if (extras.getBoolean("beforeDownload")) throw InterruptedException()
+                // The manager can consume the interrupt before returning through the provider boundary.
+                cancelledIfInterrupted({ syncResult.fullSyncRequested = true }) { throw InterruptedException() }
+                return Completion.SKIPPED
+            }
+        }
+        checkNotNull(context.contentResolver.acquireContentProviderClient(CalendarContract.AUTHORITY)).use { provider ->
+            val busy = SyncResult()
+            val request = Bundle().apply {
+                putBoolean(SystemSyncPolicy.EXTRA_USER_REQUEST, true)
+                putBoolean("busy", true)
+            }
+            adapter.onPerformSync(account, request, CalendarContract.AUTHORITY, provider, busy)
+            assertTrue(busy.hasSoftError())
+            assertEquals(0L, busy.delayUntil)
+            assertNull(store.status(account, calendar).activeAttemptId)
+            for ((header, previous, expected) in listOf(Triple("", 0L, 0L), Triple("60", 0L, 160L), Triple("60", 200L, 200L))) {
+                val server = SyncResult().apply { delayUntil = previous }
+                val extras = Bundle().apply {
+                    putBoolean(SystemSyncPolicy.EXTRA_USER_REQUEST, true)
+                    putString("server", header)
+                }
+                adapter.onPerformSync(account, extras, CalendarContract.AUTHORITY, provider, server)
+                assertTrue(server.hasSoftError())
+                assertEquals(expected, server.delayUntil)
+            }
+            for (early in listOf(false, true)) {
+                val result = SyncResult()
+                val extras = Bundle().apply {
+                    putBoolean(SystemSyncPolicy.EXTRA_USER_REQUEST, true)
+                    putBoolean("beforeDownload", early)
+                }
+                adapter.onPerformSync(account, extras, CalendarContract.AUTHORITY, provider, result)
+                assertTrue("interruption needs another sync", result.fullSyncRequested)
+                val status = store.status(account, calendar)
+                assertNull(status.activeAttemptId)
+                assertEquals(last, status.lastSuccessAt)
+                assertEquals(SyncStatusStore.FailureCategory.INTERRUPTED, status.lastFailureCategory)
+                assertEquals(SyncStatusStore.TerminalResult.FAILURE, status.lastTerminalResult)
+            }
+        }
     }
 
     private fun calendarEnabledAfterAppOnlySetup() = withAccount { account ->
@@ -363,6 +424,35 @@ class SystemSyncPolicyRuntimeTest {
         }
     }
 
+    private fun interruptedRetryRespectsScheduling(account: Account) {
+        val authority = CalendarContract.AUTHORITY
+        var pending = true
+        val scheduler = SystemSyncPolicy(context, isSyncPending = { _, _ -> pending })
+        val previous = requestSyncDispatchOverride
+        val requests = mutableListOf<Bundle>()
+        assertTrue(scheduler.begin(account, authority, Bundle()))
+        try {
+            requestSyncDispatchOverride = { row, target, request ->
+                assertEquals(account, row)
+                assertEquals(authority, target)
+                requests.add(request)
+            }
+            assertTrue(scheduler.retryInterrupted(Bundle()))
+            assertTrue(requests.isEmpty())
+            pending = false
+            assertTrue(scheduler.retryInterrupted(Bundle()))
+            val retry = requests.single()
+            assertEquals(SyncStatusStore(context).identity(account), syncMainIdentity(retry))
+            assertFalse(retry.getBoolean(ContentResolver.SYNC_EXTRAS_MANUAL))
+            assertFalse(retry.getBoolean(ContentResolver.SYNC_EXTRAS_IGNORE_BACKOFF))
+            assertFalse(scheduler.retryInterrupted(retry))
+            assertEquals(1, requests.size)
+        } finally {
+            requestSyncDispatchOverride = previous
+            SystemSyncPolicy.end()
+        }
+    }
+
     @Test fun calendarPauseRechecksPendingAfterCancellingOnlyRegisteredSchedules() =
         withCalendarLeaseAccounts { account, sibling ->
             val authority = CalendarContract.AUTHORITY
@@ -371,6 +461,7 @@ class SystemSyncPolicyRuntimeTest {
             ContentResolver.setSyncAutomatically(sibling, authority, true)
             ContentResolver.setMasterSyncAutomatically(true)
             try {
+                interruptedRetryRespectsScheduling(account)
                 awaitSystemSync("the two Calendar schedules to register") {
                     for (row in listOf(account, sibling)) {
                         ContentResolver.addPeriodicSync(row, authority, scheduleExtras, 3600)
