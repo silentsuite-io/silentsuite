@@ -1,5 +1,5 @@
-import { serializeCalendarEvent } from '@silentsuite/core'
-import { itemKey, type VEvent } from '@silentsuite/core/utils/ical-parser'
+import { resolveTimeZone, serializeCalendarEvent } from '@silentsuite/core'
+import { itemKey, splitCalendarItem, topLevelProperty, type VEvent } from '@silentsuite/core/utils/ical-parser'
 import { useCalendarStore, type StoredCalendarEvent } from '@/app/stores/use-calendar-store'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { serverImportSourceKeys } from '@/app/lib/google-import/reconcile'
@@ -166,6 +166,19 @@ function comparable(text: string) {
     } else if (/^(?:SUMMARY|DTSTART|DTEND|DURATION|LOCATION|DESCRIPTION|RRULE|EXDATE|RDATE|RECURRENCE-ID|STATUS|X-SILENTSUITE-TZID)[;:]/i.test(line)) {
       fields.push(line)
     }
+  }
+  // A custom clock can change even when every VEVENT line stays the same.
+  // Ignore generated definitions for known zones and repeated copies of the same block.
+  if (/^BEGIN:VTIMEZONE/im.test(text)) {
+    const zones = new Set<string>()
+    for (const block of splitCalendarItem(text)?.vtimezones ?? []) {
+      const id = topLevelProperty(block, 'TZID')?.value
+      if (id && !resolveTimeZone(id)) {
+        const rules = block.filter(line => /^(?:BEGIN|END|TZID|DTSTART|TZOFFSETFROM|TZOFFSETTO|RRULE|RDATE)[;:]/i.test(line))
+        zones.add(JSON.stringify(rules))
+      }
+    }
+    if (zones.size) return JSON.stringify([events.sort(), [...zones].sort()])
   }
   return JSON.stringify(events.sort())
 }

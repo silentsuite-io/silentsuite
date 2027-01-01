@@ -344,6 +344,28 @@ describe('C3a CalendarImport reports only acknowledged events and retries only t
     expect(account.batchCalls).toHaveLength(1)
   })
 
+  it('guided distinguishes a changed custom offset from an identical export', async () => {
+    const account = setupFree()
+    const file = (offset: string, stamp = '20260501') => new File([buildCalendarIcs([
+      'BEGIN:VTIMEZONE', 'TZID:Office', 'LAST-MODIFIED:' + stamp + 'T090000Z', 'BEGIN:STANDARD', 'DTSTART:19700101T000000',
+      'TZOFFSETFROM:+0100', 'TZOFFSETTO:' + offset, 'END:STANDARD', 'END:VTIMEZONE',
+      'BEGIN:VEVENT', 'UID:same', 'SUMMARY:Meeting', 'DTSTART;TZID=Office:20260601T090000',
+      'DTEND;TZID=Office:20260601T100000', 'END:VEVENT',
+    ])], 'meetings.ics', { type: 'text/calendar' })
+    const { container } = await dropFiles([file('+0100')], true)
+    fireEvent.click(await screen.findByRole('button', { name: /^Import 1 event?$/ }))
+    await screen.findByText(/^1 events? imported$/)
+    for (const offset of ['+0100', '+0200']) {
+      fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file(offset, '20260502')] } })
+      fireEvent.click(await screen.findByRole('button', { name: /^Import 1 event?$/ }))
+      const next = await screen.findByText('Continue')
+      expect(!!screen.queryByText(/1 matching event has different details/)).toBe(offset === '+0200')
+      fireEvent.click(next)
+      await screen.findByText(/already imported event was skipped/)
+    }
+    expect(account.batchCalls).toHaveLength(1)
+  })
+
   it('guided skips and updates a changed alarm from the same file', async () => {
     const account = setupFree()
     const { container } = await dropFiles([seriesFile('A', 15)], true)
