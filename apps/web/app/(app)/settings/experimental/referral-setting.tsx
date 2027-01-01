@@ -15,7 +15,7 @@ import { AffiliateRewards } from '../affiliate/rewards'
 export function ReferralSetting() {
   const t = useTranslations('Experiments')
   const text = useTranslations('SettingsTexts')
-  const { open } = useAffiliateAvailability()
+  const { open, invitations } = useAffiliateAvailability()
   const account = useAuthStore(s => s.user?.id)
   const epoch = getAccountEpoch()
   // Read after mount: both values come from browser storage.
@@ -28,7 +28,7 @@ export function ReferralSetting() {
     window.addEventListener('storage', read)
     return () => window.removeEventListener('storage', read)
   }, [])
-  if (enabled === null) return null
+  if (enabled === null || (!open && !invitations)) return null
 
   const toggle = () => {
     try {

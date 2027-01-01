@@ -1,7 +1,7 @@
 import { act, fireEvent, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
-import { fetchAffiliate, writeReferralExperiment } from '@/app/lib/hosted-referrals'
+import { fetchAffiliate, readReferralExperiment, writeReferralExperiment } from '@/app/lib/hosted-referrals'
 import SettingsLayout from '../../layout'
 import { ReferralSetting } from '../../experimental/referral-setting'
 import { ReferralSettings } from '../../subscription/referral-settings'
@@ -49,6 +49,30 @@ it('does not request account data when the affiliate program is closed', async (
   expect(fetcher).toHaveBeenCalledTimes(1)
   expect(fetcher).toHaveBeenCalledWith(expect.stringMatching(/\/referrals\/affiliate-availability$/),
     expect.objectContaining({ credentials: 'omit', cache: 'no-store' }))
+})
+
+it('hides both closed programs even with an earlier opt-in', async () => {
+  state.pathname = '/settings/experimental'
+  writeReferralExperiment(true)
+  fetcher.mockReset().mockImplementation(async () => Response.json({ enabled: false }))
+  renderWithIntl(<SettingsLayout><ReferralSetting /><ReferralSettings account="alice" epoch={1} /></SettingsLayout>)
+  await act(async () => {})
+  expect(screen.queryByRole('switch', { name: /Invite a friend|Affiliate/ })).toBeNull()
+  expect(fetcher).toHaveBeenCalledTimes(2)
+  expect(fetcher).toHaveBeenLastCalledWith(expect.stringMatching(/\/referrals\/availability$/), expect.anything())
+})
+
+it('keeps the invitation choice when only invitations are open', async () => {
+  state.pathname = '/settings/experimental'
+  fetcher.mockReset().mockResolvedValueOnce(Response.json({ enabled: false })).mockResolvedValueOnce(Response.json({ enabled: true }))
+  renderWithIntl(<SettingsLayout><ReferralSetting /></SettingsLayout>)
+  const toggle = await screen.findByRole('switch', { name: 'Invite a friend' })
+  expect(toggle).not.toBeChecked()
+  fireEvent.click(toggle)
+  expect(toggle).toBeChecked()
+  expect(readReferralExperiment()).toBe(true)
+  fireEvent.click(toggle)
+  expect(readReferralExperiment()).toBe(false)
 })
 
 it('keeps earlier invitation totals visible without offering old codes when Affiliate opens', async () => {

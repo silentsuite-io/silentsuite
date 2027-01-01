@@ -5,12 +5,18 @@ import { isHolidayCountry, regions, selectHolidays, tables, validRegion, type Ho
 
 type Table = Awaited<ReturnType<typeof tables[HolidayCountry]>>['default']
 
-export function usePublicHolidays() {
+export function useHolidaySelection() {
   const country = usePreferencesStore(s => s.holidayCountry)
   const region = usePreferencesStore(s => s.holidayRegion)
+  const selected = isHolidayCountry(country) && (!Object.keys(regions[country]).length || validRegion(country, region)) ? country : null
+
+  return { selected, region }
+}
+
+export function usePublicHolidays() {
+  const { selected, region } = useHolidaySelection()
   const t = useTranslations('Holidays')
   const [loaded, setLoaded] = useState<{ country: HolidayCountry, rows: Table }>()
-  const selected = isHolidayCountry(country) && (!Object.keys(regions[country]).length || validRegion(country, region)) ? country : null
 
   useEffect(() => {
     if (!selected) return

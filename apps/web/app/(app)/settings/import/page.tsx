@@ -8,7 +8,7 @@ import { PageToast } from '@/app/components/Toast'
 import { Calendar, CheckSquare, Trash2, Users } from 'lucide-react'
 import { getAccountEpoch } from '@/app/lib/account-epoch'
 import { recordImport } from '@/app/lib/onboarding-import'
-import { useNoteImport } from '@/app/components/import/NoteImportSetting'
+import { NoteImportSetting, useNoteImport } from '@/app/components/import/NoteImportSetting'
 import NoteImport from '@/app/components/import/NoteImport'
 import CalendarImport from '@/app/components/import/CalendarImport'
 import TaskImport from '@/app/components/import/TaskImport'
@@ -252,6 +252,7 @@ function ImportForm() {
         />
       </section>
 
+      <NoteImportSetting />
       {enabled && <NoteImport key={fingerprint} />}
 
       {/* Toast notifications */}

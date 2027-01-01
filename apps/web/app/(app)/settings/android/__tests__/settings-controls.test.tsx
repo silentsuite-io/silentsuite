@@ -532,6 +532,11 @@ describe('Android Settings', () => {
     expect(screen.queryByText('Bring your data')).toBeNull()
   })
 
+  it('opens the browser importer for Markdown files without forwarding the account', async () => {
+    installTransfers([])
+    expect(await screen.findByRole('link', { name: 'Import Markdown notes' })).toHaveAttribute('href', 'https://app.silentsuite.io/settings/import')
+  })
+
   it('asks for no transfer list with the web app home disabled', async () => {
     const bridge = installBirthdays(() => ({ enabled: false, blockedBy: null }))
     renderSettings('transfers')
@@ -1324,6 +1329,7 @@ describe('Android Settings', () => {
           <AndroidSettingsTopicPage />
         </NextIntlClientProvider>,
       )
+      if (hash === '#calendar') expect(screen.getByRole('switch', { name: 'Show view buttons on Calendar' })).toBeVisible()
       if (target.startsWith('/')) expect(replace).toHaveBeenCalledWith(target)
       else {
         expect(screen.getByRole('button', { name: target })).toBeInTheDocument()
