@@ -36,7 +36,7 @@ public sealed partial class MainPage
             if (request != holidayRead || !ReferenceEquals(session, owner) || IsLocked || !IsLoaded) return;
             Holidays = HolidayOptions.Read(value);
             if (SectionArea.Content is SettingsPage settings) settings.ShowHolidays();
-            if (Current is CalendarSection calendar && Holidays.Country.Length > 0) calendar.ShowItems();
+            if (Holidays.Country.Length > 0) sections[Place.Calendar].ShowItems();
         }
         catch (CoreException) { } // Leave unreadable preferences unavailable.
     }
@@ -55,7 +55,12 @@ public sealed partial class MainPage
         try
         {
             await core.SetDeviceValue(HolidayOptions.Key, next.Value);
-            if (IsLoaded && ReferenceEquals(session, owner) && !IsLocked) Holidays = next;
+            if (IsLoaded && ReferenceEquals(session, owner) && !IsLocked)
+            {
+                Holidays = next;
+                // Settings is normally current here. The calendar keeps its rendered days across visits.
+                sections[Place.Calendar].ShowItems();
+            }
         }
         catch (CoreException error)
         {
@@ -68,7 +73,6 @@ public sealed partial class MainPage
             {
                 if (SectionArea.Content is SettingsPage current) current.ShowHolidays();
             });
-            if (Current is CalendarSection calendar) calendar.ShowItems();
         }
     }
 }
