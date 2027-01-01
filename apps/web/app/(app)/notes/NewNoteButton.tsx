@@ -72,6 +72,7 @@ export function FocusReporter({ children, onUnmount }: { children: ReactNode; on
 export function NewNoteButton({ mainRef, canCreate, loading, canWrite, needsConnection, creating, target, notebooks, atLimitFor, defaultId, offlineNoticeId, onCreate, onCreateIn, onFocusLost, floating, compact = false }: NewNoteButtonProps) {
   const t = useTranslations('Notes')
   const targetId = useId()
+  const limitId = useId()
   const pickerId = useId()
   const openerRef = useRef<HTMLButtonElement>(null)
   // A create started from the list is running: a browser drops focus from the part it turns off.
@@ -82,9 +83,13 @@ export function NewNoteButton({ mainRef, canCreate, loading, canWrite, needsConn
   // A note cannot be created without a subscription, so no target is promised then.
   const limitText = canWrite && target && atLimitFor(target.id) ? t('noteLimitReached') : null
   const targetText = canWrite && target
-    ? [t('newNoteTarget', { name: target.name }), limitText].filter(Boolean).join(' ')
+    ? t('newNoteTarget', { name: target.name })
     : null
-  const describedBy = [targetText ? targetId : null, canWrite && needsConnection ? offlineNoticeId : null].filter(Boolean).join(' ') || undefined
+  const describedBy = [targetText ? targetId : null, limitText ? limitId : null, canWrite && needsConnection ? offlineNoticeId : null].filter(Boolean).join(' ') || undefined
+  const description = <>
+    {targetText && <span id={targetId} className="sr-only left-0 top-0" translate="no">{targetText}</span>}
+    {limitText && <span id={limitId} className="sr-only left-0 top-0">{limitText}</span>}
+  </>
   const offReason = !canWrite ? t('subscriptionRequired')
     : needsConnection ? t('newNoteOffline')
       : limitText ? limitText
@@ -153,7 +158,7 @@ export function NewNoteButton({ mainRef, canCreate, loading, canWrite, needsConn
           aria-describedby={describedBy}
           onClick={onCreate}
         />
-        {targetText && <span id={targetId} className="sr-only" translate="no">{targetText}</span>}
+        {description}
       </>
     )
   }
@@ -200,9 +205,7 @@ export function NewNoteButton({ mainRef, canCreate, loading, canWrite, needsConn
       </div>
       {/* The words the main part is described by; the notebook part names the target for screen readers. They sit at the
           left edge: at the right one their 1px box reaches past the header. */}
-      {targetText && (
-        <span id={targetId} className="sr-only left-0 top-0" translate="no">{targetText}</span>
-      )}
+      {description}
       {picker && showPart && (
         <NotebookPicker
           key={picker.opened}

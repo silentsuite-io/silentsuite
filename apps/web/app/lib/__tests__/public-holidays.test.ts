@@ -127,6 +127,8 @@ describe('official regional schedules', () => {
     expect(await dates('US', 'TN')).toContain('2027-12-27')
     expect(await dates('US', 'MT')).not.toContain('2026-11-03')
     expect(await dates('US', 'RI')).toContain('2026-07-06')
+    expect(await dates('US', 'RI')).toContain('2026-11-03')
+    expect(await dates('US', 'IL')).toContain('2027-12-31')
     expect(await dates('US', 'CA')).toContain('2026-07-04')
     expect(await dates('US', 'DC')).toContain('2026-04-16')
     expect(await dates('US', 'NY')).toContain('2027-11-02')

@@ -476,6 +476,12 @@ export function moveRecurrence(
     parts = withPart(parts, 'UNTIL', moveUntil(until!, (next === undefined ? wanted : next - 1) - end, untilFrom, to, zone));
   }
   let extra: number[] = [];
+  // A split can start on a free date and then overlap dates still in the old series.
+  // EXDATE consumes a COUNT slot, so keep the last occurrence by extending the count.
+  if (!several && own.length > 0 && own.length < dates.size) {
+    extra = [...live].filter((day) => day >= first).map((day) => day * DAY_MS + newTime).filter((at) => elsewhere.has(at));
+    if (count !== undefined && Number.isFinite(count)) parts = withPart(parts, 'COUNT', String(count + extra.length));
+  }
   if (several) {
     // A finite series can also gain dates inside the range, e.g. moving the 31st to the 28th.
     const lead = start + Math.max(0, days, others) + 7;

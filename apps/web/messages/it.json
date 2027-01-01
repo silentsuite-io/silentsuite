@@ -324,7 +324,7 @@
   "NowFree": {
     "title": "SilentSuite ora è gratuito",
     "keep": "Continua a usare SilentSuite con il piano Free. Senza carta e senza limiti di tempo.",
-    "limits": "Free include un calendario, un elenco di attività, una rubrica, un blocco appunti con un massimo di 10 note, una raccolta condivisa con te e spazio limitato. Le tue altre raccolte e note rimangono leggibili. Le altre raccolte condivise con te e le tue condivisioni cifrate con altri vengono sospese. Puoi continuare a sincronizzare le app desktop tramite Bridge.",
+    "limits": "Free include un calendario, un elenco di attività, una rubrica, un blocco appunti con un massimo di 10 note, una raccolta condivisa con te e spazio limitato. Le tue altre raccolte e note rimangono leggibili. Le altre raccolte condivise con te vengono sospese. Anche le tue condivisioni cifrate ed esterne vengono sospese. Puoi continuare a sincronizzare le app desktop tramite Bridge.",
     "trial": "La tua prova resta attiva fino alla scadenza.",
     "continue": "Continua con Free",
     "switching": "Passaggio in corso…",

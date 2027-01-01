@@ -1399,8 +1399,7 @@ export async function openHeldNoteRecords(only?: { id: string; rev?: number }): 
     let plaintext = opened.plaintext
     let rev = entry.rev
     if (payload.v === 1) {
-      // An offline edit replay held because the note changed elsewhere (replay keeps it an offline
-      // edit, so the same editor's next save still goes into it), or because its note or notebook
+      // An offline edit replay held because the note changed elsewhere, or its note or notebook
       // was gone before replay held such edits as note text: converted as replay converts the
       // latter (holdNoteEdit), at its revision. A record that moved on, or does not seal, is left
       // as it is.
@@ -6462,8 +6461,18 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         let rev = entry.rev
         const hold = async (reason: NonNullable<QueueEntry['held']>): Promise<never> => {
           assertOfflineQueueAccountGuard(guard, get())
-          await casStub(entry.id, rev, { held: reason }, guard)
+          const held = await casStub(entry.id, rev, { held: reason }, guard)
           assertOfflineQueueAccountGuard(guard, get())
+          if (held && reason === 'base-changed' && entry.collectionType === 'notes' && entry.itemUid && typeof rev === 'number') {
+            try {
+              const { heldNoteRecordChanged } = await import('@/app/stores/use-note-store')
+              assertOfflineQueueAccountGuard(guard, get())
+              await heldNoteRecordChanged(entry.itemUid, { id: entry.id, rev: rev + 1 })
+            } catch (err) {
+              if (err instanceof AccountBoundaryChangedError) throw err
+              logger.warn('[etebase-store] Reopening conflicting note text failed', getSafeErrorDetails(err))
+            }
+          }
           throw new ReplayNotConfirmedError(`Sealed custody held: ${reason}`)
         }
         const itemUid = entry.itemUid
@@ -6494,9 +6503,8 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         // note's text: the same body, base and prior in a v2 payload under the same binding, as
         // holdAsReadOnlyNoteText below does, so a page start reopens it as refused text that offers
         // Save as a copy and is never saved on its own. Not sealed: held as it is. Any other record is
-        // held as it is. One held because the note changed elsewhere stays an offline edit, as on
-        // main, so a later save of the same editor still goes into it; a page start converts it
-        // (openHeldNoteRecords).
+        // held as it is. If the note changed elsewhere, a clean Notes page reopens the edit
+        // immediately. Otherwise it stays an offline edit for a pending save or the next page start.
         const holdNoteEdit = async (reason: 'target-missing'): Promise<never> => {
           if (payload.kind !== 'note' || payload.v !== 1) return hold(reason)
           const text: SealedNotePayload = { v: 2, kind: 'note', body: payload.body, base: payload.base, prior: payload.prior }

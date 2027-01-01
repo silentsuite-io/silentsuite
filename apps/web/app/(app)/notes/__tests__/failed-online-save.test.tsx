@@ -459,7 +459,7 @@ describe('a note save that fails while the browser stays online', () => {
     expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}`])
   })
 
-  it('shows the newer version another device wrote and clears the label; the automatic send then holds the edit with Retry and Discard', async () => {
+  it('restores the offline draft when replay finds the newer version already listed', async () => {
     const { account, collection, item } = await openSavedNote({ withBanner: true })
     await saveFailsOnline(item, { body: TYPED_BODY })
 
@@ -478,10 +478,11 @@ describe('a note save that fails while the browser stays online', () => {
     const notice = ui().getByText(HELD_TEXT).closest('div')!.parentElement!
     expect(within(notice).getByRole('button', { name: 'Retry' })).toBeTruthy()
     expect(within(notice).getByRole('button', { name: 'Discard' })).toBeTruthy()
-    expect(shown()).toEqual({ title: BASE_TITLE, body: PEER_BODY, label: '' })
+    expect(shown()).toEqual({ title: BASE_TITLE, body: TYPED_BODY, label: 'Not saved' })
+    expect(ui().getByRole('button', { name: 'Save as a copy' })).toBeEnabled()
   })
 
-  it('keeps the typed text when the automatic send holds the edit because the note changed elsewhere after a listing of the row it was typed on, until the newer version is listed', async () => {
+  it('keeps the refused draft when the next listing brings the newer version', async () => {
     const { account, collection, item } = await openSavedNote({ withBanner: true })
     await saveFailsOnline(item, { body: TYPED_BODY })
 
@@ -504,13 +505,14 @@ describe('a note save that fails while the browser stays online', () => {
     expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}:held base-changed`])
     expect(ui().getByText(HELD_TEXT)).toBeTruthy()
     // The listing it was kept over is as old as the row it was typed on: the editor keeps the text.
-    expect(shown()).toEqual({ title: BASE_TITLE, body: TYPED_BODY, label: '' })
+    expect(shown()).toEqual({ title: BASE_TITLE, body: TYPED_BODY, label: 'Not saved' })
 
-    // The next listing reads the newer version, and the editor shows it.
+    // The list receives the newer version without replacing the draft in the editor.
     const newer = await syncNotes(collection)
     expect(newer.find((row) => row.id === item.uid)).toMatchObject({ content: PEER_BODY })
     expect(newer.find((row) => row.id === item.uid)?.revision).not.toBe(item.etag)
-    expect(shown()).toEqual({ title: BASE_TITLE, body: PEER_BODY, label: '' })
+    expect(shown()).toEqual({ title: BASE_TITLE, body: TYPED_BODY, label: 'Not saved' })
+    expect(ui().getByRole('button', { name: 'Save as a copy' })).toBeEnabled()
     expect(await serverText(account, collection, item.uid)).toBe(PEER_BODY)
   })
 

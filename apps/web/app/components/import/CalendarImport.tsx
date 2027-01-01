@@ -207,6 +207,8 @@ function ImportForm({ source, onImportComplete, heading, guided, owner, fixedId,
     return () => { mounted.current = false }
   }, [])
   const [sources, setSources] = useState<CalendarImportGroup[]>([])
+  // A sibling file can use the same event UID in its own new calendar.
+  const createdForSelection = useRef(new Set<string>())
   const [only, setOnly] = useState('')
   const choiceName = useId()
   const groups = useMemo(() => fixedId && only && sources.length > 1
@@ -268,6 +270,7 @@ function ImportForm({ source, onImportComplete, heading, guided, owner, fixedId,
 
   const handleFiles = useCallback(async (files: File[]) => {
     setError(null)
+    createdForSelection.current.clear()
     setSources([])
     setImportedCount(null)
     setTodoWarning(null)
@@ -340,6 +343,7 @@ function ImportForm({ source, onImportComplete, heading, guided, owner, fixedId,
     setProviderNotice(notes.length > 0 ? notes.join(' ') : null)
     setImportMode(loaded.length > 1 ? 'separate' : 'single')
     setOnly('')
+    createdForSelection.current.clear()
     setSources(loaded)
   }, [calendars, f])
 
@@ -369,7 +373,8 @@ function ImportForm({ source, onImportComplete, heading, guided, owner, fixedId,
         return
       }
       const destinations = new Map(calendars.filter(canWriteCollection).map(calendar => [calendar.id, calendar.name]))
-      const reconciliation = await calendarMatches(groups, single, [...destinations.keys()], report.facts)
+      const priorCalendars = [...destinations.keys()].filter(id => !createdForSelection.current.has(id))
+      const reconciliation = await calendarMatches(groups, single, priorCalendars, report.facts)
       if (!current()) return
       if (!reconciliation) {
         report.finish('not_saved')
@@ -462,6 +467,7 @@ function ImportForm({ source, onImportComplete, heading, guided, owner, fixedId,
             continue
           }
           if (!current()) return
+          createdForSelection.current.add(calendarId)
           const events = group.events
           try {
             saved += await importEvents(events.map((event) => vEventToImportEvent(event, calendarId)), report.facts, guard(calendarId))

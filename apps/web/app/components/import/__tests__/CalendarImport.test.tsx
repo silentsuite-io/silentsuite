@@ -29,13 +29,13 @@ const reportRows = () => importReports.mock.calls.map(([, service, outcome, retr
 const onImportComplete = vi.fn()
 const caveat = /may already be saved/i
 
-const ics = (name: string, summaries: string[]) => new File([[
+const ics = (name: string, summaries: string[], uidPrefix = name) => new File([[
   'BEGIN:VCALENDAR',
   'VERSION:2.0',
   `X-WR-CALNAME:${name}`,
   ...summaries.flatMap((summary, index) => [
     'BEGIN:VEVENT',
-    `UID:${name.toLowerCase()}-${index}`,
+    `UID:${uidPrefix.toLowerCase()}-${index}`,
     `SUMMARY:${summary}`,
     'DTSTART:20260601T090000Z',
     'DTEND:20260601T100000Z',
@@ -851,9 +851,9 @@ describe('C3a CalendarImport reports only acknowledged events and retries only t
     ])
   })
 
-  it('C3a-R8 events: when the second calendar cannot be created, only that file is kept and a lone retry creates only its calendar', async () => {
+  it.each(['Alpha', 'Beta'])('retries only the second calendar after creation fails (UID prefix %s)', async uidPrefix => {
     const account = installCalendarAccount({ existing: [{ uid: 'cal-work', name: 'Work' }], uploads: ['ok', 'fail'] })
-    await dropFiles([ics('Alpha', ['Alpha one', 'Alpha two']), ics('Beta', ['Beta one'])])
+    await dropFiles([ics('Alpha', ['Alpha one', 'Alpha two']), ics('Beta', ['Beta one'], uidPrefix)])
     fireEvent.click(await screen.findByRole('button', { name: 'Import into 2 calendars' }))
 
     // Alpha's calendar and events were acknowledged; Beta's events were never sent.

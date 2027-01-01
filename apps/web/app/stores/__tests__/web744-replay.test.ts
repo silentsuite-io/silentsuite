@@ -12,6 +12,7 @@ vi.mock('@/app/stores/use-label-suggestions-store', () => ({
   useLabelSuggestionsStore: { getState: () => ({ recordUsage: vi.fn() }) },
 }))
 
+import { getHeldNoteDraft, registerNoteEditor, reopenHeldNoteText, resetNoteLifecycle } from '../use-note-store'
 import { useEtebaseStore } from '../use-etebase-store'
 // Registers in-memory collection key pins for each test.
 import './web744-sdk-fixture'
@@ -181,6 +182,7 @@ describe('#744 sealed note replay checks the original editing base', () => {
   })
 
   afterEach(() => {
+    resetNoteLifecycle()
     EtebaseRequest.default = originalRequest
     if (onLineDescriptor) Object.defineProperty(globalThis.navigator, 'onLine', onLineDescriptor)
     else delete (globalThis.navigator as any).onLine
@@ -215,6 +217,40 @@ describe('#744 sealed note replay checks the original editing base', () => {
       queueGuard,
     )
   }
+
+  it('reopens the local draft on a Notes page when reconnect finds a different server edit', async () => {
+    const { account, collection, item, peerItem } = await admitOfflineEdit()
+    await reopenHeldNoteText()
+    await peerItem.setContent(PEER_BODY)
+    await account.getCollectionManager().getItemManager(collection).transaction([peerItem])
+
+    await replayQueue()
+
+    expect(getHeldNoteDraft(item.uid)).toMatchObject({
+      draft: { title: EDIT_TITLE, content: EDIT_BODY },
+      failed: 'unproved',
+    })
+    expect(await serverText(account, collection, item.uid)).toBe(PEER_BODY)
+  })
+
+  it('leaves the queued edit available for a newer unsaved edit in the same editor', async () => {
+    const { account, collection, item, peerItem, stub } = await admitOfflineEdit()
+    await reopenHeldNoteText()
+    registerNoteEditor(item.uid, {
+      periodGen: () => 1,
+      isClean: () => false,
+      chainIdle: () => true,
+      base: () => ({ title: EDIT_TITLE, content: EDIT_BODY, revision: null }),
+      flushAndWait: async () => {},
+    })
+    await peerItem.setContent(PEER_BODY)
+    await account.getCollectionManager().getItemManager(collection).transaction([peerItem])
+
+    await replayQueue()
+
+    expect(getHeldNoteDraft(item.uid)).toBeUndefined()
+    expect(await getAll(guard())).toMatchObject([{ id: stub.id, held: 'base-changed', sealed: stub.sealed }])
+  })
 
   it('#744 holds B as base-changed and sends nothing when an unseen acknowledged A replaced the base', async () => {
     const { account, collection, item, peerItem, stub } = await admitOfflineEdit()

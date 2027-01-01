@@ -316,8 +316,7 @@
       const delay = snoozeDurations[event.action]
       const snoozeUntil = Date.now() + delay
       // Persist the choice on the sealed alarm row for restarts. For 5 minutes,
-      // keep the waitUntil timer so Chromium does not sleep past it; for 10 min
-      // and 1 hour, also notify any open window so it holds a real timer.
+      // keep the worker timer too. An open page can wake a worker that stopped early.
       event.waitUntil((async () => {
         const row = await alarms('readonly', store => store.get(id)).catch(() => null)
         if (!row || generation !== cleared) return
@@ -326,6 +325,11 @@
           if (generation === cleared) store.put({ ...row, fired: true, snoozeUntil })
         }).catch(() => {})
         if (generation !== cleared) return
+        const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true }).catch(() => [])
+        if (generation !== cleared) return
+        for (const client of clients) {
+          client.postMessage?.({ type: 'ALARM_SNOOZED', alarmId: id, snoozeUntil })
+        }
         if (delay <= 300000) {
           await new Promise(resolve => {
             const timer = setTimeout(async () => {
@@ -335,11 +339,6 @@
             }, delay)
             snoozes.set(timer, resolve)
           })
-        } else {
-          const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true }).catch(() => [])
-          for (const client of clients) {
-            client.postMessage?.({ type: 'ALARM_SNOOZED', alarmId: id, snoozeUntil })
-          }
         }
       })())
     } else if (event.action === 'dismiss') {
