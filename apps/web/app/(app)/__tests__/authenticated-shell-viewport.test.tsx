@@ -71,6 +71,31 @@ it('keeps the active Android dialog field in view when the keyboard resizes the 
   expect(scroll).toHaveBeenCalledTimes(1)
 })
 
+it('keeps the scroll position on Android keyboard dismissal but reveals the field after rotation', () => {
+  platform.android = true
+  onTestFinished(() => { platform.android = false; vi.unstubAllGlobals() })
+  vi.stubGlobal('innerWidth', 640)
+  vi.stubGlobal('innerHeight', 360)
+  render(<AuthenticatedShell><div role="dialog"><input defaultValue="Meeting" /></div></AuthenticatedShell>)
+  const field = document.querySelector<HTMLInputElement>('[role="dialog"] input')!
+  const scroll = vi.fn()
+  field.scrollIntoView = scroll
+  field.focus()
+  field.setSelectionRange(2, 4)
+  vi.stubGlobal('innerHeight', 200)
+  fireEvent.resize(window)
+  expect(scroll).toHaveBeenCalledTimes(1)
+  // The title still has focus after the user scrolls down to the rest of the form.
+  vi.stubGlobal('innerHeight', 360)
+  fireEvent.resize(window)
+  expect(scroll).toHaveBeenCalledTimes(1)
+  vi.stubGlobal('innerWidth', 360)
+  vi.stubGlobal('innerHeight', 640)
+  fireEvent.resize(window)
+  expect(scroll).toHaveBeenCalledTimes(2)
+  expect([field.selectionStart, field.selectionEnd]).toEqual([2, 4])
+})
+
 it('handles Android status buttons only with a mounted shell and no open editor', () => {
   const request = (name: string) => window.dispatchEvent(new Event(name, { cancelable: true }))
   const browser = render(<AuthenticatedShell><div /></AuthenticatedShell>)
