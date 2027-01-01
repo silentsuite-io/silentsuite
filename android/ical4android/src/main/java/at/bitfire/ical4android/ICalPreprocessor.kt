@@ -92,6 +92,25 @@ object ICalPreprocessor {
     }
 
 
+    // Some imports repeat a zone hundreds of times in one event. Only collapse
+    // adjacent identical blocks. Different rules for the same TZID must stay in order.
+    private val zoneEnd = Regex("""\nEND:VTIMEZONE\r?\n""")
+
+    private fun withoutRepeatedZones(text: String): String {
+        if (!text.contains("\nEND:VTIMEZONE\r\nBEGIN:VTIMEZONE") &&
+            !text.contains("\nEND:VTIMEZONE\nBEGIN:VTIMEZONE")) return text
+        val out = StringBuilder()
+        var start = 0
+        for (marker in zoneEnd.findAll(text)) {
+            val end = marker.range.last + 1
+            val block = text.substring(start, end)
+            val zone = block.startsWith("BEGIN:VTIMEZONE\n") || block.startsWith("BEGIN:VTIMEZONE\r\n")
+            if (!zone || !out.endsWith("\n$block")) out.append(block)
+            start = end
+        }
+        return out.append(text, start, text.length).toString()
+    }
+
     // Only LF starts another logical line. A Unicode separator can be part of a description.
     private val recurrenceLine = Regex("""(?:\A|(?<=\n))(?:RRULE|EXRULE)[:;][^\r\n]*""", RegexOption.IGNORE_CASE)
     private val ruleParts = setOf("FREQ", "COUNT", "UNTIL", "INTERVAL", "BYSECOND", "BYMINUTE", "BYHOUR",
@@ -134,7 +153,7 @@ object ICalPreprocessor {
      * @return Reader that reads the fixed iCalendar (for instance `TRIGGER:-P9DT15H`)
      */
     fun fixDurationsAndRecurrences(reader: Reader): Reader {
-        val original = reader.readText()
+        val original = withoutRepeatedZones(reader.readText())
         val unfolded = original.replace(FOLD_REGEXP, "")
         val rules = unfolded.replace(recurrenceLine) { fixRecurrence(it.value) }
         if (!WEEK_DURATION_REGEXP.containsMatchIn(rules))

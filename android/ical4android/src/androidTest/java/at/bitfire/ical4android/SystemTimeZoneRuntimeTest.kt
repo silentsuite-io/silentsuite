@@ -72,6 +72,12 @@ class SystemTimeZoneRuntimeTest {
 
     @Test
     fun patchedIcal4jClassesAreLoaded() {
+        val zone = "BEGIN:VTIMEZONE\r\nTZID:Europe/Berlin\r\nBEGIN:STANDARD\r\nDTSTART:19701101T020000\r\n" +
+            "TZOFFSETFROM:+0200\r\nTZOFFSETTO:+0100\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\n"
+        val repeated = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n" + zone.repeat(360) +
+            "BEGIN:VEVENT\r\nUID:1\r\nDTSTART;TZID=Europe/Berlin:20260720T100000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+        val calendar = ICalendar.fromReader(StringReader(repeated))
+        assertEquals(1, calendar.getComponents<VTimeZone>("VTIMEZONE").size)
         assertEquals("system-zone-rules-1",
             net.fortuna.ical4j.model.TimeZone::class.java.getField("SILENTSUITE_PATCH").get(null))
     }
