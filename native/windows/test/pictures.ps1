@@ -322,14 +322,14 @@ function Take-CalendarNames {
 function Take-Holidays {
     Wait-For 'holiday preference' { (Find-Id 'HolidayCountry').Current.IsEnabled } | Out-Null
     (Wait-Id 'HolidayCountry').SetFocus()
-    Select-Item 'HolidayCountry' 'Germany'
+    Choose-Preference 'HolidayCountry' 'Public holidays' '{HOME}{DOWN 9}' 'Germany'
     Wait-For 'holiday region' { (Find-Id 'HolidayRegion').Current.IsEnabled } | Out-Null
-    Select-Item 'HolidayRegion' 'Berlin'
+    Choose-Preference 'HolidayRegion' 'State or region' '{HOME}{DOWN 3}' 'Berlin'
     Wait-For 'holiday region loaded' { (Find-Id 'HolidayInfo').Current.Name -like '2026*2028*' } | Out-Null
     (Wait-Id 'HolidayHighlight').SetFocus()
     Assert (-not (Test-On 'HolidayHighlight')) 'no initial holiday highlight'
     Take 'settings-holidays'
-    Select-Item 'HolidayCountry' 'None'
+    Choose-Preference 'HolidayCountry' 'Public holidays' '{HOME}' 'None'
     Wait-For 'country reset' { -not (Find-Id 'HolidayRegion') } | Out-Null
 }
 

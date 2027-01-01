@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using SilentSuite.Core;
 
@@ -46,7 +47,11 @@ public sealed partial class MainPage
             session is not SessionState.SignedIn || SectionArea.Content is not SettingsPage settings) return;
         var owner = session;
         SavingHolidays = true;
-        settings.ShowHolidays();
+        // Let the picker finish committing the selection before changing its enabled state.
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (SavingHolidays && ReferenceEquals(SectionArea.Content, settings)) settings.ShowHolidays();
+        });
         try
         {
             await core.SetDeviceValue(HolidayOptions.Key, next.Value);
@@ -59,7 +64,10 @@ public sealed partial class MainPage
         finally
         {
             SavingHolidays = false;
-            if (SectionArea.Content is SettingsPage current) current.ShowHolidays();
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (SectionArea.Content is SettingsPage current) current.ShowHolidays();
+            });
             if (Current is CalendarSection calendar) calendar.ShowItems();
         }
     }
@@ -77,16 +85,24 @@ public sealed partial class SettingsPage
         var options = page.Holidays;
         HolidayCountry.IsEnabled = HolidayRegion.IsEnabled = HolidayHighlight.IsEnabled =
             options is not null && !page.IsLocked && !page.SavingHolidays;
-        if (shownHolidayOptions is { } shown && shown.Options == options && shown.Language == language) return;
+        if (page.SavingHolidays) return;
+        var previous = shownHolidayOptions;
         shownHolidayOptions = (options, language);
         fillingHolidays = true;
         try
         {
             var choice = options ?? new HolidayOptions("", "", false);
-            var countries = SilentsuiteCoreMethods.HolidayPlaces(language, null);
             var regions = SilentsuiteCoreMethods.HolidayPlaces(language, choice.Country);
-            Fill(HolidayCountry, "Public holidays", "None", countries.OrderBy(c => c.Name), choice.Country);
-            Fill(HolidayRegion, "State or region", "Choose a region", regions, choice.Region);
+            // Never replace the collection that owns a live menu item.
+            if (previous?.Language != language)
+            {
+                var countries = SilentsuiteCoreMethods.HolidayPlaces(language, null);
+                Fill(HolidayCountry, "Public holidays", "None", countries.OrderBy(c => c.Name));
+            }
+            if (previous?.Language != language || previous?.Options?.Country != choice.Country)
+                Fill(HolidayRegion, "State or region", "Choose a region", regions);
+            Select(HolidayCountry, choice.Country);
+            Select(HolidayRegion, choice.Region);
             HolidayRegion.Visibility = regions.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
             HolidayHighlight.Content = page.Translate("Highlight public holidays");
             HolidayHighlight.IsChecked = choice.Highlight;
@@ -98,12 +114,18 @@ public sealed partial class SettingsPage
         }
         finally { fillingHolidays = false; }
 
-        void Fill(ComboBox box, string label, string empty, IEnumerable<HolidayPlace> places, string code)
+        void Fill(ComboBox box, string label, string empty, IEnumerable<HolidayPlace> places)
         {
             box.Header = page.Translate(label);
+            AutomationProperties.SetName(box, page.Translate(label));
             box.Items.Clear();
             box.Items.Add(new ComboBoxItem { Content = page.Translate(empty), Tag = "" });
             foreach (var p in places) box.Items.Add(new ComboBoxItem { Content = p.Name, Tag = p.Code });
+        }
+
+        static void Select(ComboBox box, string code)
+        {
+            if (box.SelectedItem is ComboBoxItem { Tag: string selectedCode } && selectedCode == code) return;
             box.SelectedItem = box.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == code) ?? box.Items[0];
         }
     }

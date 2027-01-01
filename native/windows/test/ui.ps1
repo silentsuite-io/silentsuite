@@ -232,9 +232,9 @@ try {
         Open-Preferences 'Experimental'
         Wait-For 'holiday settings loaded' { (Find-Id 'HolidayCountry').Current.IsEnabled } | Out-Null
         Assert (-not (Test-On 'HolidayHighlight')) 'highlight starts off'
-        Select-Item 'HolidayCountry' 'Germany'
+        Choose-Preference 'HolidayCountry' 'Public holidays' '{HOME}{DOWN 9}' 'Germany'
         Wait-Name 'Choose a state or region to show holidays.' | Out-Null
-        Select-Item 'HolidayRegion' 'Berlin'
+        Choose-Preference 'HolidayRegion' 'State or region' '{HOME}{DOWN 3}' 'Berlin'
         Wait-For 'regional dates' { (Find-Id 'HolidayInfo').Current.Name -like '2026*2028*' } | Out-Null
         Choose-Page 'Calendar'
         $holiday = Wait-Event 'Christmas Day'
@@ -247,7 +247,7 @@ try {
         Open-Preferences 'Experimental'
         Switch-To 'HolidayHighlight' $true
         Wait-For 'highlight saved' { (Find-Id 'HolidayCountry').Current.IsEnabled } | Out-Null
-        Select-Item 'HolidayCountry' 'None'
+        Choose-Preference 'HolidayCountry' 'Public holidays' '{HOME}' 'None'
         Wait-For 'region reset' { -not (Find-Id 'HolidayRegion') } | Out-Null
         Choose-Page 'Calendar'
         Wait-Event 'Stand-up' | Out-Null
