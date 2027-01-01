@@ -177,9 +177,14 @@ class TasksSyncManager(
         // delete local Task, if it exists
         if (localTask != null) {
             Logger.log.info("Updating local task resource")
-            val guards = if (discardsLocalChanges()) emptyList() else localTask.downloadGuards()
-            localTask.eTag = item.etag
-            localTask.update(newData, guards)
+            if (discardsLocalChanges()) {
+                localTask.eTag = item.etag
+                localTask.restoreReadOnly(newData)
+            } else {
+                val guards = localTask.downloadGuards()
+                localTask.eTag = item.etag
+                localTask.update(newData, guards)
+            }
             syncResult.stats.numUpdates++
         } else {
             Logger.log.info("Adding local task resource")

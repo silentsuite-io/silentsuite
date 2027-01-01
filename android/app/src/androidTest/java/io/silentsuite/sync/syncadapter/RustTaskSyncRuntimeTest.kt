@@ -315,6 +315,7 @@ class RustTaskSyncRuntimeTest {
             assertTrue(repaired.rows.none { it.deleted })
             assertTrue(repaired.sent.isEmpty())
             assertTrue(repaired.rows.none { it.pending })
+            assertTrue(side.sync().sent.isEmpty())
         }
     }
 

@@ -29,6 +29,7 @@ class LocalTask : AndroidTask, LocalResource<Task> {
     }
 
     private var saveAsDirty = false // When true, the resource will be saved as dirty
+    private var deleted = false
     private var pending = false // Whether the row had a change to upload when it was read
 
     override var fileName: String? = null
@@ -61,6 +62,7 @@ class LocalTask : AndroidTask, LocalResource<Task> {
         id = values.getAsLong(TaskContract.Tasks._ID)
         fileName = values.getAsString(TaskContract.Tasks._SYNC_ID)
         eTag = values.getAsString(COLUMN_ETAG)
+        deleted = (values.getAsInteger(Tasks._DELETED) ?: 0) != 0
         pending = isPendingUpload((values.getAsInteger(Tasks._DIRTY) ?: 0) != 0, values.getAsString(COLUMN_UPLOAD))
     }
 
@@ -167,9 +169,22 @@ class LocalTask : AndroidTask, LocalResource<Task> {
      * Puts a live copy in the place of this deleted row. OpenTasks and Tasks.org refuse any change of _DELETED.
      * A local change that wasn't uploaded stays marked, so a read-only list still gets the server's task back.
      */
-    override fun resetDeleted() {
+    override fun resetDeleted() = replaceDeleted(pending)
+
+    // Failed rows miss the ordinary deletion reset. Use the decoded owner revision
+    // directly so the restored task and its properties become visible together.
+    internal fun restoreReadOnly(data: Task) {
+        if (!deleted) {
+            update(data)
+            return
+        }
+        task = data
+        replaceDeleted(false)
+    }
+
+    private fun replaceDeleted(dirty: Boolean) {
         requireNotNull(task)
-        saveAsDirty = pending
+        saveAsDirty = dirty
         val batch = BatchOperation(taskList.provider.client, atomic = true)
         val copy = BatchOperation.CpoBuilder.newInsert(taskList.tasksSyncUri())
         buildTask(copy, false)
@@ -179,6 +194,7 @@ class LocalTask : AndroidTask, LocalResource<Task> {
         batch.enqueue(BatchOperation.CpoBuilder.newDelete(taskSyncURI()))
         batch.commit()
         id = ContentUris.parseId(requireNotNull(batch.getResult(index)?.uri))
+        deleted = false
     }
 
     override fun captureUpload(itemUid: String, resume: String?): UploadSnapshot? {
