@@ -85,6 +85,10 @@ export function startPolling(
   const latestAttempt = new Map<string, { token: string; at: number }>()
   const latestCopy = new Map<string, { attempt: string; at: number }>()
   const forceRefresh = new Set<string>()
+  // A queued share that missed a slot gets a turn before more recently refreshed shares.
+  // Keep the staggered write probes in their original order.
+  const served = new Map<string, number>()
+  const waiting = new Set<string>()
   // The approval key each share was last checked at, and when a check last started.
   const checked = new Map<string, string>()
   const latestCheck = new Map<string, number>()
@@ -191,6 +195,7 @@ export function startPolling(
 
   async function inspect(g: Grant) {
     inspecting.add(g.id)
+    waiting.delete(g.id)
     try {
       let state = await control.state(g.id)
       assertCurrent()
@@ -212,6 +217,8 @@ export function startPolling(
         assertCurrent()
         // A commit invalidates the lease. Start rebuilding without waiting for another browser timer.
         latestAttempt.delete(g.id)
+        // Give an occasional writer the first turn, without letting repeated writes monopolize both slots.
+        if (now - (served.get(g.id) ?? -Infinity) >= REFRESH_RETRY_MS) served.set(g.id, -1)
         state = await control.state(g.id)
         assertCurrent()
         if (state.grant.mode !== 'full' || !state.grant.sourceToken || hasLiveWork(state, Date.now())) return
@@ -228,11 +235,24 @@ export function startPolling(
         if (work.kind !== 'create') forceRefresh.add(g.id)
         return
       }
-      if (!needsSnapshot(state.grant, now) || refreshing.size >= MAX_SNAPSHOT_READS) return
+      if (!needsSnapshot(state.grant, now)) return
+      // Only reserve a place until the next inspection. A slow or failed state read cannot hold it.
+      const rank = (id: string) => served.get(id) ?? 0
+      let slots = MAX_SNAPSHOT_READS - refreshing.size
+      for (const other of queued.values()) {
+        if (waiting.has(other.id) && rank(other.id) < rank(g.id) && needsSnapshot(other, now)) slots--
+      }
+      if (slots <= 0) {
+        waiting.add(g.id)
+        return
+      }
       latestAttempt.set(g.id, { token: state.grant.sourceToken, at: now })
       forceRefresh.delete(g.id)
       refreshing.add(g.id)
-      void refreshSnapshot(context, state).catch(() => undefined).finally(() => refreshing.delete(g.id))
+      void refreshSnapshot(context, state)
+        .then(() => served.set(g.id, Date.now()))
+        .catch(() => undefined)
+        .finally(() => refreshing.delete(g.id))
     } catch {
       // A revoked grant, stale generation or interrupted request is reconciled by the next list.
     } finally {
@@ -305,7 +325,7 @@ export function startPolling(
       showLists()
       restIfEmpty()
       const current = new Set(grants.map((grant) => grant.id))
-      for (const known of [latestAttempt, checked, latestCheck]) for (const id of known.keys()) if (!current.has(id)) known.delete(id)
+      for (const known of [latestAttempt, waiting, served, checked, latestCheck]) for (const id of known.keys()) if (!current.has(id)) known.delete(id)
       const kept = passive ? grants.filter((grant) => grant.mode === 'scheduler') : grants
       // An account without scheduling shares never needs a passive session again.
       if (passive && kept.length === 0) return stop()
