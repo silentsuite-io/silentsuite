@@ -495,6 +495,21 @@ describe('useEtebaseStore collection discovery error state', () => {
     expect(create).not.toHaveBeenCalled()
   })
 
+  it('opens a healthy calendar when a legacy share cannot decode its type from metadata', async () => {
+    const shared = {
+      ...typedCollection(collection('work'), CALENDAR), accessLevel: 0,
+      getCollectionType() { return this.getMeta().type },
+      getMeta(): { type: string } { throw new Error('Cannot decode collection metadata') },
+    }
+    const { create } = fakeAccount({ ...existingPlan(), [CALENDAR]: async () => page([shared, collection('home')]) })
+    await useEtebaseStore.getState().initialize()
+    const state = useEtebaseStore.getState()
+    expect(state.collections.calendar.map(c => c.uid)).toEqual(['home'])
+    expect(visibleDomainState().calendar).toBe('loaded')
+    expect(state.unavailableCollections).toEqual([{ uid: 'work', accessLevel: 0 }])
+    expect(create).not.toHaveBeenCalled()
+  })
+
   it('keeps a collection and its queued work when a listing fails for an unknown reason', async () => {
     // This SDK double cannot say which collection failed, so nothing is told apart.
     const integrityError = Object.assign(new Error('mac verification failed.'), { name: 'IntegrityError' })
