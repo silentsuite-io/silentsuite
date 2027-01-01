@@ -97,12 +97,13 @@ private struct MonthCell: View {
         let today = state.isToday(day)
         let compact = density == .compact
         let size: CGFloat = compact ? 16 : 28
-        // Keep the date's accessibility frame separate from the full-cell tap target.
-        ZStack(alignment: hidden > 0 ? .topLeading : .top) {
-            Color.clear
-                .contentShape(.rect)
-                .onTapGesture(perform: open)
-                .accessibilityHidden(true)
+        // Keep the cell's hit region behind both overlays. A content shape
+        // around the date also expands its VoiceOver frame over the count.
+        Color.clear
+            .contentShape(.rect)
+            .onTapGesture(perform: open)
+            .accessibilityHidden(true)
+        .overlay(alignment: hidden > 0 ? .topLeading : .top) {
             VStack(spacing: 0) {
                 if first {
                     Text(day.formatted(.dateTime.weekday(.abbreviated).locale(state.language.locale)).uppercased())
@@ -151,9 +152,7 @@ private struct MonthCell: View {
         }
         .background(hovered ? Look.surface.opacity(scheme == .dark ? 1 : 0.5) : .clear)
         .overlay { Rectangle().strokeBorder(GridLook.frame(scheme)).padding(.top, 1) }
-        .contentShape(.rect)
         .onHover { hovered = $0 }
-        .accessibilityElement(children: .contain)
     }
 
     private func open() {
