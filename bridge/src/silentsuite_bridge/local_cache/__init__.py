@@ -353,6 +353,8 @@ def _migrate_cache_schema(database):
     }
     collection_columns = {column.name for column in database.get_columns("collectionentity")}
     item_columns = {column.name for column in database.get_columns("itementity")}
+    if "refused_state" not in collection_columns:
+        database.execute_sql("ALTER TABLE collectionentity ADD COLUMN refused_state VARCHAR(255)")
     if "dav_href" not in collection_columns:
         database.execute_sql("ALTER TABLE collectionentity ADD COLUMN dav_href VARCHAR(255)")
     if "dav_revision" not in collection_columns:
@@ -1143,11 +1145,24 @@ def is_write_refused(error):
     )
 
 
-def _edits_state(rows):
-    """Fingerprint of pending item rows; any later edit gives another one."""
-    return hashlib.sha256(msgpack.packb([
+def _read_only_copy(current, uid, local):
+    return (
+        current.uid == uid
+        and not current.deleted
+        and current.collection_type == local.collection_type
+        and current.access_level == CollectionAccessLevel.ReadOnly
+    )
+
+
+def _edits_state(cache_col, rows):
+    """Bind the pending edits to any queued metadata change as well."""
+    digest = hashlib.sha256()
+    if cache_col.dirty:
+        digest.update(cache_col.eb_col)
+    digest.update(msgpack.packb([
         (row.id, bytes(row.eb_item), row.new, row.dirty, row.deleted) for row in rows
-    ])).hexdigest()
+    ]))
+    return digest.hexdigest()
 
 
 class StorageException(Exception):
@@ -1664,6 +1679,9 @@ class Etebase:
                     collection = models.CollectionEntity.get_or_none(
                         local_user=self.user, uid=col.uid
                     )
+                    if collection is not None and collection.refused_state:
+                        collection.refused_state = None
+                        collection.save(only=[models.CollectionEntity.refused_state])
                     if collection is not None and col.deleted:
                         has_pending_items = collection.items.where(
                             models.ItemEntity.dirty | models.ItemEntity.new
@@ -1725,6 +1743,9 @@ class Etebase:
                         collection = models.CollectionEntity.get(
                             local_user=self.user, uid=removed.uid
                         )
+                        if collection.refused_state:
+                            collection.refused_state = None
+                            collection.save(only=[models.CollectionEntity.refused_state])
                         if collection.dirty or collection.new:
                             continue
                         has_pending_items = collection.items.where(
@@ -1950,7 +1971,10 @@ class Etebase:
         try:
             self.push_collection(uid)
         except Exception as exc:
-            if is_write_refused(exc) or isinstance(exc, _UpdateTooLarge):
+            if is_write_refused(exc):
+                self._check_queued_access(uid)
+                self.pull_collection(uid)
+            elif isinstance(exc, _UpdateTooLarge):
                 self.pull_collection(uid)
             raise
         self.pull_collection(uid)
@@ -2866,24 +2890,59 @@ class Etebase:
 
     # --- Edits the server refuses because of the member's role ---
 
+    def _check_queued_access(self, uid):
+        """Check the role separately when the collection list preserves a local rename."""
+        with db.database_proxy.connection_context():
+            cached = models.CollectionEntity.get(local_user=self.user, uid=uid)
+            if not cached.dirty or cached.new or cached.deleted or hosted_plan.dav_access(self).paused(uid):
+                return
+            rows = list(self._collection_dirty_get(cached).order_by(models.ItemEntity.id))
+            state = _edits_state(cached, rows)
+            session_error = None
+            col_mgr = self.etebase.get_collection_manager()
+            try:
+                local = _load_collection(col_mgr, cached.eb_col)
+                current = _verified_collection(col_mgr.fetch(uid))
+                if not _read_only_copy(current, uid, local):
+                    state = None
+            except SessionSuperseded:
+                raise
+            except Exception as exc:
+                if is_session_refused(exc):
+                    session_error = exc
+                _log_collection_failure("Queued collection access check", exc)
+                state = None
+            with self._mutation_session_guard():
+                models.CollectionEntity.update(refused_state=state).where(
+                    (models.CollectionEntity.id == cached.id)
+                    & (models.CollectionEntity.local_user == self.user)
+                    & (models.CollectionEntity.eb_col == cached.eb_col)
+                    & models.CollectionEntity.dirty
+                    & ~models.CollectionEntity.deleted
+                ).execute()
+            if session_error is not None:
+                raise session_error
+
     def _refused_rows(self, col_mgr, cache_col):
         """Return the collection and its pending edits that the member's role rules out.
 
         Decided by the access level the server last sent, never by an upload
         error: a plan limit, an expired session or a proxy can cause those. A
-        collection with a queued change of its own is left out, because its
-        access level is not refreshed while that change waits.
+        queued rename freezes the cached role, so only a separate verified
+        read-only check for this exact snapshot can qualify it.
         """
-        if cache_col is None or cache_col.deleted or cache_col.dirty or cache_col.new:
+        if cache_col is None or cache_col.deleted or cache_col.new:
             return None, []
         rows = list(self._collection_dirty_get(cache_col).order_by(models.ItemEntity.id))
         if not rows or hosted_plan.dav_access(self).paused(cache_col.uid):
             return None, []
         col = _load_collection(col_mgr, cache_col.eb_col)
-        if (
-            col.collection_type not in SERVICE_FOR_TYPE
-            or col.access_level != CollectionAccessLevel.ReadOnly
-        ):
+        if col.collection_type not in SERVICE_FOR_TYPE:
+            return None, []
+        if cache_col.dirty:
+            if cache_col.refused_state != _edits_state(cache_col, rows):
+                return None, []
+        elif col.access_level != CollectionAccessLevel.ReadOnly:
             return None, []
         return col, rows
 
@@ -2903,7 +2962,7 @@ class Etebase:
                         "name": dict(col.meta).get("name") or "Collection",
                         "count": len(rows),
                         "deleted": sum(1 for row in rows if row.deleted),
-                        "state": _edits_state(rows),
+                        "state": _edits_state(cache_col, rows),
                     })
         return found
 
@@ -2917,7 +2976,7 @@ class Etebase:
             col_mgr = self.etebase.get_collection_manager()
             cache_col = models.CollectionEntity.get_or_none(local_user=self.user, uid=uid)
             col, rows = self._refused_rows(col_mgr, cache_col)
-            if not rows or _edits_state(rows) != state:
+            if not rows or _edits_state(cache_col, rows) != state:
                 return None
             item_mgr = col_mgr.get_item_manager(col)
             entries = []
@@ -2942,7 +3001,7 @@ class Etebase:
             col_mgr = self.etebase.get_collection_manager()
             cache_col = models.CollectionEntity.get_or_none(local_user=self.user, uid=uid)
             col, rows = self._refused_rows(col_mgr, cache_col)
-            if not rows or _edits_state(rows) != state:
+            if not rows or _edits_state(cache_col, rows) != state:
                 return False
             item_mgr = col_mgr.get_item_manager(col)
             versions = {}
@@ -2966,17 +3025,26 @@ class Etebase:
                     # Decrypt first: an unreadable copy must not replace an edit.
                     bytes(item.content)
             current = _verified_collection(col_mgr.fetch(uid))
-            if current.deleted or current.access_level != CollectionAccessLevel.ReadOnly:
-                # Store the new role, so that the edits are no longer called refused.
-                self.pull_collection_list()
+            if not _read_only_copy(current, uid, col):
+                if cache_col.dirty:
+                    with self._mutation_session_guard():
+                        models.CollectionEntity.update(refused_state=None).where(
+                            (models.CollectionEntity.id == cache_col.id)
+                            & (models.CollectionEntity.refused_state == state)
+                        ).execute()
+                else:
+                    self.pull_collection_list()
                 return False
             with self._mutation_session_guard():
                 with db.database_proxy.atomic("IMMEDIATE"):
                     self._assert_session_current()
                     cache_col = models.CollectionEntity.get_by_id(cache_col.id)
                     _col, rows = self._refused_rows(col_mgr, cache_col)
-                    if _edits_state(rows) != state:
+                    if not rows or _edits_state(cache_col, rows) != state:
                         return False
+                    if cache_col.refused_state:
+                        cache_col.refused_state = None
+                        cache_col.save(only=[models.CollectionEntity.refused_state])
                     with _DavStateBatch(cache_col) as dav_batch:
                         for row in rows:
                             row.dirty = row.new = False

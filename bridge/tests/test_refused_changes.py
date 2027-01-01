@@ -470,3 +470,93 @@ async function run(confirmed, response) {
 """
     result = subprocess.run([NODE, "-e", functions + harness], capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("cached_access", [READ_ONLY, READ_WRITE])
+def test_refused_items_with_queued_rename_need_independent_access_check(shared, cached_access):
+    world = shared.world
+    _set_access(world, cached_access)
+    world.service().pull_collection_list()
+    world.service().get("shared").update_meta({"name": "Queued name", "color": "#112233"})
+    queued, rows = _collection().eb_col, _rows()
+    assert refused_changes.pending(USERNAME) == []
+
+    world.remote.col_mgr.upload.side_effect = etebase_python.Error(REFUSED)
+    with pytest.raises(etebase_python.Error, match=REFUSED):
+        world.service().sync()
+
+    world.remote.col_mgr.fetch.assert_called_once_with("shared")
+    entry = _pending()
+    assert (entry["name"], entry["count"]) == ("Queued name", 3)
+    assert _post("download", entry)[0] == 200
+    assert _rows() == rows
+    other = world.add_collection("other")
+    waiting = world.add_item(other, "waiting")
+    models.ItemEntity.update(dirty=True).where(models.ItemEntity.id == waiting.id).execute()
+    pending = _rows("other")
+    assert _discard(entry) is True
+    assert _rows("other") == pending
+    assert _collection().dirty and _collection().eb_col == queued
+    assert refused_changes.pending(USERNAME) == []
+    assert b"Contact edited" in world.request("GET", SHARED + "edited.vcf").body
+
+
+def test_restored_access_blocks_discard_even_with_queued_rename(shared):
+    world = shared.world
+    world.service().get("shared").update_meta({"name": "Queued name"})
+    queued, rows = _collection().eb_col, _rows()
+    with pytest.raises(etebase_python.Error, match=REFUSED):
+        world.service().sync_collection("shared")
+    entry = _pending()
+    shared.on_server.access_level = READ_WRITE
+    assert _discard(entry) is False
+    assert refused_changes.pending(USERNAME) == []
+    assert _collection().dirty and _collection().eb_col == queued
+    assert _rows() == rows
+
+
+@pytest.mark.parametrize("reason", ["offline", "deleted", "wrong collection", "unverified", "write restored"])
+def test_failed_role_recheck_with_queued_rename_hides_previous_offer(shared, reason):
+    world = shared.world
+    world.service().get("shared").update_meta({"name": "Queued name"})
+    queued, rows = _collection().eb_col, _rows()
+    with pytest.raises(etebase_python.Error, match=REFUSED):
+        world.service().sync_collection("shared")
+    entry = _pending()
+    if reason == "offline":
+        world.remote.col_mgr.fetch.side_effect = OSError("offline")
+    elif reason == "deleted":
+        shared.on_server.delete()
+    elif reason == "wrong collection":
+        shared.on_server.uid = "other"
+    elif reason == "unverified":
+        shared.on_server.verify = lambda: False
+    else:
+        _set_access(world, READ_WRITE)
+        world.service().pull_collection_list()
+    if reason != "write restored":
+        with pytest.raises(etebase_python.Error, match=REFUSED):
+            world.service().sync_collection("shared")
+    assert refused_changes.pending(USERNAME) == []
+    assert _discard(entry) is False
+    assert _collection().dirty and _collection().eb_col == queued
+    assert _rows() == rows
+
+
+def test_second_rename_during_discard_preserves_both_metadata_and_items(shared):
+    world = shared.world
+    world.service().get("shared").update_meta({"name": "First name"})
+    with pytest.raises(etebase_python.Error, match=REFUSED):
+        world.service().sync_collection("shared")
+    entry, rows = _pending(), _rows()
+
+    def fetch(_uid):
+        world.service().get("shared").update_meta({"name": "Second name"})
+        return copy.deepcopy(shared.on_server)
+
+    world.remote.col_mgr.fetch.side_effect = fetch
+    assert _discard(entry) is False
+    assert _collection().dirty
+    assert world.service().get("shared").meta["name"] == "Second name"
+    assert _rows() == rows
+    assert _post("download", entry)[0] == 409

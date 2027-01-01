@@ -1511,7 +1511,7 @@ def test_reader_recovers_once_a_writer_upgrades_a_cache_without_dav_columns(
 
     Etebase(username, "stored-session", server)
 
-    assert {"dav_href", "dav_revision"} <= collection_columns()
+    assert {"dav_href", "dav_revision", "refused_state"} <= collection_columns()
     # The same open reader works from now on, and so does a new one.
     later = Etebase(username, "stored-session", server, read_only=True)
     for service in (reader, later):
