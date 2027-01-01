@@ -1683,6 +1683,20 @@ class Collection(BaseCollection):
                 )
 
             if item.name == "VCARD" and item.version.value == "3.0":
+                # Thunderbird reads compact vCard 3 anniversaries as just the
+                # year and drops the month and day on an unrelated edit.
+                for anniversary in item.contents.get("anniversary", []):
+                    value = anniversary.value
+                    if (
+                        isinstance(value, str)
+                        and re.fullmatch(r"[0-9]{8}", value)
+                        and not anniversary.params.get("VALUE")
+                    ):
+                        try:
+                            anniversary.value = datetime.fromisoformat(value).date().isoformat()
+                        except ValueError:
+                            pass  # Leave invalid dates as received.
+
                 # Apple Contacts displays and saves the literal tel: prefix in
                 # vCard 3. Leave URIs with extensions or contexts intact, and do
                 # not guess at numbers written with spaces or a leading "(".
