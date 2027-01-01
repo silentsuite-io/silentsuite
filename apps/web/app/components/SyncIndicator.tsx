@@ -87,6 +87,8 @@ export function SyncIndicator() {
   const isError = syncStatus === 'error'
   const needsAttention = syncStatus === 'synced' && heldQueueCount > 0
   const syncedWarning = syncStatus === 'synced' && (partialLoad || needsAttention)
+  // Keep the live text stable through polling so TalkBack doesn't repeat a standing warning.
+  const announceWarning = syncedWarning || (isSyncing && (partialLoad || heldQueueCount > 0))
   const [turning, setTurning] = useState(false)
   // Keep the status dot independent of manual sync feedback.
   // The app's own problem stays visible meanwhile.
@@ -185,7 +187,9 @@ export function SyncIndicator() {
           aria-label={statusLabel}
         />
         {isAndroidBundle && <span role="status" className="sr-only">
-          {isError || isOffline || syncedWarning ? statusLabel : systemProgress && system(`status.${systemProgress}`)}
+          {isError || isOffline ? statusLabel
+            : announceWarning ? t(heldQueueCount > 0 ? 'statusNeedsAttention' : 'statusSyncedWarning')
+              : systemProgress && system(`status.${systemProgress}`)}
         </span>}
         {pendingQueueCount > 0 && (
           <span className="absolute -top-1.5 -right-1.5 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-amber-500 text-[8px] font-bold leading-none text-white">
