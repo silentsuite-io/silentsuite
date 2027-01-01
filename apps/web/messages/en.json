@@ -828,6 +828,7 @@
     "limited": "Too many attempts. Try again later.",
     "unavailable": "Deletion is unavailable. Try again later or contact info@silentsuite.io.",
     "unknown": "We couldn’t confirm whether your request was accepted. Contact info@silentsuite.io before trying again.",
+    "bitcoin_retry": "A Bitcoin payment is on hold. Try again on or after {date}.",
     "bitcoin_24_days": "A Bitcoin payment has a 24-day hold. Contact info@silentsuite.io for help.",
     "bitcoin_48_days": "A Bitcoin payment has a 48-day hold. Contact info@silentsuite.io for help."
   },

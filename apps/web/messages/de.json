@@ -828,6 +828,7 @@
     "limited": "Zu viele Versuche. Versuche es später erneut.",
     "unavailable": "Das Löschen ist derzeit nicht möglich. Versuche es später erneut oder kontaktiere info@silentsuite.io.",
     "unknown": "Ob deine Anfrage angenommen wurde, ist unklar. Kontaktiere vor einem neuen Versuch info@silentsuite.io.",
+    "bitcoin_retry": "Für eine Bitcoin-Zahlung gilt eine Wartezeit. Versuche es ab {date} erneut.",
     "bitcoin_24_days": "Für eine Bitcoin-Zahlung gilt eine Wartezeit von 24 Tagen. Hilfe bekommst du unter info@silentsuite.io.",
     "bitcoin_48_days": "Für eine Bitcoin-Zahlung gilt eine Wartezeit von 48 Tagen. Hilfe bekommst du unter info@silentsuite.io."
   },

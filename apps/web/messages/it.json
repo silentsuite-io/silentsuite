@@ -828,6 +828,7 @@
     "limited": "Troppi tentativi. Riprova più tardi.",
     "unavailable": "Eliminazione non disponibile. Riprova più tardi o scrivi a info@silentsuite.io.",
     "unknown": "Non è possibile confermare se la richiesta è stata accettata. Prima di riprovare, scrivi a info@silentsuite.io.",
+    "bitcoin_retry": "Un pagamento Bitcoin è in sospeso. Riprova a partire da {date}.",
     "bitcoin_24_days": "Un pagamento Bitcoin richiede un’attesa di 24 giorni. Per assistenza scrivi a info@silentsuite.io.",
     "bitcoin_48_days": "Un pagamento Bitcoin richiede un’attesa di 48 giorni. Per assistenza scrivi a info@silentsuite.io."
   },

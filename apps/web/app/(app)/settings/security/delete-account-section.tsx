@@ -21,7 +21,8 @@ import {
 } from '@/app/lib/local-only-changes'
 import { captureAccountOwner, classifyAccountMode, isAccountOwner, type AccountOwner } from './account-mode'
 
-import { HostedErasure } from './hosted-erasure-section'
+import { paymentRetryDate } from './hosted-erasure'
+import { HostedErasure, usePaymentHoldMessage } from './hosted-erasure-section'
 
 export function DeleteAccountSection({ mode, mfaEnabled }: { mode: 'hosted' | 'local'; mfaEnabled?: boolean }) {
   const userId = useAuthStore(s => s.user?.id)
@@ -57,6 +58,7 @@ function HostedAccountAction({ userId, mfaEnabled }: { userId: string; mfaEnable
 function ExistingAccountAction({ mode }: { mode: 'hosted' | 'local' }) {
   const router = useRouter()
   const t = useTranslations('CloudBackup')
+  const paymentHoldMessage = usePaymentHoldMessage()
   const erasure = useTranslations('Erasure')
   const d = useTranslations('DeleteAccount')
   const { logout } = useAuthStore()
@@ -145,6 +147,10 @@ function ExistingAccountAction({ mode }: { mode: 'hosted' | 'local' }) {
 
       if (!res.ok) {
         const body = await res.json().catch(() => null)
+        if (res.status === 503 && body?.type === 'https://api.silentsuite.io/errors/account-deletion-incomplete') {
+          const retry = paymentRetryDate(body.retryAt)
+          if (retry) throw new Error(paymentHoldMessage(retry))
+        }
         throw new Error(body?.detail ?? d('failed'))
       }
 
