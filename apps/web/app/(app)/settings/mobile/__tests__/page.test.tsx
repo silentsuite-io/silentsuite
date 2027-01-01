@@ -68,7 +68,7 @@ describe('MobileSettingsPage Android download choices', () => {
     }
 
     expect(screen.getByText('Native app planned')).toBeInTheDocument()
-    expect(screen.getByText("iOS isn't supported yet, and the app's scope and timing haven't been decided.")).toBeInTheDocument()
+    expect(screen.getByText("Use the web app on iPhone and iPad. It doesn’t sync with Apple Calendar, Contacts or Reminders.")).toBeInTheDocument()
     expect(screen.queryByText(/coming soon/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/EteSync iOS app/i)).not.toBeInTheDocument()
   })
