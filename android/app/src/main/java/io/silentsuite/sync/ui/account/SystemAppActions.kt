@@ -51,7 +51,10 @@ internal object SystemAppActions {
             ContentUris.withAppendedId(CalendarContract.CONTENT_URI, System.currentTimeMillis()))
         val activities = pm.queryIntentActivities(main, PackageManager.GET_RESOLVED_FILTER) +
             pm.queryIntentActivities(viewCalendar(), PackageManager.GET_RESOLVED_FILTER)
-        val handlers = (activities + pm.queryBroadcastReceivers(reminder, 0)).map { it.activityInfo.packageName }.toSet()
+        val receivers = pm.queryBroadcastReceivers(reminder, 0).mapNotNull {
+            reminderReceiverPackage(it.activityInfo.packageName, it.activityInfo.exported)
+        }
+        val handlers = activities.mapTo(mutableSetOf()) { it.activityInfo.packageName } + receivers
         // Some calendars open via a calendar intent, others only via their own launcher.
         fun canOpen(pkg: String) = activities.any {
             it.activityInfo.packageName == pkg && it.activityInfo.exported &&
@@ -61,6 +64,10 @@ internal object SystemAppActions {
             pm.checkPermission(Manifest.permission.POST_NOTIFICATIONS, it) == PackageManager.PERMISSION_DENIED
         }
     }.getOrNull()
+
+    // Calendar storage also listens privately to reschedule alarms, even with no calendar app.
+    internal fun reminderReceiverPackage(packageName: String, exported: Boolean): String? =
+        if (exported) packageName else null
 
     internal fun calendarReminderWarning(
         handlers: Set<String>, sdk: Int, canOpen: (String) -> Boolean, denied: (String) -> Boolean,

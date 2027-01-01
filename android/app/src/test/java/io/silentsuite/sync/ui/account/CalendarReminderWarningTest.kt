@@ -7,6 +7,15 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class CalendarReminderWarningTest {
+    @Test fun calendarStorageAloneCannotDeliverReminders() {
+        val provider = SystemAppActions.reminderReceiverPackage("com.android.providers.calendar", exported = false)
+        val handlers = setOfNotNull(provider)
+        for (sdk in listOf(32, 33)) {
+            assertEquals("missing", calendarReminderWarning(handlers, sdk, { false }) { true })
+        }
+        assertEquals("alerts", SystemAppActions.reminderReceiverPackage("alerts", exported = true))
+    }
+
     @Test fun missingCalendarDoesNotRequireNotificationAccess() {
         assertEquals("missing", calendarReminderWarning(emptySet(), 32, { error("No handler") }) { error("No handler") })
         assertNull(calendarReminderWarning(setOf("calendar"), 32, { true }) { error("Permission unavailable") })
