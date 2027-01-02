@@ -128,6 +128,42 @@ it.each([[200, /Code applied\. 3 months extra/], [404, /doesn’t exist/]] as co
   expect(await screen.findByText(text)).toBeVisible()
 })
 
+it('asks to cancel an open card payment first, cancels that one and then offers the field', async () => {
+  const payment = '6d1f0a94-8c52-4b7e-9f31-2a5d6e8b0c47'
+  fetcher.mockResolvedValueOnce(Response.json({ canApply: false, cancelFirst: payment }))
+    .mockResolvedValueOnce(Response.json({ type: 'provider-cancellation-failed' }, { status: 502 }))
+    .mockResolvedValueOnce(Response.json({ cancelled: true, flowKind: 'stripe_pay_now' }))
+    .mockResolvedValueOnce(Response.json({ canApply: true }))
+  renderWithIntl(apply)
+  fireEvent.click(await screen.findByText('Have a code?'))
+  expect(screen.getByText('Cancel your open card payment first.')).toBeVisible()
+  expect(screen.queryByLabelText('Invitation code (optional)')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel card payment' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent(/would not cancel this payment/)
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel card payment' }))
+  expect(await screen.findByLabelText('Invitation code (optional)')).toHaveFocus()
+  expect(fetcher).toHaveBeenCalledWith(expect.stringMatching(/payment-flows\/cancel$/),
+    expect.objectContaining({ method: 'POST', body: JSON.stringify({ expectedAuthorityId: payment }) }))
+  expect(fetcher).toHaveBeenCalledTimes(5)
+})
+
+it.each([
+  ['an open payment', { canApply: false, cancelFirst: '6d1f0a94-8c52-4b7e-9f31-2a5d6e8b0c47' }, 'Cancel your open card payment first.'],
+  ['anything else', { canApply: false }, 'You can’t use this code on this account.'],
+] as const)('asks Billing again when a code is refused because of %s', async (_, answer, text) => {
+  fetcher.mockResolvedValueOnce(Response.json({ canApply: true })).mockResolvedValueOnce(Response.json({ months: 3 }))
+    .mockResolvedValueOnce(new Response(null, { status: 409 })).mockResolvedValueOnce(Response.json(answer))
+  renderWithIntl(apply)
+  fireEvent.click(await screen.findByText('Have a code?'))
+  fireEvent.change(screen.getByLabelText('Invitation code (optional)'), { target: { value: 'abcdefghij' } })
+  await screen.findByText('3 months extra with your first year')
+  fireEvent.click(screen.getByText('Apply code'))
+  expect(await screen.findByText(text)).toBeVisible()
+  await act(async () => {})
+  expect(screen.getByText(text)).toBeVisible()
+  expect(fetcher).toHaveBeenCalledTimes(5)
+})
+
 it('offers no field to an account that may not use a code', async () => {
   fetcher.mockResolvedValueOnce(Response.json({ canApply: false }))
   renderWithIntl(apply)

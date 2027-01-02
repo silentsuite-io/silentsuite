@@ -65,6 +65,7 @@ describe('hosted customer invitations', () => {
     expect(fetcher).toHaveBeenCalledWith(expect.stringMatching(/\/subscription\/referrals$/),
       expect.objectContaining({ method: 'GET', credentials: 'include', cache: 'no-store' }))
     expect(await fetchCanApplyInvitation(async () => Response.json({ eligible: true }))).toBe(false)
+    expect(await fetchCanApplyInvitation(async () => Response.json({ canApply: false, cancelFirst: 'javascript:alert(1)' }))).toBe(false)
     expect(await fetchCanApplyInvitation(async () => new Response(null, { status: 404 }))).toBe(false)
   })
 

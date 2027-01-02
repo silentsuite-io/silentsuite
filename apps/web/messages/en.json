@@ -3692,6 +3692,7 @@
     "checking": "Checking code…",
     "apply": "Apply code",
     "saved": "Code applied.",
+    "cancelFirst": "Cancel your open card payment first.",
     "unavailable": "You can’t use this code on this account."
   },
   "InvitePage": {

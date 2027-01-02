@@ -3692,6 +3692,7 @@
     "checking": "Code wird geprüft…",
     "apply": "Code anwenden",
     "saved": "Code angewendet.",
+    "cancelFirst": "Storniere zuerst deine offene Kartenzahlung.",
     "unavailable": "Du kannst diesen Code für dieses Konto nicht verwenden."
   },
   "InvitePage": {

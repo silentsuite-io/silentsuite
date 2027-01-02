@@ -224,6 +224,12 @@ describe('SubscriptionPage billing recovery CTAs', () => {
       expect(await screen.findByRole('dialog', { name: 'Get Premium' })).toBeInTheDocument()
       expect(applied[2]).toEqual({ code: 'BCDEFGHIJK' })
       expect(screen.getByText(/Code applied\./)).toBeInTheDocument()
+      // The code is on the account now, so leaving the checkout asks nothing more.
+      const reads = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith('/subscription/referrals')).length
+      const before = reads()
+      fireEvent.click(await within(screen.getByRole('dialog')).findByRole('button', { name: 'Cancel' }))
+      expect(screen.getByText(/Code applied\./)).toBeVisible()
+      expect(reads()).toBe(before)
     } finally {
       cleanup()
       seedAccount(null)

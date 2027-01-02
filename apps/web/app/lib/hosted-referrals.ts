@@ -28,11 +28,14 @@ export async function invitationsAvailable(): Promise<boolean | null> {
   } catch { return null }
 }
 
-export async function fetchCanApplyInvitation(fetcher: BillingV2Fetch): Promise<boolean> {
+/** True, false, or the open card payment that has to be cancelled before this account can use a code. */
+export async function fetchCanApplyInvitation(fetcher: BillingV2Fetch): Promise<boolean | string> {
   const response = await fetcher(`${BILLING_API_URL}/subscription/referrals`, {
     method: 'GET', cache: 'no-store', credentials: 'include', redirect: 'error', referrerPolicy: 'no-referrer',
   })
-  return response.ok && (await response.json())?.canApply === true
+  if (!response.ok) return false
+  const body = await response.json()
+  return body?.canApply === true || (typeof body?.cancelFirst === 'string' && /^[0-9a-f-]{36}$/.test(body.cancelFirst) && body.cancelFirst)
 }
 
 type InviteReward = 'time'

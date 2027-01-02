@@ -1148,7 +1148,7 @@ function HostedSubscriptionPage() {
           <p className="text-sm text-[rgb(var(--muted))]">{t('refund')}</p>
         )}
         {pageOwned && principal.id && (
-          <ApplyInvitation key={principal.epoch} account={principal.id} epoch={principal.epoch} pending={pendingCode} />
+          <ApplyInvitation key={principal.epoch} account={principal.id} epoch={principal.epoch} pending={pendingCode} checkoutOpen={showPlanSelection} />
         )}
       </section>
 

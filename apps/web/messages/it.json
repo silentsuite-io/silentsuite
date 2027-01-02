@@ -3692,6 +3692,7 @@
     "checking": "Verifica in corso…",
     "apply": "Applica codice",
     "saved": "Codice applicato.",
+    "cancelFirst": "Prima annulla il pagamento con carta in corso.",
     "unavailable": "Non puoi usare questo codice per questo account."
   },
   "InvitePage": {
