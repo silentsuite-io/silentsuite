@@ -174,7 +174,7 @@ describe('email-link seven-day no-card continuation', () => {
     })
   })
 
-  it.each(['limited', 'unavailable', 'pending', 'skip'] as const)('preserves signup choice on %s', async mode => {
+  it.each(['limited', 'unavailable', 'pending', 'skip', 'edit'] as const)('preserves signup choice on %s', async mode => {
     window.history.replaceState({}, '', '/signup?via=abcdefgh')
     if (mode === 'skip') sessionStorage.setItem('silentsuite-signup-invite', JSON.stringify({
       code: 'ABCDEFGHIJ', expiresAt: Date.now() + 60_000,
