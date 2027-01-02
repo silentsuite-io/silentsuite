@@ -610,6 +610,20 @@ def test_removed_during_a_check(cloud, during):
     assert not BackupConfig.objects.exists()
 
 
+def test_removed_while_connecting_for_an_upload(connected, monkeypatch):
+    files = dict(connected.dav.files)
+    connect = webdav.socket.create_connection
+
+    def slow(*args, **options):
+        connected.account.send("DELETE")
+        return connect(*args, **options)
+
+    monkeypatch.setattr(webdav.socket, "create_connection", slow)
+    assert connected.backup() == []  # Connected, but sent nothing.
+    assert connected.dav.files == files
+    assert not BackupConfig.objects.exists()
+
+
 def test_replaced_before_the_result_of_a_failure(connected):
     def replace():
         connected.connect(OTHER)

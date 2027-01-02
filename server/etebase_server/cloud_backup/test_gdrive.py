@@ -249,10 +249,11 @@ def google(monkeypatch, caplog):
         port = server.server_address[1]
 
         # Everything else about the guarded request stays: only the place it connects to is another one.
-        def nearby(host, method, path, headers, body, deadline):
+        def nearby(host, method, path, headers, body, deadline, guard):
             headers = {**headers, "X-Host": host}
             return webdav.request(
-                "127.0.0.1", method, path, headers, body, deadline, port=port, tls=False, allow_private=True
+                "127.0.0.1", method, path, headers, body, deadline, port=port, tls=False, allow_private=True,
+                guard=guard,
             )
 
         monkeypatch.setattr(gdrive, "request", nearby)
@@ -1050,6 +1051,19 @@ def test_replaced_during_a_run(connected, google, pieces, during, again):
     google.during(during, replace)
     assert connected.backup()[-1] == during  # Nothing more was sent.
     assert after == [*BackupConfig.objects.values(), *BackupFile.objects.values()] and len(after) == again
+
+
+@pytest.mark.parametrize("last", ["id", "start"], ids=["for the upload", "for a piece"])
+def test_removed_while_connecting(connected, google, monkeypatch, last):
+    connect = webdav.socket.create_connection
+
+    def slow(*args, **options):
+        connected.account.send("DELETE")
+        return connect(*args, **options)
+
+    google.during(last, lambda: monkeypatch.setattr(webdav.socket, "create_connection", slow))
+    assert connected.backup()[-1] == last  # Connected again, but sent nothing more.
+    assert not google.content() and not BackupConfig.objects.exists()
 
 
 def test_the_supervisor_lets_a_check_give_back_its_permission(connected):
