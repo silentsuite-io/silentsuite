@@ -1233,6 +1233,38 @@ class NoteTests(AppTestCase):
         self.see_no('This note changed')
         self.see('Changed elsewhere,')
 
+    def test_typing_waits_for_the_answer(self):
+        """What is typed meanwhile would be lost with the text that the answer replaces."""
+        self.launch('--demo', '--slow-notes')
+        self.see_month()
+        self.wait(self.has_focus, 'the window gets no keys')
+        key('alt+4')
+        self.see('Lisbon in December,')
+        self.open_note('Planning')
+
+        def type_in_vain():
+            self.focus(lambda: [self.field('Note text')], 'the text')
+            before = self.value('Note text')
+            subprocess.run(['xdotool', 'type', '--delay', '15', 'lost'], check=True)
+            time.sleep(0.3)
+            self.assertNotEqual(before, '')
+            self.assertEqual(self.value('Note text'), before)
+        self.focus(lambda: [self.field('Note text')], 'the text')
+        key('ctrl+n')
+        time.sleep(0.5)
+        type_in_vain()
+        self.assertEqual(self.value('Note title'), 'Planning')
+        self.wait(lambda: self.value('Note title') == 'Untitled', 'no new note')
+        self.type('Typed after it', 'Note text')
+
+        self.open_note('Planning')
+        self.type('conflict', 'Note title')
+        self.see_text('changed somewhere else')
+        self.press('Save as a copy')
+        type_in_vain()
+        self.wait(lambda: self.value('Note title') == 'conflict (conflicted copy)', 'no copy')
+        self.type('Typed after it', 'Note text')
+
 
 class TaskTests(AppTestCase):
     """The tasks of the core's made-up account."""
@@ -2207,6 +2239,29 @@ class RealTests(AppTestCase):
             self.assertEqual(contents.count(f'SUMMARY:{title}\r\n'), count, title)
         self.sign_out()
         self.wait(lambda: self.field('Email or Username'), 'not signed out', 30)
+
+    @unittest.skipUnless('SS_FIXTURE_SERVER' in os.environ, 'run.mjs starts the server')
+    def test_note_that_the_fields_cannot_show(self):
+        """GTK takes no NUL character. Looking at such a note must not change it."""
+        password = self.new_account('linux-notes@example.test')
+        self.addCleanup(KEYRING.forget_the_session)
+        self.other_client('notes', 'make')
+        self.other_client('notes', 'add', text='One\0two')
+        self.launch()
+        self.sign_in(password)
+        self.see('First,', timeout=30)
+        key('alt+4')
+        self.see('fixture,', timeout=30)
+        self.press('fixture,', with_key='Return')
+        self.see('Read-only')
+        self.assertEqual(self.value('Note text'), 'One\ufffdtwo')
+        self.focus(lambda: [self.field('Note text')], 'the text')
+        subprocess.run(['xdotool', 'type', '--delay', '15', 'more'], check=True)
+        key('alt+1')
+        self.see('Times in ')
+        time.sleep(3)
+        [note] = json.loads(self.other_client('notes', 'show'))
+        self.assertEqual(note['content'], 'One\0two')
 
     @unittest.skipUnless('SS_FIXTURE_SERVER' in os.environ, 'run.mjs starts the server')
     def test_store_that_fails(self):
