@@ -510,12 +510,16 @@ describe('C3a CalendarImport reports only acknowledged events and retries only t
     ['another numbered calendar', 'Semester 1', ['Semester 2']],
     ['a date', 'Plan 2026', ['Plan 2026-12']],
     ['both files chosen together', 'Calendar', ['Calendar', 'Calendar (1)']],
-  ])('guided keeps %s apart from a file imported before', async (_, first, names) => {
+    ['a calendar named Work 2', 'Work', ['Work 2'], true],
+    ['a calendar named Team 1', 'Team', ['Team-1'], true],
+  ])('guided keeps %s apart from a file imported before', async (_, first, names, named = false) => {
+    // The calendar's own name, in the file.
+    const calendar = (name: string) => named ? name.replace('-', ' ') : undefined
     const account = setupFree()
-    const { container } = await dropFiles([seriesFile(first, 15)], true)
+    const { container } = await dropFiles([seriesFile(first, 15, [], calendar(first))], true)
     fireEvent.click(await screen.findByRole('button', { name: /^Import 1 event?$/ }))
     await screen.findByText(/^1 events? imported$/)
-    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: names.map(name => seriesFile(name, name === first ? 15 : 30)) } })
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: names.map(name => seriesFile(name, name === first ? 15 : 30, [], calendar(name))) } })
     fireEvent.click(await screen.findByRole('button', { name: new RegExp(`^Import ${names.length} events?$`) }))
     if (names.length > 1) fireEvent.click(await screen.findByText('Continue'))
     await screen.findByText(/^1 events? imported$/)
