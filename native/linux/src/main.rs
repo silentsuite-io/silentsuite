@@ -17,6 +17,7 @@ mod model;
 mod moment_row;
 mod month;
 mod notes;
+mod notes_page;
 mod paint;
 mod popup;
 mod preferences;

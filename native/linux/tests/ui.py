@@ -1132,6 +1132,92 @@ class DemoTests(AppTestCase):
             self.wait(lambda: self.field('Email or Username'), 'not signed out')
 
 
+class NoteTests(AppTestCase):
+    """The notes of the core's made-up account."""
+
+    def launch_notes(self, **options):
+        self.launch_demo(**options)
+        key('alt+4')
+        self.see('Lisbon in December,')
+
+    def open_note(self, title):
+        self.press(f'{title},', with_key='Return')
+        self.wait(lambda: self.field('Note title') and self.value('Note title') == title, 'the note is not read')
+
+    def test_list_and_search(self):
+        self.launch_notes(has_lists=True)
+        self.see('Select a note to edit')
+        self.screenshot('notes-list')
+        self.open_note('Lisbon in December')
+        self.screenshot('notes-open')
+        self.press('Hide Work')
+        self.see_no('Planning,')
+        self.press('Show Work')
+        self.see('Planning,')
+        key('ctrl+f')
+        subprocess.run(['xdotool', 'type', 'muskat'], check=True)
+        self.see_no('Planning,')
+        self.see('Grießnockerl,')
+        # The open one stays open.
+        self.assertEqual(self.value('Note title'), 'Lisbon in December')
+
+    def test_dark(self):
+        self.launch_notes(ADW_DEBUG_COLOR_SCHEME='prefer-dark')
+        self.open_note('Planning')
+        self.screenshot('notes-dark')
+
+    def test_create_change_and_delete(self):
+        self.launch_notes()
+        key('ctrl+n')
+        self.wait(lambda: self.field('Note title') and self.value('Note title') == 'Untitled', 'no new note')
+        # The title is ready to be typed over.
+        subprocess.run(['xdotool', 'type', '--delay', '15', 'Packing'], check=True)
+        key('Return')
+        subprocess.run(['xdotool', 'type', '--delay', '15', 'Socks'], check=True)
+        self.see('Unsaved changes')
+        self.see('Packing,')
+        self.see('Saved')
+        self.assertEqual(self.value('Note text'), 'Socks')
+        self.screenshot('notes-new')
+
+        # Going on to another note saves at once.
+        self.type('Socks and shoes', 'Note text')
+        self.open_note('Planning')
+        self.open_note('Packing')
+        self.assertEqual(self.value('Note text'), 'Socks and shoes')
+        key('ctrl+z')
+        self.assertEqual(self.value('Note text'), 'Socks and shoes')
+
+        self.press('Delete note')
+        self.see('Delete note?')
+        self.screenshot('notes-delete')
+        self.press('Cancel')
+        self.see_no('Delete note?')
+        self.press('Delete note')
+        self.see('Delete note?')
+        # The button in the question has the same name.
+        key('Tab')
+        key('space')
+        self.see_no('Packing,')
+        self.see('Select a note to edit')
+
+    def test_conflict_is_saved_as_a_copy(self):
+        self.launch_notes()
+        self.open_note('Planning')
+        self.type('conflict', 'Note title')
+        self.see_text('changed somewhere else')
+        self.screenshot('notes-conflict')
+        # It stays open until that is settled.
+        self.press('Lisbon in December,', with_key='Return')
+        time.sleep(1)
+        self.assertEqual(self.value('Note title'), 'conflict')
+        self.press('Save as a copy')
+        self.see('conflict (conflicted copy),')
+        self.assertEqual(self.value('Note title'), 'conflict (conflicted copy)')
+        self.see_no('This note changed')
+        self.see('Planning,')
+
+
 class TaskTests(AppTestCase):
     """The tasks of the core's made-up account."""
 

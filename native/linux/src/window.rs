@@ -25,6 +25,7 @@ use crate::frame::{Frame, Problem, Target};
 use crate::look::{self, icon, Choices, Theme};
 use crate::model::{discard_problem, message, refusal, Changed, Model};
 use crate::moment_row::name_menu_button;
+use crate::notes_page::NotesPage;
 use crate::preferences;
 use crate::question::{self, Kind};
 use crate::reminders::Reminders;
@@ -36,10 +37,11 @@ use crate::tasks::TasksView;
 use crate::week::Drawn;
 
 /// shortcuts.ui lists them for the user.
-pub const KEYS: [(&str, &[&str]); 16] = [
+pub const KEYS: [(&str, &[&str]); 17] = [
     ("win.area::calendar", &["<Alt>1"]),
     ("win.area::tasks", &["<Alt>2"]),
     ("win.area::contacts", &["<Alt>3"]),
+    ("win.area::notes", &["<Alt>4"]),
     ("win.search", &["<Ctrl>f"]),
     ("win.view::month", &["<Ctrl>1"]),
     ("win.view::week", &["<Ctrl>2"]),
@@ -57,6 +59,9 @@ pub const KEYS: [(&str, &[&str]); 16] = [
 
 /// Where the web app has something that this app does not have yet.
 const NOT_YET: [&str; 2] = ["Not available yet", "Use the web app for this."];
+
+/// A note that was not saved is not edited again, because another client may have it by now.
+const SAVE_COPY: &str = "Save as a copy";
 
 /// What the window is about, as the sidebar offers it.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -107,7 +112,7 @@ impl Area {
             Self::Calendar => ("Calendars", "calendar", ""),
             Self::Tasks => ("Task Lists", "task list", "New Task"),
             Self::Contacts => ("Address Books", "address book", "New Contact"),
-            Self::Notes => ("Notebooks", "notebook", ""),
+            Self::Notes => ("Notebooks", "notebook", "New note"),
             Self::Admin | Self::Settings => return None,
         };
         Some((Words { title, one }, new))
@@ -148,6 +153,7 @@ pub struct MainWindow {
     calendar: Rc<CalendarPage>,
     tasks: Rc<TasksView>,
     contacts: Rc<ContactsView>,
+    notes: Rc<NotesPage>,
     new: gio::SimpleAction,
     new_button: gtk::Button,
     new_event: gtk::Button,
@@ -222,7 +228,8 @@ impl MainWindow {
         name_new(&new_event, "New event");
         let main = Rc::new(Self {
             tasks: TasksView::new(),
-            contacts: ContactsView::new(client),
+            contacts: ContactsView::new(client.clone()),
+            notes: NotesPage::new(client),
             reminders: Reminders::new(app, model.clone()),
             model,
             window: adw::ApplicationWindow::builder()
@@ -308,6 +315,11 @@ impl MainWindow {
                 watcher.find_events();
             }
             Changed::Tasks | Changed::Contacts => watcher.draw(),
+            Changed::Notes => {
+                watcher.draw();
+                let notes = watcher.notes.clone();
+                glib::spawn_future_local(async move { notes.refresh().await });
+            }
             Changed::Sync => {
                 watcher.draw_sync();
                 if watcher.locked.get() != watcher.model.is_locked() {
@@ -418,6 +430,15 @@ impl MainWindow {
         if !self.reminders.are_shown() {
             return self.quit();
         }
+        if self.notes.has_changes() {
+            let main = self.clone();
+            glib::spawn_future_local(async move {
+                // Nobody would see that it was not saved.
+                if !main.notes.save().await {
+                    main.show_window();
+                }
+            });
+        }
         let editor = self.editor.borrow().clone();
         let Some(editor) = editor.filter(|editor| editor.has_changes()) else {
             return self.window.set_visible(false);
@@ -452,8 +473,20 @@ impl MainWindow {
         });
     }
 
-    /// Asks first if something is lost: typed text, or a change that could not be stored.
+    /// Saves the open note first.
     fn quit(self: &Rc<Self>) {
+        if !self.notes.has_changes() {
+            return self.quit_unless_lost(false);
+        }
+        let main = self.clone();
+        glib::spawn_future_local(async move {
+            let is_safe = main.notes.save().await;
+            main.quit_unless_lost(!is_safe);
+        });
+    }
+
+    /// Asks first if something is lost: typed text, or a change that could not be stored.
+    fn quit_unless_lost(self: &Rc<Self>, has_note: bool) {
         let Some(app) = self.window.application() else {
             return;
         };
@@ -461,7 +494,8 @@ impl MainWindow {
         let waiting = self.model.waiting();
         let waiting = waiting.iter().filter(|change| !change.stored).count();
         let is_changing = !self.changing.borrow().is_empty();
-        let has_changes = is_changing || editor.is_some_and(|editor| editor.has_changes());
+        let has_changes =
+            has_note || is_changing || editor.is_some_and(|editor| editor.has_changes());
         if waiting == 0 && !has_changes {
             app.quit();
             return;
@@ -545,7 +579,8 @@ impl MainWindow {
                 Area::Calendar => {}
                 Area::Tasks => return main.edit(Target::NewTask),
                 Area::Contacts => return main.edit(Target::NewContact),
-                Area::Notes | Area::Admin | Area::Settings => return,
+                Area::Notes => return main.new_note(),
+                Area::Admin | Area::Settings => return,
             }
             // Now, to the nearest half hour, whatever is on screen.
             let start = (seconds(now()) + 900).div_euclid(1800) * 1800;
@@ -573,7 +608,8 @@ impl MainWindow {
                 Area::Calendar => main.calendar.search.grab_focus(),
                 Area::Tasks => main.tasks.search.entry.grab_focus(),
                 Area::Contacts => main.contacts.search.entry.grab_focus(),
-                Area::Notes | Area::Admin | Area::Settings => false,
+                Area::Notes => main.notes.search.entry.grab_focus(),
+                Area::Admin | Area::Settings => false,
             };
         });
         self.on(&action("sync", None), |main, _| {
@@ -714,6 +750,7 @@ impl MainWindow {
             .add_named(&self.calendar.root, Some(Area::Calendar.name()));
         self.views.add_named(&self.tasks.root, Some("tasks"));
         self.views.add_named(&self.contacts.root, Some("contacts"));
+        self.views.add_named(&self.notes.root, Some("notes"));
         self.connect_views();
         self.views
             .add_named(&problem_page("Could Not Load Your Data"), Some("problem"));
@@ -731,7 +768,7 @@ impl MainWindow {
             .build();
         self.views
             .add_named(&look::with_tile(locked), Some("locked"));
-        for area in [Area::Notes, Area::Admin, Area::Settings] {
+        for area in [Area::Admin, Area::Settings] {
             let page = not_yet_page(area.entry());
             if area == Area::Settings {
                 let reminders = gtk::Button::builder()
@@ -844,6 +881,19 @@ impl MainWindow {
                 glib::spawn_future_local(async move { main.model.find_contacts(search).await });
             }
         ));
+        self.notes.search.connect_changed(glib::clone!(
+            #[weak(rename_to = main)]
+            self,
+            move || {
+                let search = main.notes.search.text();
+                glib::spawn_future_local(async move { main.model.find_notes(search).await });
+            }
+        ));
+        self.notes.connect_sign_in(glib::clone!(
+            #[weak(rename_to = main)]
+            self,
+            move || main.sign_in_again()
+        ));
         self.tasks.connect_set_done(glib::clone!(
             #[weak(rename_to = main)]
             self,
@@ -893,6 +943,21 @@ impl MainWindow {
                 .find(&main.model.client, calendars, |id| hidden.contains(id))
                 .await;
         });
+    }
+
+    fn new_note(&self) {
+        let writable = |book: &ItemList| book.can_write;
+        let mut books = self.model.notebooks();
+        books.retain(writable);
+        let shown: Vec<_> = books
+            .iter()
+            .filter(|book| !self.hidden.borrow().contains(&book.id))
+            .cloned()
+            .collect();
+        let books = if shown.is_empty() { books } else { shown };
+        if let Some(id) = self.notes.notebook_for_new(&books) {
+            glib::spawn_future_local(self.notes.clone().create(id));
+        }
     }
 
     fn edit_new(self: &Rc<Self>, start: CivilDateTime, end: CivilDateTime) {
@@ -1021,8 +1086,13 @@ impl MainWindow {
     }
 
     fn show_area(self: &Rc<Self>, area: Area) {
-        if self.area.replace(area) == area {
+        let before = self.area.replace(area);
+        if before == area {
             return;
+        }
+        if before == Area::Notes {
+            let notes = self.notes.clone();
+            glib::spawn_future_local(async move { notes.save().await });
         }
         self.area_action.set_state(&area.name().to_variant());
         self.draw();
@@ -1044,7 +1114,8 @@ impl MainWindow {
             }
             Area::Tasks => self.model.task_lists(),
             Area::Contacts => self.model.address_books(),
-            Area::Notes | Area::Admin | Area::Settings => Vec::new(),
+            Area::Notes => self.model.notebooks(),
+            Area::Admin | Area::Settings => Vec::new(),
         }
     }
 
@@ -1237,6 +1308,7 @@ impl MainWindow {
             self.calendar.hide_toast();
             self.tasks.search.entry.set_text("");
             self.contacts.search.entry.set_text("");
+            self.notes.forget();
         }
         let area = self.area.get();
         self.new.set_enabled(self.can_create(area));
@@ -1272,7 +1344,8 @@ impl MainWindow {
             Area::Calendar => self.model.failed(),
             Area::Tasks => self.model.tasks_failed(),
             Area::Contacts => self.model.contacts_failed(),
-            Area::Notes | Area::Admin | Area::Settings => {
+            Area::Notes => self.model.notes_failed(),
+            Area::Admin | Area::Settings => {
                 return self.views.set_visible_child_name(area.name());
             }
         };
@@ -1316,7 +1389,13 @@ impl MainWindow {
                 self.contacts.draw(contacts);
                 self.views.set_visible_child_name(area.name());
             }
-            Area::Notes | Area::Admin | Area::Settings => {}
+            Area::Notes => {
+                let mut notes = self.model.notes();
+                notes.retain(|note| !is_hidden(&note.notebook_id));
+                self.notes.draw(&notes, &lists);
+                self.views.set_visible_child_name(area.name());
+            }
+            Area::Admin | Area::Settings => {}
         }
         // What had the focus was drawn anew.
         if let Some(widget) = focused.and_then(|name| find(&self.views, &name)) {
@@ -1523,10 +1602,16 @@ impl MainWindow {
             WaitingContent::ForEvent { draft: Some(_), .. } => Some(Area::Calendar),
             WaitingContent::ForTask { draft: Some(_), .. } => Some(Area::Tasks),
             WaitingContent::ForContact { draft: Some(_), .. } => Some(Area::Contacts),
+            WaitingContent::ForNote { draft: Some(_), .. } => Some(Area::Notes),
             _ => None,
         };
         if problem.is_some() && area.is_some_and(|area| self.can_create(area)) {
-            answers.push(("Edit", Kind::Main));
+            let answer = if area == Some(Area::Notes) {
+                SAVE_COPY
+            } else {
+                "Edit"
+            };
+            answers.push((answer, Kind::Main));
         }
         self.show_window();
         let answer = question::ask(&self.window, &what, why, &answers).await;
@@ -1535,6 +1620,15 @@ impl MainWindow {
                 let result = self.model.client.discard_change(change.change_id).await;
                 if let Some(why) = result.err().as_ref().and_then(discard_problem) {
                     self.say(&why, "").await;
+                }
+                false
+            }
+            (SAVE_COPY, _) => {
+                if let WaitingContent::ForNote { draft: Some(draft), .. } = change.content {
+                    let client = &self.model.client;
+                    let answer = client.create_note(draft, Some(change.change_id)).await;
+                    let result = answer.map(|answer| answer.result);
+                    self.say_if_not_saved(&change.title, result).await;
                 }
                 false
             }
@@ -1558,10 +1652,14 @@ impl MainWindow {
     }
 
     async fn sign_out(self: Rc<Self>) {
+        let question = "Sign out and delete changes?";
+        let is_safe = self.notes.save().await;
+        if !is_safe && !self.may_delete(question, "Sign Out", 0).await {
+            return;
+        }
         let client = &self.model.client;
         let mut result = client.sign_out(false).await;
         if let Err(CoreError::WaitingChanges { count }) = result {
-            let question = "Sign out and delete changes?";
             if !self.may_delete(question, "Sign Out", count as usize).await {
                 return;
             }

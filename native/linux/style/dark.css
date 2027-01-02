@@ -1111,6 +1111,116 @@ popover.sync-hint label {
 .priority.urgent { color: #fca5a5; }
 
 
+.notes-page {
+  padding: 0 16px 16px;
+}
+
+.notes-side {
+  border-right: 1px solid #253549;
+  margin-right: 16px;
+  padding-right: 16px;
+}
+
+.note-list {
+  background: none;
+}
+
+.note-list > row.note-row {
+  background: #111b27;
+  border: 1px solid #253549;
+  border-radius: 8px;
+  margin-bottom: 6px;
+  padding: 10px 12px;
+}
+
+.note-list > row.note-row:hover {
+  background: #111b27;
+  border-color: rgba(163,179,201,0.3);
+}
+
+.note-list > row.note-row.is-open {
+  background: rgba(16,185,129,0.1);
+  border-color: rgba(16,185,129,0.4);
+}
+
+.note-name {
+  font-weight: 500;
+  font-size: 14px; line-height: 20px;
+}
+
+.note-date {
+  color: #a3b3c9;
+  font-size: 11px;
+}
+
+.note-under {
+  color: #a3b3c9;
+  font-size: 12px; line-height: 15.98px;
+}
+
+.note-dot {
+  border-radius: 9999px;
+  min-height: 8px;
+  min-width: 8px;
+}
+
+.note-notebook {
+  background: #111b27;
+  border: 1px solid #253549;
+  border-radius: 8px;
+  min-height: 38px;
+  padding: 0 12px;
+  font-size: 12px; line-height: 15.98px;
+}
+
+.note-title {
+  background: none;
+  border-bottom: 1px solid #253549;
+  font-weight: 600;
+  padding-bottom: 8px;
+  font-size: 18px; line-height: 28px;
+}
+
+.note-title > placeholder {
+  color: #a3b3c9;
+}
+
+.note-line {
+  color: #a3b3c9;
+  font-size: 12px; line-height: 15.98px;
+}
+
+.note-notice {
+  background: rgba(245,158,11,0.1);
+  border: 1px solid rgba(245,158,11,0.3);
+  border-radius: 6px;
+  padding: 8px 12px;
+  font-size: 12px; line-height: 15.98px;
+}
+
+.note-box {
+  background: #111b27;
+  border: 1px solid #253549;
+  border-radius: 6px;
+}
+
+.note-box textview.note-text,
+.note-box textview.note-text text {
+  background: none;
+  border: none;
+  font-size: 15px;
+  line-height: 24px;
+  outline: none;
+  padding: 0;
+}
+
+.note-nothing {
+  border: 1px dashed #253549;
+  border-radius: 8px;
+  color: #a3b3c9;
+}
+
+
 .cal-page {
   padding: 16px;
 }

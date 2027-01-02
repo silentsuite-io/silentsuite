@@ -1131,3 +1131,114 @@ popover.sync-hint label {
 .priority.medium { color: light-dark($amber-800, $amber-300); }
 .priority.high { color: light-dark($orange-800, $orange-300); }
 .priority.urgent { color: light-dark($red-800, $red-300); }
+
+/* The notes */
+
+.notes-page {
+  padding: 0 16px 16px;
+}
+
+.notes-side {
+  border-right: 1px solid $border;
+  margin-right: 16px;
+  padding-right: 16px;
+}
+
+.note-list {
+  background: none;
+}
+
+.note-list > row.note-row {
+  background: $surface;
+  border: 1px solid $border;
+  border-radius: $radius-lg;
+  margin-bottom: 6px;
+  padding: 10px 12px;
+}
+
+.note-list > row.note-row:hover {
+  background: $surface;
+  border-color: $muted/30;
+}
+
+.note-list > row.note-row.is-open {
+  background: $accent-500/10;
+  border-color: $accent-500/40;
+}
+
+.note-name {
+  font-weight: 500;
+  $text-sm;
+}
+
+.note-date {
+  color: $muted;
+  font-size: 11px;
+}
+
+.note-under {
+  color: $muted;
+  $text-xs;
+}
+
+.note-dot {
+  border-radius: $radius-full;
+  min-height: 8px;
+  min-width: 8px;
+}
+
+.note-notebook {
+  background: $surface;
+  border: 1px solid $border;
+  border-radius: $radius-lg;
+  min-height: 38px;
+  padding: 0 12px;
+  $text-xs;
+}
+
+.note-title {
+  background: none;
+  border-bottom: 1px solid $border;
+  font-weight: 600;
+  padding-bottom: 8px;
+  $text-lg;
+}
+
+.note-title > placeholder {
+  color: $muted;
+}
+
+.note-line {
+  color: $muted;
+  $text-xs;
+}
+
+.note-notice {
+  background: $amber-500/10;
+  border: 1px solid $amber-500/30;
+  border-radius: $radius-md;
+  padding: 8px 12px;
+  $text-xs;
+}
+
+.note-box {
+  background: $surface;
+  border: 1px solid $border;
+  border-radius: $radius-md;
+}
+
+.note-box textview.note-text,
+.note-box textview.note-text text {
+  background: none;
+  border: none;
+  font-size: 15px;
+  line-height: 24px;
+  outline: none;
+  padding: 0;
+}
+
+.note-nothing {
+  border: 1px dashed $border;
+  border-radius: $radius-lg;
+  color: $muted;
+}

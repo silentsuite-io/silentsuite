@@ -10,7 +10,7 @@ use std::sync::Arc;
 use gtk::glib;
 use silentsuite_core::{
     device_zone, Calendar, ChangeListener, CivilDate, ContactEntry, CoreChange, CoreClient,
-    CoreError, DayEvents, ItemList, OfflineCopy, RefusalReason, SessionState, SyncStatus,
+    CoreError, DayEvents, ItemList, NoteEntry, OfflineCopy, RefusalReason, SessionState, SyncStatus,
     TaskEntry, WaitingChange,
 };
 
@@ -23,6 +23,7 @@ pub enum Changed {
     Sync,
     Tasks,
     Contacts,
+    Notes,
     /// Something is due.
     Reminders,
 }
@@ -44,10 +45,16 @@ pub struct Model {
     /// Those the search finds, which are all without one.
     contacts: RefCell<Vec<ContactEntry>>,
     contacts_failed: Cell<bool>,
+    notebooks: RefCell<Vec<ItemList>>,
+    /// Those the search finds.
+    notes: RefCell<Vec<NoteEntry>>,
+    notes_failed: Cell<bool>,
     task_search: RefCell<String>,
     contact_search: RefCell<String>,
+    note_search: RefCell<String>,
     latest_tasks: Cell<u32>,
     latest_contacts: Cell<u32>,
+    latest_notes: Cell<u32>,
     shown: Cell<Option<(CivilDate, i32)>>,
     latest_request: Cell<u32>,
     watcher: OnceCell<Box<dyn Fn(Changed)>>,
@@ -69,10 +76,15 @@ impl Model {
             address_books: RefCell::default(),
             contacts: RefCell::default(),
             contacts_failed: Cell::default(),
+            notebooks: RefCell::default(),
+            notes: RefCell::default(),
+            notes_failed: Cell::default(),
             task_search: RefCell::default(),
             contact_search: RefCell::default(),
+            note_search: RefCell::default(),
             latest_tasks: Cell::default(),
             latest_contacts: Cell::default(),
+            latest_notes: Cell::default(),
             shown: Cell::default(),
             latest_request: Cell::default(),
             watcher: OnceCell::new(),
@@ -143,6 +155,18 @@ impl Model {
         self.contacts_failed.get()
     }
 
+    pub fn notebooks(&self) -> Vec<ItemList> {
+        self.notebooks.borrow().clone()
+    }
+
+    pub fn notes(&self) -> Vec<NoteEntry> {
+        self.notes.borrow().clone()
+    }
+
+    pub fn notes_failed(&self) -> bool {
+        self.notes_failed.get()
+    }
+
     /// Reads for the first time and then whenever the core says so. `watcher` is called when
     /// something is different.
     pub fn listen(self: &Rc<Self>, watcher: impl Fn(Changed) + 'static) {
@@ -160,8 +184,7 @@ impl Model {
                     CoreChange::Tasks => model.read_tasks().await,
                     CoreChange::Contacts => model.read_contacts().await,
                     CoreChange::Reminders => model.tell(Changed::Reminders),
-                    // The app has no notes yet.
-                    CoreChange::Notes => {}
+                    CoreChange::Notes => model.read_notes().await,
                 }
             }
         });
@@ -186,6 +209,7 @@ impl Model {
         self.read_calendar(true).await;
         self.read_tasks().await;
         self.read_contacts().await;
+        self.read_notes().await;
     }
 
     async fn read_sync(&self) {
@@ -289,6 +313,41 @@ impl Model {
         let books = self.client.address_books().await?;
         let contacts = self.client.contacts(search).await?;
         Ok((books, contacts))
+    }
+
+    pub async fn find_notes(&self, search: String) {
+        self.note_search.replace(search);
+        self.read_notes().await;
+    }
+
+    pub async fn read_notes(&self) {
+        let request = self.latest_notes.get() + 1;
+        self.latest_notes.set(request);
+        let search = self.note_search.borrow().clone();
+        let read = match self.username() {
+            None => Ok((Vec::new(), Vec::new())),
+            Some(_) => self.read_notebooks(search).await,
+        };
+        // The user may have typed on meanwhile.
+        if request != self.latest_notes.get() {
+            return;
+        }
+        self.notes_failed.set(read.is_err());
+        if let Ok((notebooks, notes)) = read {
+            self.notebooks.replace(notebooks);
+            self.notes.replace(notes);
+        }
+        self.tell(Changed::Notes);
+    }
+
+    async fn read_notebooks(
+        &self,
+        search: String,
+    ) -> Result<(Vec<ItemList>, Vec<NoteEntry>), CoreError> {
+        let notebooks = self.client.notebooks().await?;
+        let ids = notebooks.iter().map(|book| book.id.clone()).collect();
+        let notes = self.client.notes(search, ids).await?;
+        Ok((notebooks, notes))
     }
 
     async fn read_days(
