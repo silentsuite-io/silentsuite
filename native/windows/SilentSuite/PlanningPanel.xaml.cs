@@ -106,6 +106,7 @@ public sealed partial class PlanningPanel : UserControl
         Body.IsEnabled = false;
         try
         {
+            await page.Tasks.ChoicesWritten; // A list that was just hidden.
             var hidden = await core.DeviceValue("hidden.task");
             var excluded = hidden is null ? null : JsonSerializer.Deserialize<HashSet<string>>(hidden);
             var entries = await core.Tasks("", Dates.Today.ToCivil(), readZone);

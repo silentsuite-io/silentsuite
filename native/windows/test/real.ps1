@@ -857,6 +857,40 @@ Check 'tasks with a real account, which the other client reads whole' {
     Assert (@(Get-Stored 'BEGIN:VTODO' 'tasks').Count -eq 2) 'the two others'
 }
 
+Check 'planning leaves out a list that was hidden while the server is silent' {
+    Open-Preferences 'Experimental'
+    Switch-To 'PlanningEnabled' $true
+    Wait-For 'planning defaults saved' { (Find-Id 'PlanLabel').Current.IsEnabled } | Out-Null
+    Choose-Page 'Calendar'
+    Invoke-Element (Wait-Id 'ShowPlanner')
+    Wait-Name 'Place Milk' $types::Button | Out-Null
+    Invoke-Element (Wait-Id 'HidePlanner')
+    Remove-Item "$env:SS_FIXTURE_WORK/sync-held" -ErrorAction Ignore
+    Set-Content $lose 'hold-sync'
+    try {
+        # It asks the server for the settings, and the choice has to wait behind that.
+        Open-Preferences
+        Wait-For 'the server reply to wait' { Test-Path "$env:SS_FIXTURE_WORK/sync-held" } | Out-Null
+        Open-Section 'Tasks'
+        Hide-List 'Fixture tasks'
+        Choose-Page 'Calendar'
+        Invoke-Element (Wait-Id 'ShowPlanner')
+        Start-Sleep -Seconds 3
+        Assert (Test-Path $lose) 'the server is still silent'
+        Assert (-not (Find-Name 'Place Milk')) 'no task of the hidden list before the answer'
+    } finally {
+        Remove-Item $lose -ErrorAction Ignore
+    }
+    Wait-For 'the panel to be ready' { (Find-Id 'ShowScheduled').Current.IsEnabled } | Out-Null
+    Assert (-not (Find-Name 'Place Milk')) 'no task of the hidden list'
+    Invoke-Element (Wait-Id 'HidePlanner')
+    Open-Section 'Tasks'
+    Invoke-Element (Wait-Name 'Show Fixture tasks' $types::Button)
+    Wait-Line 'Milk' | Out-Null
+    Open-Preferences 'Experimental'
+    Switch-To 'PlanningEnabled' $false
+}
+
 Check 'task clocks and reminders round trip through the other client' {
     Open-Section 'Tasks'
     $plain = "DTSTART;VALUE=DATE:20300601`r`nDUE;VALUE=DATE:20300602"

@@ -17,6 +17,8 @@ public abstract partial class Section : UserControl
     private bool isStarted;
     private Task? readingChoices;
     private Task writingChoices = Task.CompletedTask;
+    /// What the core says about the choices can be older until then.
+    internal Task ChoicesWritten => writingChoices;
     private readonly HashSet<string> hidden = [];
     private string? preferred;
     private int latestLists;

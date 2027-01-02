@@ -178,7 +178,7 @@ public sealed partial class MainPage : UserControl
 
     internal NoteSection Notes => (NoteSection)sections[Place.Notes];
     private ContactSection Contacts => (ContactSection)sections[Place.Contacts];
-    private TaskSection Tasks => (TaskSection)sections[Place.Tasks];
+    internal TaskSection Tasks => (TaskSection)sections[Place.Tasks];
     internal SessionState TaskSession => session;
 
     // A refreshed session object or an expired login does not change who owns
