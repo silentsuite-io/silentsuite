@@ -1045,6 +1045,7 @@
     "accountChanged": "Il tuo account è cambiato durante l’aggiornamento. Accedi di nuovo.",
     "wrongPassword": "La password attuale non è corretta",
     "changeFailed": "Impossibile modificare la password. Riprova.",
+    "changeUnconfirmed": "Il server non ha risposto. La nuova password potrebbe essere già attiva: prova prima quella.",
     "somethingWrong": "Qualcosa è andato storto",
     "AccountFingerprint": {
       "title": "Impronta digitale dell'account (Fingerprint)",
@@ -3207,7 +3208,7 @@
     "invalid": "Inserisci un numero intero di minuti da {min} a {max}. Fino ad allora resta valida l’ultima durata corretta."
   },
   "ChangeEmail": {
-    "devices": "I telefoni e il Bridge per computer già connessi continuano a sincronizzare. Mostrano ancora la vecchia email. Prima di uscire da un dispositivo per usare lì la nuova email, aprilo e verifica che tutto sia sincronizzato: uscendo dall’app Android si rimuove la copia locale di calendari, contatti e attività, e il Bridge per computer conserva le modifiche non sincronizzate solo nel vecchio account.",
+    "devices": "L’app Android fino alla versione 0.6.2 smette di funzionare con questo account dopo la modifica. Prima attendi che lì sia tutto sincronizzato ed esci; poi accedi con la nuova email. Gli altri dispositivi restano connessi e potrebbero mostrare ancora la vecchia email. Prima di uscire da un dispositivo, verifica che tutto sia sincronizzato.",
     "receipts": "Poco dopo la modifica, riceverai le ricevute dei pagamenti con carta al nuovo indirizzo.",
     "sent": "Controlla la nuova casella di posta e apri il link per completare la modifica.",
     "unknown": "Se quell’indirizzo può ricevere email, un link di conferma è in arrivo. Aprilo per completare la modifica.",
@@ -3763,7 +3764,7 @@
     "errorText": "Al momento non è stato possibile verificare la tua email. Riprova più tardi o contatta l’assistenza."
   },
   "ConfirmLoginEmail": {
-    "device": "I telefoni e il Bridge desktop con accesso effettuato continuano a sincronizzare. Continuano a mostrare la vecchia email. Prima di uscire da un dispositivo per usare lì la nuova email, aprilo e verifica che tutto sia sincronizzato: uscendo dall’app Android si rimuove la copia locale di calendari, contatti e attività, e il Bridge desktop conserva le modifiche non sincronizzate solo con il vecchio account.",
+    "device": "L’app Android 0.6.2 e precedenti non funziona più con questo account: rimuovi l’account lì e accedi con la nuova email. Gli altri dispositivi restano connessi e potrebbero mostrare ancora la vecchia email. Prima di uscire da un dispositivo, verifica che tutto sia sincronizzato.",
     "contact": "{state, select, applied {Anche le email di fatturazione ora arrivano a questo indirizzo.} pending {Le email di fatturazione passeranno a questo indirizzo quando il pagamento in corso sarà completato.} legacy_hold {Per ora le email di fatturazione e le ricevute della carta continuano ad arrivare all’indirizzo precedente.} other {Le email di fatturazione continuano ad arrivare al tuo indirizzo di contatto precedente. Puoi cambiarlo nelle impostazioni.}}",
     "refused": "{reason, select, taken {Quell’indirizzo è già usato da un altro account.} stale {La tua email di accesso è cambiata di nuovo dopo l’invio di questo link. Richiedi un nuovo link se vuoi ancora questo indirizzo.} superseded {La tua email di accesso è cambiata di nuovo dopo l’invio di questo link. Richiedi un nuovo link se vuoi ancora questo indirizzo.} credentials_changed {La tua password è cambiata dopo l’invio di questo link. Richiedi un nuovo link.} other {Impossibile fare questa modifica. Richiedi un nuovo link da Impostazioni > Account.}}",
     "done": "La tua email di accesso ora è <b>{email}</b>. Usala al prossimo accesso.",

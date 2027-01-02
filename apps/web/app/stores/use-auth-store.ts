@@ -24,7 +24,7 @@ import { clearAccount as clearAccountOfflineQueue, clearAll as clearOfflineQueue
 import { deleteExpiredKeptChanges, deleteKeptChanges, KEPT_CHANGES_MS, keepChanges, refreshKeptChanges, reportNotKept, type KeepingAccount } from '@/app/lib/kept-changes'
 import type { PageNoteText } from '@/app/stores/use-note-store'
 import { clearToasts, showErrorToast } from '@/app/stores/use-toast-store'
-import { androidBoundAccount, checkAndroidSession, isAndroidBundle, rememberAndroidLoginFingerprint } from '@/app/lib/android-bundle'
+import { androidBoundAccount, checkAndroidSession, confirmAndroidAccount, isAndroidBundle, isLoginAllowedForAndroidAccount, rememberAndroidLoginFingerprint } from '@/app/lib/android-bundle'
 import { androidServer, isAndroidOwnServer, matchesAndroidServer } from '@/app/lib/android-server-transport'
 import { clearIOSReminders } from '@/app/lib/ios-reminders'
 import { isIOSStore } from '@/app/lib/ios-store'
@@ -1077,6 +1077,14 @@ function settleAnsweredAccount(answered: string, outcome: SessionOutcome): void 
   const wasHeld = holdOwnedPreferences(changes)
   settleSessionMaterial(outcome)
   if (wasHeld && !changes) rereadScopedStores()
+}
+
+/**
+ * Android: the Billing id this view last held. Read before an answer replaces it; the changed email is
+ * then taken over in the same step that publishes the user, so the two never disagree.
+ */
+async function readAndroidAccountId(): Promise<string | null> {
+  return readHostedValidationMarker()?.userId ?? await secureGet(SESSION_OWNER_KEY).catch(() => null)
 }
 
 /**
@@ -3615,7 +3623,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       syncAdminCookie(isAdmin, confirmedRememberDevice)
       markHostedValidation(data.id, confirmedRememberDevice)
       clearSignupInProgressMarker()
-      if (isAndroidBundle) rememberAndroidLoginFingerprint(owner.epoch, accountFingerprint)
+      if (isAndroidBundle) {
+        rememberAndroidLoginFingerprint(owner.epoch, accountFingerprint)
+        confirmAndroidAccount(data.id, data.email, null, isLoginAllowedForAndroidAccount(email, androidBoundAccount()))
+      }
       set({
         user: { id: data.id, email: data.email ?? email, planId: data.planId ?? 'free', isAdmin, emailVerified: data.emailVerified ?? false, rememberDevice: data.rememberDevice === true, etebasePrincipal: parseEtebasePrincipal(data.etebasePrincipal), onboardedAt: data.onboardedAt ?? null },
         isAuthenticated: true,
@@ -3868,6 +3879,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         return false
       }
       const data = await res.json()
+      const earlierId = isAndroidBundle ? await readAndroidAccountId() : null
       if (!current()) return false
       const rememberDevice = data.rememberDevice === true
       let refreshUnmarked = false
@@ -3905,6 +3917,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       syncAdminCookie(isAdmin, rememberDevice)
       removeOtherSavedCopies(data.id)
       markHostedValidation(data.id, rememberDevice)
+      if (isAndroidBundle) confirmAndroidAccount(data.id, data.email, earlierId)
       set({ user: { id: data.id, email: data.email ?? '', planId: data.planId ?? 'free', isAdmin, emailVerified: data.emailVerified ?? false, rememberDevice, etebasePrincipal: parseEtebasePrincipal(data.etebasePrincipal), onboardedAt: data.onboardedAt ?? null }, isAuthenticated: true, ...tupleForIdentity(get().user, data.id) })
       // Learn a login name changed elsewhere; never blocks or fails the refresh.
       void import('@/app/lib/login-email-change').then((m) => m.syncLoginIdentity()).catch(() => undefined)
@@ -4046,6 +4059,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       const data = res.ok ? await res.json() : null
       deadline.end()
       if (res.ok) {
+        const earlierId = isAndroidBundle ? await readAndroidAccountId() : null
         if (!current()) return
         confirmedRefreshRetrySequence = false
         if (openingOwner && (data.id !== openingOwner || data.rememberDevice !== true ||
@@ -4087,6 +4101,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         syncAdminCookie(isAdmin, rememberDevice)
         removeOtherSavedCopies(data.id)
         markHostedValidation(data.id, rememberDevice)
+        if (isAndroidBundle) confirmAndroidAccount(data.id, data.email, earlierId)
         set({
           user: {
             id: data.id,
@@ -4290,6 +4305,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       if (!refreshRes.ok) return false
       const refreshData = await refreshRes.json()
       deadline.end()
+      const earlierId = isAndroidBundle ? await readAndroidAccountId() : null
       if (!current()) return false
       const rememberDevice = refreshData.rememberDevice === true
       let retryUnmarked = false
@@ -4349,6 +4365,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       removeOtherSavedCopies(refreshData.id)
       markHostedValidation(refreshData.id, rememberDevice)
       rememberFreeLimit(refreshData.id, subData.hostedPlan === 'free')
+      if (isAndroidBundle) confirmAndroidAccount(refreshData.id, refreshData.email, earlierId)
       set({
         user: { id: refreshData.id, email: refreshData.email ?? '', planId: refreshData.planId ?? 'free', isAdmin, emailVerified: refreshData.emailVerified ?? false, rememberDevice, etebasePrincipal: parseEtebasePrincipal(refreshData.etebasePrincipal), onboardedAt: refreshData.onboardedAt ?? null },
         isAuthenticated: true,

@@ -8,6 +8,7 @@ export {
   saveSession,
   getAccountFingerprint,
   changePassword,
+  confirmPasswordChange,
   signAccountDeletion,
   signLoginEmailChange,
   signMfaAction,

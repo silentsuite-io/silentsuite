@@ -1045,6 +1045,7 @@
     "accountChanged": "Dein Konto hat sich währenddessen geändert. Melde dich erneut an.",
     "wrongPassword": "Das aktuelle Passwort ist falsch",
     "changeFailed": "Passwort konnte nicht geändert werden. Versuche es erneut.",
+    "changeUnconfirmed": "Der Server hat nicht geantwortet. Dein neues Passwort gilt vielleicht schon. Probiere es zuerst aus.",
     "somethingWrong": "Etwas ist schiefgelaufen",
     "AccountFingerprint": {
       "title": "Account-Fingerabdruck",
@@ -3207,7 +3208,7 @@
     "invalid": "Gib eine ganze Zahl von {min} bis {max} Minuten ein. Bis dahin gilt die letzte gültige Dauer."
   },
   "ChangeEmail": {
-    "devices": "Angemeldete Telefone und die Desktop-Bridge synchronisieren weiter. Sie zeigen weiterhin deine alte E-Mail-Adresse. Bevor du dich auf einem Gerät abmeldest, um dort die neue Adresse zu nutzen, öffne es und prüfe, ob alles synchronisiert ist: Beim Abmelden löscht die Android-App ihre lokale Kopie deiner Kalender, Kontakte und Aufgaben, und die Desktop-Bridge behält nicht synchronisierte Änderungen nur unter dem alten Konto.",
+    "devices": "Die Android-App bis Version 0.6.2 funktioniert nach der Änderung nicht mehr mit diesem Konto. Warte dort vorher, bis alles synchronisiert ist, und melde dich ab; melde dich danach mit der neuen E-Mail-Adresse an. Andere Geräte bleiben angemeldet und zeigen vielleicht noch die alte Adresse. Prüfe vor jedem Abmelden, ob alles synchronisiert ist.",
     "receipts": "Kurz nach der Änderung gehen Kartenbelege an deine neue Adresse.",
     "sent": "Sieh in deinem neuen Postfach nach und öffne dort den Link, um die Änderung abzuschließen.",
     "unknown": "Wenn diese Adresse E-Mails empfangen kann, ist ein Bestätigungslink unterwegs. Öffne ihn, um die Änderung abzuschließen.",
@@ -3763,7 +3764,7 @@
     "errorText": "Wir konnten deine E-Mail-Adresse gerade nicht bestätigen. Versuch es später erneut oder schreib dem Support."
   },
   "ConfirmLoginEmail": {
-    "device": "Handys und die Desktop-Bridge, die angemeldet sind, synchronisieren weiter. Sie zeigen weiter deine alte E-Mail-Adresse. Bevor du dich auf einem Gerät abmeldest, um dort die neue Adresse zu nutzen, öffne die App und prüfe, dass alles synchronisiert ist: Beim Abmelden löscht die Android-App ihre lokale Kopie deiner Kalender, Kontakte und Aufgaben, und die Desktop-Bridge behält nicht synchronisierte Änderungen nur unter dem alten Konto.",
+    "device": "Die Android-App 0.6.2 und älter funktioniert mit diesem Konto nicht mehr: Entferne das Konto dort und melde dich mit der neuen E-Mail-Adresse an. Andere Geräte bleiben angemeldet und zeigen vielleicht noch deine alte Adresse. Bevor du dich irgendwo abmeldest, prüfe, dass alles synchronisiert ist.",
     "contact": "{state, select, applied {Rechnungs-E-Mails gehen jetzt auch an diese Adresse.} pending {Rechnungs-E-Mails gehen an diese Adresse, sobald deine laufende Zahlung abgeschlossen ist.} legacy_hold {Rechnungs-E-Mails und Kartenbelege gehen vorerst weiter an deine bisherige Adresse.} other {Rechnungs-E-Mails gehen weiter an deine bisherige Kontaktadresse. Du kannst sie in den Einstellungen ändern.}}",
     "refused": "{reason, select, taken {Diese Adresse nutzt schon ein anderes Konto.} stale {Deine Anmelde-E-Mail hat sich nach dem Versand dieses Links noch einmal geändert. Fordere einen neuen Link an, wenn du diese Adresse weiter möchtest.} superseded {Deine Anmelde-E-Mail hat sich nach dem Versand dieses Links noch einmal geändert. Fordere einen neuen Link an, wenn du diese Adresse weiter möchtest.} credentials_changed {Dein Passwort hat sich nach dem Versand dieses Links geändert. Fordere einen neuen Link an.} other {Diese Änderung war nicht möglich. Fordere unter Einstellungen > Konto einen neuen Link an.}}",
     "done": "Deine Anmelde-E-Mail ist jetzt <b>{email}</b>. Nutze sie bei der nächsten Anmeldung.",

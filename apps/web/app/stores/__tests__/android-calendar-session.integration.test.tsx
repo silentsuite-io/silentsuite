@@ -336,7 +336,7 @@ describe('Android calendar session and offline deletions', () => {
     expect(await pendingItems()).toEqual([])
   })
 
-  it('invalidates a refreshed email mismatch with the vault open without mounting the calendar or erasing a deletion', async () => {
+  it('refuses another account\'s refreshed session with the vault open without mounting the calendar or erasing a deletion', async () => {
     await login()
     await initializeVault()
     await queueOfflineDeletion('event-a')
@@ -344,10 +344,9 @@ describe('Android calendar session and offline deletions', () => {
     expect(queued).toEqual([expect.objectContaining({ itemUid: 'event-a' })])
 
     const refreshedEmail = 'different@example.test'
-    refresh.mockResolvedValueOnce(Response.json(billingUser({ email: refreshedEmail })))
+    refresh.mockResolvedValueOnce(Response.json(billingUser({ id: 'another-user', email: refreshedEmail })))
     await expect(useAuthStore.getState().refreshSession()).resolves.toBe(true)
     expect(useAuthStore.getState().user?.email).toBe(refreshedEmail)
-    expect(useEtebaseStore.getState().accountFingerprint).toBe(fingerprintA)
 
     const calendarMounted = vi.fn()
     function Calendar() {
@@ -358,12 +357,45 @@ describe('Android calendar session and offline deletions', () => {
     await waitFor(() => expect(localStorage.getItem('silentsuite-hosted-auth-invalidated')).not.toBeNull())
     expect(useAuthStore.getState().isAuthenticated).toBe(false)
     expect(await secureGet('etebase_session', { storedOnly: true })).toBeNull()
-    expect(syncLogout).toHaveBeenCalledWith('https://sync.example.test/api/v1/authentication/logout/', expect.objectContaining({
-      headers: expect.objectContaining({ Authorization: 'Token fixture-token' }),
-    }))
+    await waitFor(() => expect(deleteSession).toHaveBeenCalled())
     expect(calendarMounted).not.toHaveBeenCalled()
     expect(router.replace).toHaveBeenCalledWith('/login?returnTo=%2Fcalendar%2F')
     expect(await getAll(queueOwner(fingerprintA))).toEqual(queued)
+  })
+
+  it.each(['while open', 'after a restart', 'after an update from an older version', 'after a long pause and an update'])(
+    'stays signed in and syncs waiting changes when the login email changed (%s)', async when => {
+      await login()
+      await initializeVault()
+      await queueOfflineDeletion('event-a')
+      refresh.mockImplementation(async () => Response.json(billingUser({ email: 'renamed@example.test' })))
+      if (when === 'while open') {
+        await expect(useAuthStore.getState().refreshSession()).resolves.toBe(true)
+      } else {
+        useEtebaseStore.getState().destroy()
+        useAuthStore.setState(useAuthStore.getInitialState())
+        setSessionScope(null)
+        // Older versions kept no record of the account; after a week only the saved session names its owner.
+        if (when !== 'after a restart') localStorage.removeItem('silentsuite-android-account-email')
+        if (when === 'after a long pause and an update') localStorage.removeItem('silentsuite-hosted-validation-remembered')
+        await useAuthStore.getState().restoreSession()
+      }
+      expect(useAuthStore.getState().user?.email).toBe('renamed@example.test')
+      await renderAndDrainCalendar()
+      expect(sdk.deleteItem).toHaveBeenCalledTimes(1)
+      expect(await pendingItems()).toEqual([])
+      expect(useAuthStore.getState().isAuthenticated).toBe(true)
+      expect(syncLogout).not.toHaveBeenCalled()
+      expect(deleteSession).not.toHaveBeenCalled()
+      expect(localStorage.getItem('silentsuite-hosted-auth-invalidated')).toBeNull()
+    },
+  )
+
+  it('opens the session Android hands over after the login email changed', async () => {
+    exchange.mockImplementation(async () => Response.json(billingUser({ email: 'renamed@example.test' })))
+    await useAuthStore.getState().login(email, '', undefined, true, { savedSession: fingerprintA, accountFingerprint: fingerprintA })
+    await renderAndDrainCalendar()
+    expect(syncLogout).not.toHaveBeenCalled()
   })
 
   it('retries the real session restore and shows the calendar once billing answers', async () => {
