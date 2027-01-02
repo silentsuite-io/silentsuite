@@ -1363,10 +1363,14 @@ class ContactTests(AppTestCase):
         self.see('29 February')
         self.screenshot('contact-no-year')
 
-        # Neither a group nor a card of a read-only address book can be edited.
-        for name in ['Choir', 'Front Desk']:
-            self.select(name, None)
-            self.see_no('Edit')
+        # A card of a read-only address book cannot be edited. A group can.
+        self.select('Front Desk', None)
+        self.see_no('Edit')
+        self.select('Choir', None)
+        self.press('Edit')
+        self.wait(lambda: self.field('Given Name'), 'the group is not read')
+        key('Escape')
+        self.contact_closes()
 
         self.press('Hide Team')
         self.see_no('Front Desk')
