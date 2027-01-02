@@ -278,9 +278,12 @@ final class KeyboardTests: AppTestCase {
             let deadline = Date().addingTimeInterval(3)
             var focused: [String] = []
             repeat {
-                // All rows of a list say that they have it, also when the focus is elsewhere.
-                focused = responders().map { $0.trimmingCharacters(in: .whitespaces) }
-                    .filter { !$0.hasPrefix("Cell, ") && !$0.hasPrefix("Outline, ") }
+                // All rows of a list say that they have it, also when the focus is elsewhere. A text view
+                // always counts as disabled.
+                focused = app.debugDescription.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+                    .filter { $0.contains(", Keyboard Focused") }
+                    .filter { $0.hasPrefix("TextView, ") || !$0.contains(", Disabled") }
+                    .filter { line in !["Cell, ", "Outline, ", "Window ", "Application, "].contains { line.hasPrefix($0) } }
             } while focused.isEmpty && Date() < deadline
             guard !focused.isEmpty else {
                 return XCTFail("A Tab led to no control. The way was \(way)", file: file, line: line)
