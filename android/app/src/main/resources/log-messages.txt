@@ -139,7 +139,7 @@ Found DURATION without DTSTART; ignoring
 Found Etebase account
 Found deleted exception, removing; then re-schuling original event
 Found dirty exception, increasing SEQUENCE to re-schedule
-Found invalid DUE <= DTSTART; dropping DTSTART
+Found invalid DUE < DTSTART; dropping DTSTART
 Found member of group
 Found property
 Found task
