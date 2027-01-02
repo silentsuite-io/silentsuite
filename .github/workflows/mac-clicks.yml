@@ -1,0 +1,161 @@
+name: Mac clicks
+on:
+  push:
+    branches: ["ci/mac-clicks-0102*"]
+permissions:
+  contents: read
+concurrency:
+  group: mac-clicks-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 45
+    strategy:
+      matrix:
+        include:
+          - kind: new
+            ref: ${{ github.sha }}
+          - kind: base
+            ref: 0414546c6ec56dccbf3aeafcbfbde6ca07ffbd67
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9
+        with:
+          toolchain: '1.98.0'
+          targets: aarch64-apple-darwin
+      - name: Say more about a click that is lost
+        run: |
+          python3 - <<'PY'
+          path = 'native/macos/SilentSuiteUITests/ServerTests.swift'
+          text = open(path).read()
+          old = """            app.buttons["Save"].click()
+                      XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 60), app.debugDescription)
+          """.replace("\n          ", "\n")
+          new = """            let save = app.buttons["Save"]
+                      let before = save.isEnabled
+                      save.click()
+                      let after = save.exists ? String(save.isEnabled) : "gone"
+                      let closed = titleField(app).waitForNonExistence(timeout: 30)
+                      let late = save.exists ? String(save.isEnabled) : "gone"
+                      if !closed { save.click() }
+                      let second = titleField(app).waitForNonExistence(timeout: 30)
+                      XCTAssertTrue(closed, "SAVE before=\\(before) after=\\(after) late=\\(late) second=\\(second)")
+          """.replace("\n          ", "\n")
+          assert text.count(old) == 1, text.count(old)
+          open(path, 'w').write(text.replace(old, new))
+          PY
+          git diff
+      - run: native/macos/build-core.sh
+      - run: |
+          xcodebuild build-for-testing -quiet -project native/macos/SilentSuite.xcodeproj -scheme SilentSuite \
+            -destination 'platform=macOS,arch=arm64' -derivedDataPath "$RUNNER_TEMP/build"
+          tar -czf products.tgz -C "$RUNNER_TEMP/build/Build" Products
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: products-${{ matrix.kind }}
+          path: products.tgz
+          retention-days: 1
+  app:
+    needs: build
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: clicks-new-1
+            os: macos-15
+            kind: new
+          - part: clicks-base-1
+            os: macos-15
+            kind: base
+          - part: clicks-new-2
+            os: macos-15
+            kind: new
+          - part: clicks-base-2
+            os: macos-15
+            kind: base
+          - part: clicks-new-3
+            os: macos-15
+            kind: new
+          - part: clicks-base-3
+            os: macos-15
+            kind: base
+          - part: tab-15
+            os: macos-15
+            kind: new
+            tab: true
+          - part: tab-27
+            os: xcode-27
+            kind: new
+            tab: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: products-${{ matrix.kind }}
+      - name: Unpack the test app
+        run: |
+          sw_vers
+          mkdir candidate
+          tar -xzf products.tgz -C candidate
+          defaults write -g AppleKeyboardUIMode -int 3
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+        if: '!matrix.tab'
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        if: '!matrix.tab'
+        with:
+          node-version: '22.23.5'
+          package-manager-cache: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        if: '!matrix.tab'
+        with:
+          python-version: '3.12'
+      - name: Prepare the sync server
+        if: '!matrix.tab'
+        run: |
+          pnpm --filter @silentsuite/core install --frozen-lockfile
+          python -m venv "$RUNNER_TEMP/server-venv"
+          sed -nE 's/^([A-Za-z0-9._-]+)(\[standard\])?(==[^ ]+).*/\1\3/p' server/requirements.txt > "$RUNNER_TEMP/constraints.txt"
+          "$RUNNER_TEMP/server-venv/bin/python" -m pip install --only-binary=:all: -r server/requirements.in/base.txt -c "$RUNNER_TEMP/constraints.txt"
+          PATH="$(brew --prefix openssl@3)/bin:$PATH" bash desktop/test/fixtures/make-certs.sh "$RUNNER_TEMP/test-ca"
+          node desktop/test/fixtures/hosts.mjs | sudo tee -a /etc/hosts >/dev/null
+          sudo security add-trusted-cert -d -r trustRoot -p ssl -k /Library/Keychains/System.keychain "$RUNNER_TEMP/test-ca/ca.pem"
+      - name: Test
+        run: |
+          mkdir "$RUNNER_TEMP/out"
+          swift native/macos/test/screen.swift & trap 'kill %1' EXIT
+          run() { # <name> <tests...>
+            local name=$1; shift
+            local only=(); for test in "$@"; do only+=("-only-testing:SilentSuiteUITests/$test"); done
+            local command=(xcodebuild test-without-building -quiet -xctestrun "$(echo candidate/Products/*.xctestrun)"
+              -destination 'platform=macOS,arch=arm64' -parallel-testing-enabled NO "${only[@]}"
+              -resultBundlePath "$RUNNER_TEMP/$name.xcresult")
+            if [[ '${{ matrix.tab }}' == true ]]; then "${command[@]}" || true
+            else node native/macos/test/run.mjs "$RUNNER_TEMP/test-ca" "$RUNNER_TEMP/server-venv/bin/python" "${command[@]}" || true
+            fi
+            xcrun xcresulttool get test-results tests --path "$RUNNER_TEMP/$name.xcresult" > "$RUNNER_TEMP/$name.json"
+            jq -r --arg run "$name" '.. | objects | select(.nodeType == "Test Case") | [$run, .name, .result, ([.. | objects | select(.nodeType == "Failure Message") | .name[0:160]] | join("; "))] | @tsv' "$RUNNER_TEMP/$name.json" | tee -a "$RUNNER_TEMP/out/results.tsv"
+            jq -r '.. | objects | select(.nodeType == "Failure Message") | .name' "$RUNNER_TEMP/$name.json" > "$RUNNER_TEMP/out/$name.txt"
+            # The next round must not find this account.
+            pkill -x SilentSuite || true
+            rm -rf "$HOME/Library/Application Support/io.silentsuite.macos.test" "$HOME/Library/Containers/io.silentsuite.macos.test"
+            while security delete-generic-password -s io.silentsuite.macos.test >/dev/null 2>&1; do :; done
+          }
+          if [[ '${{ matrix.tab }}' == true ]]; then
+            run tab KeyboardTests/testEveryTabLeadsToAControl KeyboardTests/testTabLeavesTheTaskList KeyboardTests/testRecurringScopeKeyboardAndCancel
+          else
+            for round in 1 2 3 4 5 6 7 8; do run "move-$round" ServerTests/testVerifyTaskMove; done
+          fi
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: ${{ matrix.part }}
+          path: ${{ runner.temp }}/out
+          retention-days: 2
