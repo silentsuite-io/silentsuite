@@ -43,7 +43,7 @@ vi.mock('@/app/stores/use-toast-store', () => toastMock)
 vi.mock('@/app/stores/use-label-suggestions-store', () => ({ useLabelSuggestionsStore: { getState: () => ({ recordUsage: vi.fn() }) } }))
 
 import { useFreeSelection } from '@/app/lib/hosted-plan'
-import { useEtebaseStore } from '../use-etebase-store'
+import { openHeldNoteRecords, useEtebaseStore } from '../use-etebase-store'
 import { useSyncStore } from '../use-sync-store'
 import { useCalendarStore } from '../use-calendar-store'
 import { useContactStore } from '../use-contact-store'
@@ -1554,7 +1554,8 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
       _setEnvelopeKeyForTests(null)
       if (peer) {
         expect(await replay()).toBe(0)
-        expect(await getAll(queueGuard())).toMatchObject([{ status: 'failed', sealed: expect.anything() }])
+        if (notes) await expectHeldNote(id, 'base-changed', 'Peer edit')
+        else expect(await getAll(queueGuard())).toMatchObject([{ status: 'failed', sealed: expect.anything() }])
       } else {
         fault = 'offline-before-apply'
         expect(await replay()).toBe(0)
@@ -1569,6 +1570,113 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
       expect(new TextDecoder().decode(await saved[0].getContent())).toContain(peer ? 'Peer edit' : notes ? 'New text' : 'SUMMARY:Revised')
       if (notes && !peer) expect(saved[0].getMeta().name).toBe('Revised')
     }
+
+    /** The draft's text waits as the note's own held text, and the list shows what the server has. */
+    async function expectHeldNote(id: string, held: string, shown: string | null) {
+      const [entry, ...others] = await getAll(queueGuard())
+      expect(others).toEqual([])
+      expect(entry).toMatchObject({ type: 'sealed-update', itemUid: id, held, status: 'pending', sealed: expect.anything() })
+      expect(entry!.tempId).toBeUndefined()
+      expect(await openHeldNoteRecords()).toMatchObject([{ itemUid: id, reason: held, draft: { title: 'Revised', content: 'New text' } }])
+      expect(await listed('notes')).toEqual(shown === null ? [] : [shown])
+    }
+
+    /** The texts the app lists once it read the server again. */
+    async function listed(type: 'notes' | 'tasks') {
+      await useEtebaseStore.getState().refreshCollection(type)
+      return (await useEtebaseStore.getState().fetchAllItems(type, getAccountEpoch(), true)).map(row => row.content)
+    }
+
+    async function peerChange(manager: any, id: string, action: 'edit' | 'delete') {
+      const other = await manager.fetch(id)
+      if (action === 'edit') await other.setContent('Peer edit')
+      else other.delete()
+      await manager.transaction([other])
+    }
+
+    const reconnect = () => {
+      server.offline = false
+      useEtebaseStore.setState({ offlineReplayBlocked: false })
+    }
+
+    const amendNote = (id: string, content: string, base: string, title = 'Revised') => useNoteStore.getState().updateNote(id, { title, content }, {
+      base: { title: base ? 'Revised' : 'Untitled', content: base, revision: null },
+    })
+
+    it.each([['notes', 'edit'], ['notes', 'delete'], ['tasks', 'edit'], ['tasks', 'delete']] as const)(
+      'lets go of a %s draft that landed with its reply lost before a peer %s', async (type, action) => {
+        const { id, target } = await createDraft(type)
+        reconnect()
+        fault = 'response-lost'
+        expect(await useSyncStore.getState().replayOfflineQueue()).toBe(0)
+        fault = 'none'
+        const manager = useEtebaseStore.getState().account!.getCollectionManager().getItemManager(target)
+        await peerChange(manager, id, action)
+
+        expect(await useSyncStore.getState().replayOfflineQueue()).toBe(1)
+
+        expect(batches).toEqual(['applied-response-lost', 'acknowledged'])
+        expect(await getAll(queueGuard())).toEqual([])
+        expect(await listed(type)).toEqual(action === 'edit' ? ['Peer edit'] : [])
+      })
+
+    it('keeps draft text typed after the upload that landed as held text when a peer deletes the note', async () => {
+      const { id, target } = await createDraft('notes')
+      reconnect()
+      fault = 'response-lost'
+      expect(await useSyncStore.getState().replayOfflineQueue()).toBe(0)
+      fault = 'none'
+      expect(await amendNote(id, 'New text', '')).toBe(true)
+      await peerChange(useEtebaseStore.getState().account!.getCollectionManager().getItemManager(target), id, 'delete')
+
+      expect(await useSyncStore.getState().replayOfflineQueue()).toBe(0)
+
+      await expectHeldNote(id, 'target-missing', null)
+    })
+
+    it('keeps draft text whose own upload never landed when a peer edits the version before it', async () => {
+      const { id, target } = await createDraft('notes')
+      reconnect()
+      fault = 'response-lost'
+      expect(await useSyncStore.getState().replayOfflineQueue()).toBe(0)
+      expect(await amendNote(id, 'New text', '')).toBe(true)
+      // The amended text is the last attempt, as a landed one would be, but the server never had it.
+      fault = 'offline-before-apply'
+      expect(await useSyncStore.getState().replayOfflineQueue()).toBe(0)
+      fault = 'none'
+      await peerChange(useEtebaseStore.getState().account!.getCollectionManager().getItemManager(target), id, 'edit')
+
+      expect(await useSyncStore.getState().replayOfflineQueue()).toBe(0)
+
+      await expectHeldNote(id, 'base-changed', 'Peer edit')
+    })
+
+    it.each([['notes', 'a refresh'], ['tasks', 'a refresh'], ['notes', 'replay'], ['tasks', 'replay']] as const)(
+      'saves %s typed on while the draft still waits after %s brought its item', async (type, source) => {
+        const { id, notes, target } = await createDraft(type)
+        reconnect()
+        if (source === 'replay') {
+          // The upload is confirmed, but the draft could not be let go of yet.
+          useEtebaseStore.setState({ retireOfflineBase: vi.fn().mockRejectedValueOnce(new Error('Interrupted')).mockResolvedValue(undefined) })
+          expect(await useSyncStore.getState().replayOfflineQueue()).toBe(0)
+        } else {
+          fault = 'response-lost'
+          expect(await useSyncStore.getState().replayOfflineQueue()).toBe(0)
+          fault = 'none'
+          await listed(type)
+        }
+        expect(useEtebaseStore.getState().itemCache.has(id)).toBe(true)
+        expect(await getAll(queueGuard())).toMatchObject([{ type: 'create', tempId: id, status: 'pending' }])
+
+        expect(notes ? await amendNote(id, 'Typed after', '') : await useTaskStore.getState().updateTask(id, { title: 'Typed after' })).toBeTruthy()
+
+        expect(toastMock.showErrorToast).not.toHaveBeenCalled()
+        expect(await useSyncStore.getState().replayOfflineQueue()).toBe(1)
+        expect(await getAll(queueGuard())).toEqual([])
+        const saved = (await useEtebaseStore.getState().account!.getCollectionManager().getItemManager(target).list()).data
+        expect(saved.map((item: any) => item.uid)).toEqual([id])
+        expect(new TextDecoder().decode(await saved[0].getContent())).toContain('Typed after')
+      })
 
     async function createDraft(type: 'notes' | 'tasks', direct = false) {
       await resetDataCache()

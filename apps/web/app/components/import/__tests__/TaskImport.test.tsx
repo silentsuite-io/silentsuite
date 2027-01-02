@@ -736,6 +736,40 @@ describe('TaskImport importing the same file again', () => {
     await screen.findByText('3 already imported tasks were skipped.')
   })
 
+  it('keeps tasks that look the same in several Todoist projects, but counts a file picked twice once', async () => {
+    const project = (name: string, last: string) => new File([['TYPE,CONTENT', 'task,Book venue', 'task,Order food', `task,${last}`].join('\n')], name)
+    const files = () => [project('Wedding.csv', 'Wedding only'), project('Birthday.csv', 'Birthday only'), project('Wedding (1).csv', 'Wedding only')]
+    const choose = async () => {
+      const { container, unmount } = renderWithIntl(<TaskImport onImportComplete={mocks.onImportComplete} />)
+      fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: files() } })
+      fireEvent.click(await screen.findByRole('button', { name: 'Import 6 tasks' }))
+      return unmount
+    }
+    const unmount = await choose()
+    await waitFor(() => expect(mocks.importTasks).toHaveBeenCalledTimes(1))
+    expect(sent().map((task) => task.title)).toEqual(['Book venue', 'Order food', 'Wedding only', 'Book venue', 'Order food', 'Birthday only'])
+    const uids = sent().map((task) => task.uid)
+    expect(new Set(uids).size).toBe(6)
+    unmount()
+
+    // The same selection is recognized when it is imported again.
+    mocks.readCollectionUids.mockResolvedValueOnce(new Set(uids))
+    await choose()
+    await skipMatches(6)
+    await screen.findByText('6 already imported tasks were skipped.')
+  })
+
+  it('takes a task with its own ID from overlapping files once', async () => {
+    const todo = (uid: string, title: string) => `BEGIN:VTODO\nUID:${uid}\nSUMMARY:${title}\nEND:VTODO`
+    const files = [new File([[todo('a', 'One'), todo('a', 'Two')].join('\n')], 'old.ics'),
+      new File([[todo('a', 'One'), todo('a', 'Two'), todo('b', 'Three')].join('\n')], 'new.ics')]
+    const { container } = renderWithIntl(<TaskImport onImportComplete={mocks.onImportComplete} />)
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Import 3 tasks' }))
+    await waitFor(() => expect(mocks.importTasks).toHaveBeenCalledTimes(1))
+    expect(sent().map((task) => task.title)).toEqual(['One', 'Two', 'Three'])
+  })
+
   it('writes nothing when the list cannot be read first', async () => {
     mocks.readCollectionUids.mockResolvedValueOnce(null)
     await importFile(new File(['TYPE,CONTENT\ntask,Milk'], 'todoist.csv'), 1)
@@ -752,5 +786,24 @@ describe('TaskImport platform instructions', () => {
 
     expect(screen.getByText(/Importing a Google Tasks file isn't supported yet/)).toBeTruthy()
     expect(screen.queryByText(/select Tasks/)).toBeNull()
+  })
+})
+
+describe('TaskImport file size limit', () => {
+  async function choose(megabytes: number) {
+    const { container } = renderWithIntl(<TaskImport onImportComplete={vi.fn()} />)
+    const file = new File(['BEGIN:VTODO\nUID:a\nSUMMARY:One\nEND:VTODO'], 'tasks.ics')
+    Object.defineProperty(file, 'size', { value: megabytes * 1024 * 1024 })
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file] } })
+  }
+
+  it('takes back a large exported file', async () => {
+    await choose(50)
+    expect(await screen.findByRole('button', { name: /Import 1 task/ })).toBeEnabled()
+  })
+
+  it('refuses a file over 50 MB', async () => {
+    await choose(51)
+    expect(await screen.findByText('File is too large. Maximum size is 50 MB.')).toBeVisible()
   })
 })

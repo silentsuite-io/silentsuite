@@ -422,7 +422,7 @@
     "calendarHelp": {
       "google": "On a computer, open Google Calendar and go to Settings → Import & export → Export. Unzip the download and select the .ics files below.",
       "apple": "On your Mac, select a calendar in Calendar, choose File → Export → Export and select the .ics file below.",
-      "outlook": "Save your Outlook calendar as an .ics file and choose it below.",
+      "outlook": "In Outlook for Windows, open the calendar and go to File → Save Calendar. Choose the .ics file below.",
       "file": "Select the .ics files from your old calendar app."
     },
     "contactsHelp": {
@@ -1045,6 +1045,7 @@
     "accountChanged": "Your account changed during the password update. Please sign in again.",
     "wrongPassword": "Current password is incorrect",
     "changeFailed": "Failed to change password. Please try again.",
+    "changeUnconfirmed": "The server did not answer. Your new password may already be active, so try it first.",
     "somethingWrong": "Something went wrong",
     "AccountFingerprint": {
       "title": "Account fingerprint",
@@ -1928,6 +1929,8 @@
       "completed": "Completed",
       "cancelled": "Cancelled"
     },
+    "allHidden": "All tasks are hidden",
+    "showAll": "Show all",
     "emptyTitle": "No tasks yet",
     "emptyDescription": "Stay on top of things. Add a task using the input above to get started."
   },
@@ -1942,6 +1945,8 @@
     "list": "List",
     "noFavorites": "No favorite contacts",
     "noFavoritesDescription": "Star a contact to see it here.",
+    "allHidden": "All contacts are hidden",
+    "showAll": "Show all",
     "emptyTitle": "No contacts yet",
     "emptyDescription": "Your address book is empty. Add your first contact to keep your people close.",
     "addContact": "Add Contact",
@@ -2409,6 +2414,7 @@
     "reminder": "Reminder",
     "atDueTime": "At due time",
     "noReminder": "No reminder",
+    "startAfterDue": "The start is after the due date.",
     "seriesStartConflict": "Clear the start date to save. This task repeats from its due date. Adding a start date could change the series.",
     "reminderKept": "Reminder set in another app",
     "listReadOnly": "This task list is read-only",
@@ -2993,14 +2999,13 @@
     "other": "Other",
     "google": "Go to Settings -> Import & Export -> Export",
     "apple": "Open Calendar app -> File -> Export",
-    "outlook": "Open Outlook -> Calendar -> Share -> Export to .ics",
+    "outlook": "In Outlook for Windows: File → Save Calendar",
     "otherCalendar": "Export your calendar as .ics from any app",
     "exportPage": "Open export page",
     "googleContacts": "Go to contacts.google.com → Export → select vCard (.vcf)",
     "appleContacts": "Open Contacts → Select All → File → Export vCard",
-    "outlookContacts": "People → Manage Contacts → Export",
+    "outlookContacts": "Choose a vCard (.vcf). Outlook CSV files won’t work here.",
     "otherContacts": "Export your contacts as .vcf from any app",
-    "appleTasks": "Export from macOS Calendar app (File → Export) — reminders are included as tasks",
     "todoist": "Go to todoist.com → Settings → Export → Download as CSV",
     "googleTasks": "Importing a Google Tasks file isn't supported yet. Google Takeout exports tasks as JSON, which this importer can't read.",
     "otherTasks": "Export your tasks as .ics (VTODO format)",
@@ -3210,7 +3215,7 @@
     "invalid": "Enter a whole number of minutes from {min} to {max}. The last valid length is kept until then."
   },
   "ChangeEmail": {
-    "devices": "Phones and the desktop Bridge that are signed in keep syncing. They keep showing your old email. Before you sign out on a device to use the new email there, open it and make sure everything has synced: signing out of the Android app removes its local copy of your calendars, contacts and tasks, and the desktop Bridge keeps unsynced changes only under the old account.",
+    "devices": "Android app 0.6.2 and older stops working with this account after the change. Before it, wait until everything there has synced and sign out; afterwards sign in with the new email. Other devices stay signed in and may still show your old email. Before you sign out anywhere, make sure everything has synced.",
     "receipts": "Card receipts go to your new address soon after the change.",
     "sent": "Check your new inbox and open the link there to finish the change.",
     "unknown": "If that address can receive email, a confirmation link is on its way. Open it to finish the change.",
@@ -3236,7 +3241,7 @@
     "title": "Desktop bridge",
     "intro": "Install the SilentSuite bridge to use SilentSuite from supported desktop clients such as Thunderbird, Calendar on macOS, GNOME Calendar, Evolution, KDE Kontact, or Outlook on Windows.",
     "download": "Download the bridge",
-    "release": "View latest release on GitHub",
+    "release": "Download",
     "docs": "Read the bridge documentation",
     "encrypted": "Stays end-to-end encrypted",
     "details": "The bridge runs locally on <code>localhost:37358</code>. Plain DAV stays inside <code>localhost</code>; all upstream traffic is end-to-end encrypted Etebase."
@@ -3766,7 +3771,7 @@
     "errorText": "We could not verify your email at this time. Please try again later or contact support."
   },
   "ConfirmLoginEmail": {
-    "device": "Phones and the desktop Bridge that are signed in keep syncing. They keep showing your old email. Before you sign out on a device to use the new email there, open it and make sure everything has synced: signing out of the Android app removes its local copy of your calendars, contacts and tasks, and the desktop Bridge keeps unsynced changes only under the old account.",
+    "device": "Android app 0.6.2 and older no longer works with this account: remove the account there and sign in with the new email. Other devices stay signed in and may still show your old email. Before you sign out anywhere, make sure everything has synced.",
     "contact": "{state, select, applied {Billing emails now go to this address too.} pending {Billing emails move to this address once your current payment has finished.} legacy_hold {Billing emails and card receipts keep going to your previous address for now.} other {Billing emails keep going to your previous contact address. You can change it in Settings.}}",
     "refused": "{reason, select, taken {That address is already used by another account.} stale {Your login email changed again after this link was sent. Request a new link if you still want this address.} superseded {Your login email changed again after this link was sent. Request a new link if you still want this address.} credentials_changed {Your password changed after this link was sent. Request a new link.} other {This change could not be made. Request a new link from Settings > Account.}}",
     "done": "Your login email is now <b>{email}</b>. Use it next time you sign in.",

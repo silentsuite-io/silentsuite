@@ -422,7 +422,7 @@
     "calendarHelp": {
       "google": "Öffne Google Kalender am Computer und gehe zu Einstellungen → Importieren & Exportieren → Exportieren. Entpacke die ZIP-Datei und wähle unten die .ics-Dateien aus.",
       "apple": "Wähle auf dem Mac in Kalender einen Kalender aus. Gehe zu Ablage → Exportieren → Exportieren und wähle unten die .ics-Datei aus.",
-      "outlook": "Speichere deinen Outlook-Kalender als .ics-Datei und wähle sie unten aus.",
+      "outlook": "Öffne in Outlook für Windows den Kalender und gehe zu Datei → Kalender speichern. Wähle die .ics-Datei unten aus.",
       "file": "Wähle die .ics-Dateien aus deiner bisherigen Kalender-App aus."
     },
     "contactsHelp": {
@@ -1045,6 +1045,7 @@
     "accountChanged": "Dein Konto hat sich währenddessen geändert. Melde dich erneut an.",
     "wrongPassword": "Das aktuelle Passwort ist falsch",
     "changeFailed": "Passwort konnte nicht geändert werden. Versuche es erneut.",
+    "changeUnconfirmed": "Der Server hat nicht geantwortet. Dein neues Passwort gilt vielleicht schon. Probiere es zuerst aus.",
     "somethingWrong": "Etwas ist schiefgelaufen",
     "AccountFingerprint": {
       "title": "Account-Fingerabdruck",
@@ -1928,6 +1929,8 @@
       "completed": "Erledigt",
       "cancelled": "Abgebrochen"
     },
+    "allHidden": "Alle Aufgaben sind ausgeblendet",
+    "showAll": "Alle anzeigen",
     "emptyTitle": "Noch keine Aufgaben",
     "emptyDescription": "Füge oben deine erste Aufgabe hinzu."
   },
@@ -1942,6 +1945,8 @@
     "list": "Liste",
     "noFavorites": "Keine Favoriten",
     "noFavoritesDescription": "Markiere einen Kontakt als Favoriten, damit er hier erscheint.",
+    "allHidden": "Alle Kontakte sind ausgeblendet",
+    "showAll": "Alle anzeigen",
     "emptyTitle": "Noch keine Kontakte",
     "emptyDescription": "Dein Adressbuch ist leer. Füge deinen ersten Kontakt hinzu.",
     "addContact": "Kontakt hinzufügen",
@@ -2409,6 +2414,7 @@
     "reminder": "Erinnerung",
     "atDueTime": "Zur Fälligkeit",
     "noReminder": "Keine Erinnerung",
+    "startAfterDue": "Der Start liegt nach der Fälligkeit.",
     "seriesStartConflict": "Lösche das Startdatum, um zu speichern. Diese Aufgabe wiederholt sich ab dem Fälligkeitsdatum. Ein Startdatum könnte die Serie ändern.",
     "reminderKept": "Erinnerung in einer anderen App festgelegt",
     "listReadOnly": "Diese Aufgabenliste ist schreibgeschützt",
@@ -2993,14 +2999,13 @@
     "other": "Andere",
     "google": "Gehe zu Einstellungen -> Importieren & Exportieren -> Exportieren",
     "apple": "Öffne die App „Kalender“ -> Ablage -> Exportieren",
-    "outlook": "Öffne Outlook -> Kalender -> Freigeben -> Als .ics exportieren",
+    "outlook": "In Outlook für Windows: Datei → Kalender speichern",
     "otherCalendar": "Exportiere deinen Kalender aus einer beliebigen App als .ics",
     "exportPage": "Exportseite öffnen",
     "googleContacts": "Gehe zu contacts.google.com → Exportieren → vCard (.vcf) auswählen",
     "appleContacts": "Öffne Kontakte → Alle auswählen → Ablage → vCard exportieren",
-    "outlookContacts": "Personen → Kontakte verwalten → Exportieren",
+    "outlookContacts": "Wähle eine vCard (.vcf). CSV-Dateien aus Outlook funktionieren hier nicht.",
     "otherContacts": "Exportiere deine Kontakte aus einer beliebigen App als .vcf",
-    "appleTasks": "Exportiere aus der macOS-App „Kalender“ (Ablage → Exportieren). Erinnerungen werden als Aufgaben übernommen",
     "todoist": "Gehe zu todoist.com → Einstellungen → Exportieren → Als CSV herunterladen",
     "googleTasks": "Eine Datei aus Google Tasks lässt sich noch nicht importieren. Google Takeout exportiert Aufgaben als JSON, das dieser Import nicht lesen kann.",
     "otherTasks": "Exportiere deine Aufgaben als .ics (VTODO-Format)",
@@ -3210,7 +3215,7 @@
     "invalid": "Gib eine ganze Zahl von {min} bis {max} Minuten ein. Bis dahin gilt die letzte gültige Dauer."
   },
   "ChangeEmail": {
-    "devices": "Angemeldete Telefone und die Desktop-Bridge synchronisieren weiter. Sie zeigen weiterhin deine alte E-Mail-Adresse. Bevor du dich auf einem Gerät abmeldest, um dort die neue Adresse zu nutzen, öffne es und prüfe, ob alles synchronisiert ist: Beim Abmelden löscht die Android-App ihre lokale Kopie deiner Kalender, Kontakte und Aufgaben, und die Desktop-Bridge behält nicht synchronisierte Änderungen nur unter dem alten Konto.",
+    "devices": "Die Android-App bis Version 0.6.2 funktioniert nach der Änderung nicht mehr mit diesem Konto. Warte dort vorher, bis alles synchronisiert ist, und melde dich ab; melde dich danach mit der neuen E-Mail-Adresse an. Andere Geräte bleiben angemeldet und zeigen vielleicht noch die alte Adresse. Prüfe vor jedem Abmelden, ob alles synchronisiert ist.",
     "receipts": "Kurz nach der Änderung gehen Kartenbelege an deine neue Adresse.",
     "sent": "Sieh in deinem neuen Postfach nach und öffne dort den Link, um die Änderung abzuschließen.",
     "unknown": "Wenn diese Adresse E-Mails empfangen kann, ist ein Bestätigungslink unterwegs. Öffne ihn, um die Änderung abzuschließen.",
@@ -3236,7 +3241,7 @@
     "title": "Desktop-Bridge",
     "intro": "Installiere die SilentSuite-Bridge, um SilentSuite in unterstützten Programmen zu nutzen, zum Beispiel in Thunderbird, Kalender auf macOS, GNOME Kalender, Evolution, KDE Kontact oder Outlook unter Windows.",
     "download": "Bridge herunterladen",
-    "release": "Neueste Version auf GitHub ansehen",
+    "release": "Herunterladen",
     "docs": "Dokumentation zur Bridge lesen",
     "encrypted": "Bleibt Ende-zu-Ende-verschlüsselt",
     "details": "Die Bridge läuft lokal unter <code>localhost:37358</code>. Unverschlüsseltes DAV bleibt innerhalb von <code>localhost</code>; alles, was zum Server geht, ist Ende-zu-Ende-verschlüsseltes Etebase."
@@ -3766,7 +3771,7 @@
     "errorText": "Wir konnten deine E-Mail-Adresse gerade nicht bestätigen. Versuch es später erneut oder schreib dem Support."
   },
   "ConfirmLoginEmail": {
-    "device": "Handys und die Desktop-Bridge, die angemeldet sind, synchronisieren weiter. Sie zeigen weiter deine alte E-Mail-Adresse. Bevor du dich auf einem Gerät abmeldest, um dort die neue Adresse zu nutzen, öffne die App und prüfe, dass alles synchronisiert ist: Beim Abmelden löscht die Android-App ihre lokale Kopie deiner Kalender, Kontakte und Aufgaben, und die Desktop-Bridge behält nicht synchronisierte Änderungen nur unter dem alten Konto.",
+    "device": "Die Android-App 0.6.2 und älter funktioniert mit diesem Konto nicht mehr: Entferne das Konto dort und melde dich mit der neuen E-Mail-Adresse an. Andere Geräte bleiben angemeldet und zeigen vielleicht noch deine alte Adresse. Bevor du dich irgendwo abmeldest, prüfe, dass alles synchronisiert ist.",
     "contact": "{state, select, applied {Rechnungs-E-Mails gehen jetzt auch an diese Adresse.} pending {Rechnungs-E-Mails gehen an diese Adresse, sobald deine laufende Zahlung abgeschlossen ist.} legacy_hold {Rechnungs-E-Mails und Kartenbelege gehen vorerst weiter an deine bisherige Adresse.} other {Rechnungs-E-Mails gehen weiter an deine bisherige Kontaktadresse. Du kannst sie in den Einstellungen ändern.}}",
     "refused": "{reason, select, taken {Diese Adresse nutzt schon ein anderes Konto.} stale {Deine Anmelde-E-Mail hat sich nach dem Versand dieses Links noch einmal geändert. Fordere einen neuen Link an, wenn du diese Adresse weiter möchtest.} superseded {Deine Anmelde-E-Mail hat sich nach dem Versand dieses Links noch einmal geändert. Fordere einen neuen Link an, wenn du diese Adresse weiter möchtest.} credentials_changed {Dein Passwort hat sich nach dem Versand dieses Links geändert. Fordere einen neuen Link an.} other {Diese Änderung war nicht möglich. Fordere unter Einstellungen > Konto einen neuen Link an.}}",
     "done": "Deine Anmelde-E-Mail ist jetzt <b>{email}</b>. Nutze sie bei der nächsten Anmeldung.",

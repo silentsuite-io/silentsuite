@@ -18,7 +18,7 @@ const mocks = vi.hoisted(() => {
     (selector: (state: typeof etebaseState) => unknown) => selector(etebaseState),
     { getState: () => etebaseState },
   )
-  return { authStore, etebaseStore, logIn: vi.fn(), changePassword: vi.fn() }
+  return { authStore, etebaseStore, logIn: vi.fn(), changePassword: vi.fn(), confirmPasswordChange: vi.fn() }
 })
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }))
@@ -36,6 +36,7 @@ vi.mock('@silentsuite/core', () => ({
   isMfaRequiredError: (err: any) => err?.content?.code === 'mfa_required',
   logout: vi.fn(),
   changePassword: mocks.changePassword,
+  confirmPasswordChange: mocks.confirmPasswordChange,
   saveSession: vi.fn(async () => 'session'),
 }))
 
@@ -71,5 +72,32 @@ describe('SecurityPage change password: why the current-password check failed', 
     await submitPasswordChange()
     expect(await screen.findByText(text)).toBeInTheDocument()
     expect(mocks.changePassword).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['the new password works', sdkError('NetworkError'), true, /Password updated successfully|Password changed/],
+    ['the browser sent it again and that was refused', sdkError('UnauthorizedError', { content: { code: 'login_bad_signature' } }), true, /Password updated successfully|Password changed/],
+    ['nothing can be confirmed', sdkError('NetworkError'), false, 'The server did not answer. Your new password may already be active, so try it first.'],
+  ])('does not report a failure when the answer to the change is lost: %s', async (_label, error, active, text) => {
+    mocks.logIn.mockResolvedValueOnce({})
+    mocks.changePassword.mockRejectedValueOnce(error)
+    mocks.confirmPasswordChange.mockReset().mockResolvedValueOnce(active)
+    renderWithIntl(<SecurityPage />)
+    await submitPasswordChange()
+    expect(await screen.findByText(text)).toBeInTheDocument()
+    expect(screen.queryByText(/Failed to change password/)).toBeNull()
+    expect(mocks.confirmPasswordChange).toHaveBeenCalledWith(mocks.etebaseStore.getState().account, 'NewPassw0rd')
+  })
+
+  it.each([
+    sdkError('HTTPError', { status: 400 }),
+    sdkError('UnauthorizedError', { content: { code: 'login_bad_signature' } }),
+  ])('still reports a change the server refused as failed: $name', async error => {
+    mocks.logIn.mockResolvedValueOnce({})
+    mocks.changePassword.mockRejectedValueOnce(error)
+    mocks.confirmPasswordChange.mockReset().mockResolvedValueOnce(false)
+    renderWithIntl(<SecurityPage />)
+    await submitPasswordChange()
+    expect(await screen.findByText('Failed to change password. Please try again.')).toBeInTheDocument()
   })
 })

@@ -124,7 +124,7 @@ export function FingerprintConfirmDialog({
         <div id={descriptionId} data-testid="fingerprint-dialog-body" className="min-h-0 flex-1 space-y-2 overflow-y-auto text-xs text-[rgb(var(--muted))]">
           {children}
         </div>
-        <code className="block shrink-0 break-all rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-3 font-mono text-xs text-[rgb(var(--foreground))]">
+        <code className="block shrink-0 whitespace-pre-wrap break-words rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-3 font-mono text-xs text-[rgb(var(--foreground))]">
           {fingerprint}
         </code>
         <div className="flex shrink-0 justify-end gap-2">

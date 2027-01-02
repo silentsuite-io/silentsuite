@@ -17,8 +17,10 @@ const core = vi.hoisted(() => ({
   encodeLoginEmailChangeRequest: vi.fn(() => new Uint8Array([0x82, 9])),
 }))
 const state = vi.hoisted(() => ({ user: null as any, live: null as any }))
+const rememberAndroidLogin = vi.hoisted(() => vi.fn())
 
 vi.mock('@silentsuite/core', () => core)
+vi.mock('@/app/lib/android-bundle', async (original) => ({ ...await original<object>(), rememberAndroidLogin }))
 vi.mock('@/app/lib/self-hosted', () => ({ isSelfHosted: false, isCustomServer: (url?: string) => !!url }))
 vi.mock('@/app/lib/config', () => ({ BILLING_API_URL: 'https://billing.test', ETEBASE_SERVER_URL: 'https://server.test/' }))
 vi.mock('@/app/stores/use-auth-store', () => ({ useAuthStore: { getState: () => ({ user: state.user }) } }))
@@ -90,6 +92,7 @@ describe.each([
     await syncLoginIdentity()
     expect(await savedUsername()).toEqual({ username: 'new@example.test', identity: { id: 7, loginVersion: 1, username: 'new@example.test' } })
     expect(state.live.user.username).toBe('new@example.test')
+    expect(rememberAndroidLogin).toHaveBeenLastCalledWith('billing-1', 'new@example.test')
     // Stored in the same scope as before, never moved.
     expect(getSessionScope()).toBe(remembered ? 'device' : 'tab')
     expect(sessionStorage.getItem(TAB_SESSION_KEY) !== null).toBe(!remembered)

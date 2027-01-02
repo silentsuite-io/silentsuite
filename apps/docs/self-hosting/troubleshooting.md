@@ -52,7 +52,7 @@ The most common cause is a misconfigured `.env` file (missing or incorrect passw
 
 ### Server Returns 400 Bad Request
 
-**Symptom:** Requests to your domain return `400 Bad Request` or "Invalid HTTP_HOST header".
+**Symptom:** Requests to your domain return `400 Bad Request` or "Invalid host header".
 
 **Fix:** Your domain is not in the `[allowed_hosts]` section of `etebase-server.ini` in your install directory. There is no `ALLOWED_HOSTS` variable in `.env`; setting one has no effect. Edit the ini file and add your domain:
 

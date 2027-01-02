@@ -8,6 +8,7 @@ export {
   saveSession,
   getAccountFingerprint,
   changePassword,
+  confirmPasswordChange,
   signAccountDeletion,
   signLoginEmailChange,
   signMfaAction,
@@ -176,6 +177,7 @@ export {
   toVCard,
   serializeContact,
   deserializeContact,
+  isContactGroup,
 } from './models/contact.js';
 export type { Contact } from './models/contact.js';
 
@@ -262,6 +264,9 @@ export {
   isFloatingICalDateTime,
   recurrenceTimeZone,
   expandEventRecurrence,
+  extraDates,
+  isRepeating,
+  movedExtraDates,
   gapWallClock,
   validStartWallClock,
   eventOccurrenceWallClock,

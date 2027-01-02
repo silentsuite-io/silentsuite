@@ -16,6 +16,7 @@ How-to guides for using SilentSuite -- your private, end-to-end encrypted sync f
 | [External Sharing](./external-sharing.md) | Give an app or AI agent access to chosen collections (shared collections are not end-to-end encrypted) |
 | [Automatic Backups](./automatic-backups.md) | Let the server save encrypted copies to your own Nextcloud or WebDAV server (experimental) |
 | [How Encryption Works](./encryption-explained.md) | Understand what's encrypted, how, and why it matters |
+| [Apps & Integrations](./apps/index.md) | Set up the web app, Android, desktop apps and other calendar and contacts apps |
 | [FAQ](./faq.md) | Frequently asked questions |
 | [Reporting a Problem](./reporting-a-problem.md) | Send a problem report or feature request, and what it includes |
 

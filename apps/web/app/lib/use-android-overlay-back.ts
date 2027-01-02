@@ -1,6 +1,7 @@
 'use client'
 
 import { useLayoutEffect, useRef } from 'react'
+import { usePhoneLayout } from '@/app/hooks/use-match-media'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 
 const HISTORY_KEY = 'silentsuiteAndroidOverlays'
@@ -65,20 +66,23 @@ function scheduleHistoryUpdate() {
 
 /** Open another page once the closing overlays' entries are gone, so it is not rewound with them. */
 export function afterAndroidOverlays(run: () => void) {
-  if (!isAndroidBundle) return run()
+  if (!isAndroidBundle && !entries.length) return run()
   afterEntries = run
   scheduleHistoryUpdate()
 }
 
 /**
- * Give each Android overlay a same-page entry for Back. A busy overlay keeps its entry, and so does
- * one whose `onClose` returns false because it asks something first.
+ * Give each overlay that fills a phone screen a same-page entry for Back, in the Android app and in
+ * phone browsers, where a swipe from the edge would otherwise leave the page behind an open item.
+ * A busy overlay keeps its entry, and so does one whose `onClose` returns false because it asks
+ * something first.
  */
 export function useAndroidOverlayBack(open: boolean, onClose: () => unknown, canClose = true) {
-  usePhoneOverlayBack(isAndroidBundle && open, onClose, canClose)
+  const phone = usePhoneLayout()
+  usePhoneOverlayBack((isAndroidBundle || phone) && open, onClose, canClose)
 }
 
-/** The drawer and search share Back handling with the Android overlays. */
+/** For what fills the screen at any width, such as the drawer and search. */
 export function usePhoneOverlayBack(open: boolean, onClose: () => unknown, canClose = true) {
   const closeRef = useRef({ onClose, canClose })
   useLayoutEffect(() => { closeRef.current = { onClose, canClose } }, [onClose, canClose])

@@ -59,6 +59,8 @@ export class ReferenceServer {
   offlineAfterConflict = false
   transactions: { items: any[]; deps: any[] | undefined }[] = []
   unregistered: string[] = []
+  /** Every uploaded version of each item, newest first, as the reference server's history answers. */
+  private revisions = new Map<string, unknown[]>()
   private stoken = 1
   private held: { arrived: () => void; gate: Promise<boolean>; match?: (method: string, path: string) => boolean } | null = null
   private collections = new Map<string, { collectionType: unknown; collectionKey: unknown; main: any; items: Map<string, any> }>()
@@ -92,6 +94,12 @@ export class ReferenceServer {
     if (!col) throw new Error('unknown collection')
     col.main = stored(collection.encryptedCollection.serialize().item)
     this.stoken += 1
+  }
+
+  private store(col: { main: any; items: Map<string, any> }, item: any) {
+    if (item.uid === col.main.uid) col.main = stored(item)
+    else col.items.set(item.uid, stored(item))
+    this.revisions.set(item.uid, [item.content, ...this.revisions.get(item.uid) ?? []])
   }
 
   private lookup(col: { main: any; items: Map<string, any> }, uid: string) {
@@ -145,6 +153,10 @@ export class ReferenceServer {
         const found = col.items.get(rest[1]!)
         return found ? respond(200, found) : respond(404, { detail: 'Not found.' })
       }
+      if (method === 'get' && rest.length === 3 && rest[0] === 'item' && rest[2] === 'revision') {
+        const data = this.revisions.get(rest[1]!)
+        return data ? respond(200, { data, iterator: null, done: true }) : respond(404, { detail: 'Not found.' })
+      }
       if (method === 'post' && rest.join('/') === 'item/batch') {
         // Reference batch: dependencies are checked, item etags are not.
         const body = msgpackDecode(options.body)
@@ -153,10 +165,7 @@ export class ReferenceServer {
           const current = this.lookup(col, dep.uid)
           if (!current || current.content.uid !== dep.etag) return respond(409, { code: 'wrong_etag', detail: 'Wrong etag' })
         }
-        for (const item of body.items) {
-          if (item.uid === col.main.uid) col.main = stored(item)
-          else col.items.set(item.uid, stored(item))
-        }
+        for (const item of body.items) this.store(col, item)
         this.stoken += 1
         return respond(200, {})
       }
@@ -179,10 +188,7 @@ export class ReferenceServer {
           const current = this.lookup(col, item.uid)
           if (current ? current.content.uid !== item.etag : item.etag != null) return conflict()
         }
-        for (const item of changed) {
-          if (item.uid === col.main.uid) col.main = stored(item)
-          else col.items.set(item.uid, stored(item))
-        }
+        for (const item of changed) this.store(col, item)
         if (changed.length > 0) this.stoken += 1
         return respond(200, {})
       }

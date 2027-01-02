@@ -205,7 +205,7 @@ def test_retained_collection_failing_integrity_check_is_not_uploaded_or_served(t
     assert persisted.eb_col == b"retained-cache"
 
 
-def test_remote_tombstone_preserves_pending_child_for_restoration(tmp_path):
+def test_remote_tombstone_hides_the_collection_and_keeps_its_pending_child(tmp_path):
     database = _database(tmp_path / "remote-tombstone-pending.sqlite")
     user = models.User.create(username="books@example.test", stoken="before")
     collection = models.CollectionEntity.create(
@@ -235,9 +235,9 @@ def test_remote_tombstone_preserves_pending_child_for_restoration(tmp_path):
     service.sync_collection_list()
 
     persisted = models.CollectionEntity.get_by_id(collection.id)
-    assert persisted.deleted is False
-    assert persisted.dirty is True
-    assert persisted.eb_col == b"local-collection-cache"
+    assert persisted.deleted is True
+    assert persisted.dirty is False
+    assert persisted.eb_col == b"remote-tombstone-cache"
     assert models.ItemEntity.get_by_id(pending_item.id).dirty is True
 
 
@@ -352,7 +352,7 @@ def test_remote_collection_deletion_drops_cached_dav_uids(tmp_path):
     assert set(storage._RENDERED_UIDS) == {keep.id}
 
 
-def test_removed_membership_preserves_pending_item_and_marks_collection_dirty(
+def test_removed_membership_hides_the_collection_and_keeps_its_pending_item(
     tmp_path, monkeypatch,
 ):
     database = _database(tmp_path / "pending-removed-membership.sqlite")
@@ -383,6 +383,9 @@ def test_removed_membership_preserves_pending_item_and_marks_collection_dirty(
         deleted=True,
     )
     models.HrefMapper.create(content=pending_item, href="pending-contact.vcf")
+    synced_item = models.ItemEntity.create(
+        collection=collection, uid="synced-contact", eb_item=b"synced-item",
+    )
     manager = MagicMock()
     manager.list.return_value = MagicMock(
         data=[],
@@ -395,8 +398,9 @@ def test_removed_membership_preserves_pending_item_and_marks_collection_dirty(
     service.sync_collection_list()
 
     persisted_collection = models.CollectionEntity.get_by_id(collection.id)
-    assert persisted_collection.deleted is False
-    assert persisted_collection.dirty is True
+    assert persisted_collection.deleted is True
+    assert persisted_collection.dirty is False
+    assert models.ItemEntity.get_or_none(models.ItemEntity.id == synced_item.id) is None
     assert models.ItemEntity.get_by_id(pending_item.id).dirty is True
     assert models.HrefMapper.get_by_id(pending_item.id).href == "pending-contact.vcf"
     assert ("IMMEDIATE", False) in lock_types

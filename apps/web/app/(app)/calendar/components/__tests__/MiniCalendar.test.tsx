@@ -118,6 +118,12 @@ describe('MiniCalendar event dots', () => {
     expect(dotsFor('Wednesday, May 6, 2026')[0]).toHaveStyle({ color: '#10b981' })
   })
 
+  it('shows the extra dates of an event without a repeat rule', () => {
+    storeMock.calendarState.events = [makeEvent({ calendarId: 'green-cal', unknownProperties: ['RDATE:20260512T120000'] })]
+    render(<MiniCalendar />)
+    for (const day of ['Monday, May 4, 2026', 'Tuesday, May 12, 2026']) expect(dotsFor(day)).toHaveLength(1)
+  })
+
   it('shows a moved occurrence on its new day and no dot for a cancelled one', () => {
     const uid = 'override-series'
     storeMock.calendarState.events = [

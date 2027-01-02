@@ -12,7 +12,7 @@ Mozilla Thunderbird supports CalDAV and CardDAV natively (since version 91). Con
 
 1. In Thunderbird, switch to the **Calendar** view.
 2. Right-click the calendar list > **New Calendar**, or click **Add Calendar…**.
-3. Select **On the Network**.
+3. Select **On the Network** and click **Next**.
 4. Enter:
    - **Username**: your account email
    - **Location**: `http://localhost:37358/your@email.com/`
@@ -25,10 +25,10 @@ If a calendar or task list still shows its old name or color, unsubscribe from i
 ## Add Address Books
 
 1. Switch to the **Address Book** view.
-2. Go to **File > New > Address Book > CardDAV Address Book**.
+2. Go to **File > New > Address Book** and choose **Add remote Address Book**. If you don't see the menu bar, press **Alt**. In Thunderbird 140 and older, go to **File > New > Address Book > CardDAV Address Book**.
 3. Enter:
    - **Username**: your account email
-   - **Location**: `http://localhost:37358/your@email.com/`
+   - **URL/Hostname** (older versions: **Location**): `http://localhost:37358/your@email.com/`
 4. Click **Continue**.
 5. Enter your **Bridge DAV password** when prompted.
 6. Select the address books to add.
@@ -57,7 +57,7 @@ Then:
 
 ## Troubleshooting
 
-### "Could not find any calendars"
+### "Could not find calendars at this location"
 
 Make sure the bridge is running. Verify by opening `http://localhost:37358/` in your browser. If the dashboard loads, the bridge is working.
 

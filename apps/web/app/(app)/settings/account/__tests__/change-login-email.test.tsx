@@ -43,7 +43,7 @@ describe('Change email button', () => {
     mocks.request.mockResolvedValueOnce(result)
     renderWithIntl(<ChangeLoginEmail />)
     fireEvent.click(screen.getByRole('button', { name: 'Change email' }))
-    expect(screen.getByText(/Phones and the desktop Bridge that are signed in keep syncing\. They keep showing your old email\. Before you sign out on a device to use the new email there, open it and make sure everything has synced: signing out of the Android app removes its local copy of your calendars, contacts and tasks, and the desktop Bridge keeps unsynced changes only under the old account\./)).toBeInTheDocument()
+    expect(screen.getByText(/Android app 0\.6\.2 and older stops working with this account after the change\. Before it, wait until everything there has synced and sign out; afterwards sign in with the new email\./)).toBeInTheDocument()
     expect(screen.getByText(/Card receipts/)).toBeInTheDocument()
     fireEvent.change(screen.getByLabelText('New email'), { target: { value: 'new@example.test' } })
     fireEvent.change(screen.getByLabelText('Current password'), { target: { value: 'pw' } })

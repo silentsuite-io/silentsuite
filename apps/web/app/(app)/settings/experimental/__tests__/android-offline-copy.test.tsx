@@ -5,6 +5,7 @@ import * as core from '@silentsuite/core'
 import { AndroidHomePolicy } from '@/app/components/android-home-policy'
 import { ProtectedRoute } from '@/app/components/protected-route'
 import { establishLogoutGeneration } from '@/app/lib/account-epoch'
+import { confirmAndroidAccount } from '@/app/lib/android-bundle'
 import { ANDROID_SETTINGS_BRIDGE } from '@/app/lib/android-settings-channel'
 import { androidCalendarsEnabled } from '@/app/lib/hosted-caldav/android'
 import { ETEBASE_SERVER_URL } from '@/app/lib/config'
@@ -253,6 +254,23 @@ it.each([
   expect(await restored.disable()).toBe(true)
   expect(await secureGet('replica:' + ANDROID_REPLICA_ACCOUNT)).toBeNull()
   expect(network).not.toHaveBeenCalled()
+})
+
+it('opens the kept copy offline after the contact email changed', async () => {
+  await act(async () => { start() })
+  const first = (await admitOfflineCopy(true))!
+  confirmAndroidAccount(owner, 'renamed@synthetic.invalid', owner)
+  act(() => useAuthStore.setState({ user: { id: owner, email: 'renamed@synthetic.invalid', rememberDevice: true } as never }))
+  expect((await admitOfflineCopy())?.generation).toBe(first.generation)
+  cleanup()
+  useEtebaseStore.getState().destroy()
+  useAuthStore.setState(useAuthStore.getInitialState())
+  setSessionScope(null)
+  sessionStorage.clear()
+  vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('offline')))
+  await useAuthStore.getState().restoreSession()
+  openProtectedHome()
+  expect(await screen.findByRole('heading', { name: 'Calendar' })).toBeVisible()
 })
 
 it.each(['row', 'email', 'expiry', 'key', 'proof'] as const)('keeps the home closed when offline proof fails for %s', async reason => {

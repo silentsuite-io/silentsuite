@@ -21,7 +21,7 @@ import msgpack
 from etebase import etebase_python
 
 from silentsuite_bridge import auth_browser
-from silentsuite_bridge.local_cache import is_session_refused
+from silentsuite_bridge.local_cache import is_conflict, is_session_refused
 
 HTML = b"<html><body>gateway page</body></html>"
 
@@ -43,6 +43,7 @@ CASES = {
     "empty-405": (405, b"", 0, auth_browser.NOT_SILENTSUITE_MESSAGE),
     "html-200": (200, HTML, 0, auth_browser.NOT_SILENTSUITE_MESSAGE),
     "redirect": (302, b"", 0, auth_browser.NOT_SILENTSUITE_MESSAGE),
+    "conflict": (409, detail("Items failed to validate"), 0, auth_browser.SIGN_IN_FAILED_MESSAGE),
     "other-detail": (400, detail("Login challenge has expired"), 0, auth_browser.SIGN_IN_FAILED_MESSAGE),
 }
 
@@ -101,6 +102,9 @@ def main() -> None:
             if name == "html-401" and not is_session_refused(error):
                 failed = True
                 print("FAIL html-401: not recognized as a refused session")
+            if name == "conflict" and not is_conflict(error):
+                failed = True
+                print("FAIL conflict: not recognized as a conflict")
     finally:
         server.terminate()
         server.join()

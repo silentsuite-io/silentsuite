@@ -46,6 +46,10 @@ done
 case "$url" in
     http://localhost:37358*|http://127.0.0.1:37358*) printf 'ready\n' ;;
     *api.github.com*/releases*)
+        case "${RELEASES_CASE:-}" in
+            refused) exit 22 ;;
+            no-bridge) printf '%s\\n' '[' ']'; exit 0 ;;
+        esac
         printf '%s\n' '[' '  "browser_download_url": "https://download.test/silentsuite-bridge-linux-x86_64"' ']'
         ;;
     https://download.test/*)
@@ -123,6 +127,23 @@ def test_unix_installer_fails_closed_and_removes_downloads(
     result, installed, leftovers = run_installer(tmp_path, checksum_case, checksum_body, verifier)
 
     assert result.returncode != 0
+    assert not installed.exists()
+    assert leftovers == []
+
+
+@pytest.mark.parametrize("releases, message, other", [
+    ("refused", "request limit", "No release found"),
+    ("no-bridge", "No release found", "request limit"),
+])
+def test_unix_installer_tells_an_unread_release_list_from_a_missing_release(
+    tmp_path, monkeypatch, releases, message, other,
+):
+    monkeypatch.setenv("RELEASES_CASE", releases)
+    result, installed, leftovers = run_installer(tmp_path, "valid", "")
+
+    assert result.returncode != 0
+    assert message in result.stderr and other not in result.stderr
+    assert "https://github.com/silentsuite-io/silentsuite/releases" in result.stderr
     assert not installed.exists()
     assert leftovers == []
 
@@ -293,6 +314,9 @@ def test_unix_installer_orders_login_and_one_observed_start(tmp_path, login, aut
     # The summary names a sign-in route only when login was skipped or failed,
     # and never promises a background service it did not observe.
     assert ("Sign in:" in result.stdout) == (login != "ok"), result.stdout
+    # After a sign-in it says that the DAV password is not shown again, and how to get a new one.
+    assert ("shown only once" in result.stdout) == (login == "ok"), result.stdout
+    assert ("--reset-dav-password" in result.stdout) == (login == "ok"), result.stdout
     assert "on the dashboard" not in result.stdout
     assert "37358" not in result.stdout
     assert "runs in the background" not in result.stdout

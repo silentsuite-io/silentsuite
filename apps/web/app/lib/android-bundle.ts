@@ -27,6 +27,7 @@ export function allowsAndroidQueueReplay(epoch: number, fingerprint: string): bo
 
 const BOUND_ACCOUNT_KEY = 'silentsuite-android-account'
 const BOUND_ACCOUNT_HASH = '#android-account='
+const CONFIRMED_ACCOUNT_KEY = 'silentsuite-android-account-email'
 
 function normalize(value: string): string {
   return value.trim().toLowerCase()
@@ -54,6 +55,65 @@ export function androidBoundAccount(): string | null {
   }
 }
 
+/**
+ * The Billing id and contact email this view last confirmed, and the login name the sync server gave for
+ * it. `row` is the name Android opened the view with then: Android may still use the old login, or learn
+ * the new one first.
+ */
+function confirmedAccount(): { row: string; id: string; email: string; login?: string } | null {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(CONFIRMED_ACCOUNT_KEY) ?? 'null')
+    return typeof saved?.id === 'string' && typeof saved.email === 'string' ? saved : null
+  } catch {
+    return null
+  }
+}
+
+/** The email Billing is expected to name for the Android account `boundAccount`. */
+function expectedEmail(boundAccount: string): string {
+  const saved = confirmedAccount()
+  return saved?.row === boundAccount ? saved.email : boundAccount
+}
+
+/** The login name for the Android account `boundAccount`. Never the Billing contact email, which can differ. */
+export function androidLoginEmail(boundAccount: string): string {
+  if (isAndroidOwnServer()) return boundAccount
+  const saved = confirmedAccount()
+  return saved?.row === boundAccount && saved.login ? saved.login : boundAccount
+}
+
+/** Keep the login name the sync server gave for the session of the Billing account `id`. */
+export function rememberAndroidLogin(id: string, login: string): void {
+  if (isAndroidOwnServer()) return
+  const saved = confirmedAccount()
+  if (!saved || saved.id !== id || saved.row !== androidBoundAccount()) return
+  try {
+    window.localStorage.setItem(CONFIRMED_ACCOUNT_KEY, JSON.stringify({ ...saved, login: normalize(login) }))
+  } catch { /* The name Android opened the view with stays. */ }
+}
+
+/**
+ * Take over a changed login email. Call right before a Billing answer is published, with `earlierId`,
+ * the Billing id this view held until then. A new email is accepted only for the same id, or after a
+ * sign-in with this account's own login (`signedIn`). Otherwise the known email stays, so
+ * `checkAndroidSession` reports a mismatch.
+ */
+export function confirmAndroidAccount(id: unknown, email: unknown, earlierId: string | null, signedIn = false): void {
+  if (isAndroidOwnServer()) return
+  const row = androidBoundAccount()
+  if (!row || typeof id !== 'string' || !id || typeof email !== 'string' || !normalize(email)) return
+  const expected = expectedEmail(row)
+  const saved = confirmedAccount()
+  const known = saved?.id ?? earlierId
+  const same = signedIn || id === known || normalize(email) === expected
+  // A refused account leaves a record too: its own id must not count as the earlier one next time.
+  const login = saved?.row === row ? saved.login : undefined
+  const next = same ? { row, id, email: normalize(email), login } : { row, id: known ?? '', email: expected, login }
+  try {
+    window.localStorage.setItem(CONFIRMED_ACCOUNT_KEY, JSON.stringify(next))
+  } catch { /* Without storage the view has no bound account either. */ }
+}
+
 export type AndroidSessionCheck = 'allowed' | 'unknown' | 'mismatch'
 
 /**
@@ -61,7 +121,7 @@ export type AndroidSessionCheck = 'allowed' | 'unknown' | 'mismatch'
  * `unknown` means the session's email or the bound account is not known yet
  * (billing can be unreachable on restore): the content stays hidden, but
  * nothing is signed out, so edits waiting to sync are kept. Only a known
- * email that differs from the bound account is a `mismatch`.
+ * email that is not the bound account's latest one is a `mismatch`.
  */
 export function checkAndroidSession(email: string | null | undefined, boundAccount: string | null): AndroidSessionCheck {
   if (!isAndroidBundle) return 'allowed'
@@ -69,11 +129,11 @@ export function checkAndroidSession(email: string | null | undefined, boundAccou
   if (isAndroidOwnServer()) return email && email === boundAccount ? 'allowed' : 'unknown'
   const known = email ? normalize(email) : ''
   if (!known || boundAccount === null) return 'unknown'
-  return known === boundAccount ? 'allowed' : 'mismatch'
+  return known === expectedEmail(boundAccount) || known === confirmedAccount()?.email ? 'allowed' : 'mismatch'
 }
 
 /** Whether a login for `email` may proceed. Always true outside the Android bundle. */
 export function isLoginAllowedForAndroidAccount(email: string, boundAccount: string | null): boolean {
   if (!isAndroidBundle) return true
-  return boundAccount !== null && normalize(email) === boundAccount
+  return boundAccount !== null && normalize(email) === androidLoginEmail(boundAccount)
 }

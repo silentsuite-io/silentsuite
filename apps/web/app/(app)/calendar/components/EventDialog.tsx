@@ -24,7 +24,7 @@ import { BirthdayContactLink } from './BirthdayContactLink'
 import { RecurrencePicker } from './RecurrencePicker'
 import { RecurrenceScopeDialog, type RecurrenceScope } from './RecurrenceScopeDialog'
 import type { CalendarEvent, DateFormat, VAlarm } from '@silentsuite/core'
-import { resolveTimeZone, buildAlarmTrigger, eventOccurrenceWallClock, gapWallClock, occurrenceEnd, parseAlarmTriggerMinutes, recurrenceLastDay, validStartWallClock } from '@silentsuite/core'
+import { resolveTimeZone, buildAlarmTrigger, eventOccurrenceWallClock, extraDates, gapWallClock, isRepeating, occurrenceEnd, parseAlarmTriggerMinutes, recurrenceLastDay, validStartWallClock } from '@silentsuite/core'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
 import { useTimeFormat } from '@/app/hooks/use-time-format'
 import { dateFormatExample, formatDate, formatEventDateInput, formatEventTimeInput, formatLocale, parseEventDateInput, parseEventTimeInput } from '@/app/lib/date'
@@ -367,12 +367,14 @@ export function EventDialog({
   const isEdit = mode === 'edit' && !!event
   // A floating event's times are its stored wall clock, which the app keeps in the device zone, so
   // the form reads and writes them there: they match what the calendar shows in its display zone.
-  const isRecurring = isEdit && !!event.recurrenceRule
+  const isRecurring = isEdit && isRepeating(event)
   // Delete and save go by whether the event is recurring now: another device may have made it
   // recurring, or single, since the dialog opened.
-  const isRecurringNow = isEdit && !!openedEvent?.recurrenceRule
+  const isRecurringNow = isEdit && !!openedEvent && isRepeating(openedEvent)
   // Without a clicked occurrence (calendar search), "this" means the event's start as it is now.
   const effectiveInstanceDate = instanceDate ?? openedEvent?.startDate ?? new Date()
+
+  const isExtraDate = !!openedEvent && extraDates(openedEvent).some((date) => +date === +effectiveInstanceDate)
 
   // A later occurrence of a series opens at its own date and time, so the form shows what was
   // clicked and "this" / "this and future" edits are made against that occurrence. A generated
@@ -396,7 +398,7 @@ export function EventDialog({
     // The dialog's event and date do not change while it is open.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
-  const openedAlarms = (ownOverride ?? event)?.alarms ?? NO_ALARMS
+  const openedAlarms = (overridden ?? ownOverride ?? event)?.alarms ?? NO_ALARMS
   const occurrence = useMemo(() => {
     if (!isEdit || !instanceDate) return undefined
     if (overridden) return overridden
@@ -942,8 +944,9 @@ export function EventDialog({
           return
         }
 
-        if (isRecurringNow && ownForm) {
-          // A moved occurrence in another time form than its series: the series keeps its own form
+        if (isRecurringNow && (ownForm || (openedEvent?.recurrenceRule && isExtraDate))) {
+          // A moved occurrence in another time form than its series, or an extra date beside a
+          // repeat rule, which a move of the rule doesn't include: the series keeps its own form
           // and times, so "all events" and "this and future" take only the other changes.
           const fieldPatch = Object.fromEntries(Object.entries(patch)
             .filter(([key]) => key !== 'allDay' && key !== 'timezone' && key !== 'floating')) as Partial<CalendarEvent>
@@ -2094,7 +2097,9 @@ export function EventDialog({
       {scopeDialog && (
         <RecurrenceScopeDialog
           allowSingle={!isConnected || (scopeDialog.mode === 'edit' && !!overridden)}
-          allowSplit={!isConnected && !scopeDialog.invite && !isInvitedEvent(event!)}
+          allowSplit={!isConnected && !scopeDialog.invite && !isInvitedEvent(event!)
+            // Only a rule can be split, at one of its own dates.
+            && !!openedEvent?.recurrenceRule && !isExtraDate}
           mode={scopeDialog.mode}
           onConfirm={handleScopeConfirm}
           onCancel={handleScopeCancel}

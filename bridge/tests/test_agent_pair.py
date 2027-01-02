@@ -235,7 +235,7 @@ def test_preflight_symlinked_handoff(monkeypatch, client, tmp_path, capsys):
     assert run(monkeypatch, ARGS + ["--handoff-file", str(link / "challenge")]) == 1
     client.assert_not_called()
     error = capsys.readouterr().err
-    assert "symlinks" in error and "revoke" not in error and str(link) not in error
+    assert str(link) in error and "symlink" in error and "revoke" not in error
     assert not list((tmp_path / "agent" / "shares").iterdir())
 
 
@@ -255,17 +255,18 @@ def test_terminate_while_waiting(monkeypatch, client, tmp_path):
     assert not list((tmp_path / "agent" / "shares").iterdir())
 
 
-def test_preflight_existing_handoff(monkeypatch, client, tmp_path):
+def test_preflight_existing_handoff(monkeypatch, client, tmp_path, capsys):
     handoff = tmp_path.resolve() / "existing"
     handoff.write_text("untouched")
     assert run(monkeypatch, ARGS + ["--handoff-file", str(handoff)]) == 1
     assert handoff.read_text() == "untouched"
     client.assert_not_called()
+    assert "new handoff filename" in capsys.readouterr().err
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX mode and symlink checks")
 @pytest.mark.parametrize("unsafe", ["insecure", "link", "ancestor"])
-def test_unsafe_result_directory(monkeypatch, client, tmp_path, unsafe):
+def test_unsafe_result_directory(monkeypatch, client, tmp_path, capsys, unsafe):
     agent = tmp_path.resolve() / "agent"
     if unsafe == "ancestor":
         agent.symlink_to(tmp_path.resolve())
@@ -279,6 +280,22 @@ def test_unsafe_result_directory(monkeypatch, client, tmp_path, unsafe):
             shares.chmod(0o750)
     assert run(monkeypatch, ARGS) == 1
     client.assert_not_called()
+    assert str(agent if unsafe == "ancestor" else agent / "shares") in capsys.readouterr().err
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX mode checks")
+def test_folder_others_can_change_is_named(monkeypatch, client, tmp_path, capsys):
+    # What mkdir -p leaves under the umask 002 many Linux systems use.
+    shared = tmp_path.resolve() / "shared folder"
+    shared.mkdir()
+    shared.chmod(0o775)
+    monkeypatch.setattr(pair, "user_data_dir", lambda name, author: str(shared / "agent"))
+    assert run(monkeypatch, ARGS) == 1
+    client.assert_not_called()
+    assert capsys.readouterr().err == (
+        f"Pairing did not start. Other users can change this folder: {shared}\n"
+    )
+    assert not list(shared.iterdir())
 
 
 def test_save_failure(monkeypatch, client, tmp_path, capsys):

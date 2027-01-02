@@ -1,7 +1,7 @@
 import { formatDate, formatLocale } from '@/app/lib/date'
 import { localDate, type PublicHoliday } from '@/app/lib/public-holidays'
 import { foldForSearch } from '@/app/lib/note-search-fold'
-import type { CalendarEvent } from '@silentsuite/core'
+import { isRepeating, type CalendarEvent } from '@silentsuite/core'
 import { expandEventsForRange, floatingFromDisplay, floatingToDisplay } from './calendar-grid-events'
 
 const DAY_MS = 86_400_000
@@ -42,7 +42,7 @@ function searchOccurrence(event: CalendarEvent, now: Date) {
 export function toSearchResults(events: CalendarEvent[], now: Date = new Date(), displayZone?: string): SearchResult[] {
   return events
     .map((event): SearchResult => {
-      const occurrence = event.recurrenceRule ? searchOccurrence(event, now) : undefined
+      const occurrence = isRepeating(event) ? searchOccurrence(event, now) : undefined
       const shown = occurrence ?? event
       const startDate = displayZone && shown.floating && !shown.allDay
         ? floatingToDisplay(shown.startDate, displayZone)

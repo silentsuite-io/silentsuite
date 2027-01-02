@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { reminderOccurrences } from '@silentsuite/core'
+import { isRepeating, reminderOccurrences } from '@silentsuite/core'
 import { getAccountEpoch, isCurrentAccountEpoch } from './account-epoch'
 import { digest, reminderItemKey, type ReminderDomain, type ReminderItem } from './android-reminders'
 
@@ -27,7 +27,7 @@ export async function findReminderTarget(type: ReminderDomain, items: ReminderIt
     asked = null
     const instance = reminderOccurrences(item, target.at - 1, target.at + 1)[0]?.occurrence.instance
     // After a change of time zone the occurrence may not be known. Never show another one for it.
-    if (!instance && 'recurrenceRule' in item && item.recurrenceRule) return
+    if (!instance && 'recurrenceRule' in item && isRepeating(item)) return
     found = { type, id: item.id, instance }
     window.dispatchEvent(new Event(REMINDER_TARGET_EVENT))
     return

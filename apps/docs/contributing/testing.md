@@ -31,7 +31,7 @@ pnpm type-check
 
 ## Writing Tests
 
-- Place test files next to the code they test, using the `.test.ts` or `.test.tsx` suffix.
+- Place test files next to the code they test or in a `__tests__` folder there, using the `.test.ts` or `.test.tsx` suffix.
 - Write descriptive test names that explain the expected behaviour.
 - Test behaviour, not implementation details.
 - Keep tests independent -- each test should be able to run in isolation.
@@ -46,7 +46,16 @@ PRs that touch any server request-routing or serialization dependency must run t
 - `server/requirements-dev.txt`
 - FastAPI, Starlette, Pydantic, `httpx2`/test-client transport dependencies, msgpack, or server request/response middleware
 
-From `server/`, run:
+You need Python 3.12. From `server/`, set up the environment once:
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+pip install -r requirements-dev.txt
+```
+
+Then run:
 
 ```bash
 python -m pytest \

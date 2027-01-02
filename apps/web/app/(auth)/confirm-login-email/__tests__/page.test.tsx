@@ -27,7 +27,7 @@ describe('confirm login email page', () => {
     expect(await screen.findByText('new@example.test')).toBeInTheDocument()
     expect(confirm).toHaveBeenCalledWith('secret-token-value')
     expect(screen.getByText('Billing emails now go to this address too.')).toBeInTheDocument()
-    expect(screen.getByText(/They keep showing your old email\. Before you sign out on a device to use the new email there, open it and make sure everything has synced: signing out of the Android app removes its local copy of your calendars, contacts and tasks, and the desktop Bridge keeps unsynced changes only under the old account\./)).toBeInTheDocument()
+    expect(screen.getByText(/Android app 0\.6\.2 and older no longer works with this account: remove the account there and sign in with the new email\./)).toBeInTheDocument()
   })
 
   it.each([

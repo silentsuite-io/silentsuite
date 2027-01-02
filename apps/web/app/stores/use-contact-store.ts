@@ -391,7 +391,9 @@ export const useContactStore = create<ContactState & ContactActions>()(
         const byList = new Map<string | undefined, number[]>()
         newContacts.forEach((input, position) => {
           const listId = input.listId ?? defaultContactListId()
-          byList.set(listId, [...(byList.get(listId) ?? []), position])
+          const positions = byList.get(listId)
+          if (positions) positions.push(position)
+          else byList.set(listId, [position])
         })
         const targets = [...byList].map(([listId, positions]) => ({
           listId,
@@ -996,7 +998,11 @@ export const useContactStore = create<ContactState & ContactActions>()(
         if (!isCurrentAccountEpoch(accountEpoch)) throw new AccountBoundaryChangedError()
 
         const groups = new Map<string | undefined, typeof drafts>()
-        for (const draft of drafts) groups.set(draft.contact.listId, [...(groups.get(draft.contact.listId) ?? []), draft])
+        for (const draft of drafts) {
+          const group = groups.get(draft.contact.listId)
+          if (group) group.push(draft)
+          else groups.set(draft.contact.listId, [draft])
+        }
         try {
           for (const [targetCollectionUid, group] of groups) {
             if (!isCurrentAccountEpoch(accountEpoch)) throw new AccountBoundaryChangedError()

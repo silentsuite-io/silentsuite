@@ -313,7 +313,13 @@ function ChangePasswordSection({ mfaStatus, onRecoveryCodeSent }: { mfaStatus: M
           showMfaError(stepUp)
           return
         }
-        throw new Error(t('changeFailed'))
+        // The server may have saved the new password before its answer was lost. Browsers send a request
+        // again when its connection drops, and that second change is refused: the old password is gone.
+        const { kind } = reauthFailure(err)
+        if (kind !== 'unreachable' && kind !== 'wrong-password') throw new Error(t('changeFailed'))
+        if (!await core.confirmPasswordChange(account, data.newPassword)) {
+          throw new Error(t(kind === 'unreachable' ? 'changeUnconfirmed' : 'changeFailed'))
+        }
       } finally {
         // A recovery code may now be used up: refresh the count on the 2FA card.
         if (factor?.method === 'recovery') onRecoveryCodeSent()

@@ -2228,7 +2228,7 @@ describe('useEtebaseStore sharing key confirmation', () => {
     const views = await useEtebaseStore.getState().listIncomingInvitations()
 
     expect(views).toHaveLength(2)
-    expect(Object.keys(views[0]).sort()).toEqual(['accessLevel', 'hasSenderKey', 'senderFingerprint', 'senderName', 'supported', 'uid'])
+    expect(Object.keys(views[0]).sort()).toEqual(['accessLevel', 'hasSenderKey', 'senderFingerprint', 'senderName', 'supported', 'type', 'uid'])
     expect(views.every((view) => Object.isFrozen(view))).toBe(true)
     expect(views[0]).toMatchObject({
       uid: 'invite-1', senderName: 'friend@example.com', accessLevel: 2, senderFingerprint: hex(sharingKey(70)), supported: true,

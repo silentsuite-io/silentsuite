@@ -11,6 +11,7 @@ import { useContactStore } from '@/app/stores/use-contact-store'
 import { isSnapshotApplied, useDomainSnapshotStore } from '@/app/stores/use-domain-snapshot-store'
 import { CollectionListItem } from '@/app/components/CollectionListItem'
 import { canDeleteCollection } from '@/app/lib/collection-access'
+import { isContactGroup } from '@silentsuite/core'
 
 export function ContactListPanel() {
   const { lists, activeListId, toggleVisibility, setActiveList, getNextColor } = useContactListStore()
@@ -28,6 +29,7 @@ export function ContactListPanel() {
   const countsByList = useMemo(() => {
     const counts = new Map<string, number>()
     for (const contact of contacts) {
+      if (isContactGroup(contact)) continue
       const listId = contact.listId ?? 'default'
       counts.set(listId, (counts.get(listId) ?? 0) + 1)
     }

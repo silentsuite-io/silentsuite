@@ -1285,17 +1285,19 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         {{ERROR_BANNER}}
 
         <div class="status-card">
-            <div class="status-header">
-                <div class="status-dot {{STATUS_STATE}}"></div>
-                <span class="status-text">{{STATUS_TEXT}}</span>
-            </div>
-            <div class="info-grid">
-                <span class="info-label">Last sync</span>
-                <span class="info-value">{{LAST_SYNC}}</span>
-                <span class="info-label">{{COLLECTIONS_LABEL}}</span>
-                <span class="info-value">{{COLLECTIONS}}</span>
-                <span class="info-label">Sync interval</span>
-                <span class="info-value" id="syncIntervalValue">{{SYNC_INTERVAL_DISPLAY}}</span>
+            <div id="bridgeStatus">
+                <div class="status-header">
+                    <div class="status-dot {{STATUS_STATE}}"></div>
+                    <span class="status-text">{{STATUS_TEXT}}</span>
+                </div>
+                <div class="info-grid">
+                    <span class="info-label">Last sync</span>
+                    <span class="info-value">{{LAST_SYNC}}</span>
+                    <span class="info-label">{{COLLECTIONS_LABEL}}</span>
+                    <span class="info-value">{{COLLECTIONS}}</span>
+                    <span class="info-label">Sync interval</span>
+                    <span class="info-value" id="syncIntervalValue">{{SYNC_INTERVAL_DISPLAY}}</span>
+                </div>
             </div>
 
             <div class="url-section" id="accountManagement">
@@ -1306,7 +1308,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                 <div id="accountActionStatus" class="account-action-status" role="status"></div>
                 <div id="davPasswordResult" class="login-panel" hidden>
                     <h4>Save your DAV password</h4>
-                    <p>Save this password now and use it in your calendar and contacts apps. The bridge only shows it when it is generated.</p>
+                    <p>It is shown only once. Use it in your calendar and contacts apps.</p>
                     <div class="fingerprint-row">
                         <code id="davPassword"></code>
                         <button type="button" class="copy-btn" onclick="copy(event, 'davPassword')">Copy</button>
@@ -1344,7 +1346,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                         </div>
                     </form>
                 </div>
-                {{ACCOUNT_LIST}}
+                <div id="accountList">{{ACCOUNT_LIST}}</div>
             </div>
 
             <details class="url-section network-details">
@@ -1457,6 +1459,10 @@ DASHBOARD_HTML = """<!DOCTYPE html>
             }
             function showDavPassword(password) {
                 document.getElementById('dashboardLoginPanel').classList.add('hidden');
+                // Rendered before the sign-in, so out of date until Done reloads the page.
+                document.getElementById('bridgeStatus').hidden = true;
+                document.getElementById('accountList').hidden = true;
+                document.getElementById('syncNowStatus').textContent = '';
                 var panel = document.getElementById('davPasswordResult');
                 document.getElementById('davPassword').textContent = password;
                 panel.hidden = false;
@@ -2241,11 +2247,12 @@ def _render_refused_changes(user, esc):
         count, deleted = entry["count"], entry["deleted"]
         changes = f"{count} change{'' if count == 1 else 's'}"
         deletions = f" ({deleted} deletion{'' if deleted == 1 else 's'})" if deleted else ""
+        reason = "is no longer available" if entry["gone"] else "is read-only"
         confirm = f'Discard {changes} in "{entry["name"]}"? Download them first to keep a copy.'
         rows += (
             f'<div class="account-meta" data-refused-account="{esc(user)}" data-collection="{esc(entry["collection"])}" '
             f'data-state="{entry["state"]}" data-confirm="{esc(confirm)}">'
-            f'{esc(entry["name"])} is read-only. {changes} refused{deletions}. '
+            f'{esc(entry["name"])} {reason}. {changes} refused{deletions}. '
             '<button type="button" class="account-action-btn" '
             'onclick="refusedChanges(this, \'download\')">Download</button> '
             '<button type="button" class="account-action-btn danger" '

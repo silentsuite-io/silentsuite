@@ -841,7 +841,9 @@ async function replaceStubNow(
 export async function casStub(
   id: string,
   rev: number | undefined,
-  change: Partial<Pick<QueueEntry, 'held' | 'retryCount' | 'sealed'>> | { status: 'failed'; retryCount: number } | 'delete',
+  change: Partial<Pick<QueueEntry, 'held' | 'retryCount' | 'sealed'>> | { status: 'failed'; retryCount: number } | 'delete'
+    // A note draft that becomes the note's own held text.
+    | { type: 'sealed-update'; itemUid: string; tempId: undefined } & Required<Pick<QueueEntry, 'sealed' | 'held'>>,
   guard: OfflineQueueAccountGuard,
   /**
    * `newNoteText`: the change writes new note text (#1267). While this account's session-ended record

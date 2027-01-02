@@ -25,7 +25,7 @@ Compose and container runtime settings are environment variables in the `.env` f
 | `ETEBASE_MFA_ENCRYPTION_KEY` | For 2FA | empty | Base64url-encoded 32-byte key that encrypts authenticator secrets at rest. With no key the server refuses enrollment. Generate it once, back it up with the database and never commit it. |
 | `ETEBASE_WEBAUTHN_ORIGIN` | No | empty | One HTTPS web origin for [experimental security keys](#security-keys-for-web-sign-in). Leave empty to disable them. |
 | `ETEBASE_CALENDAR_WAKE_ORIGIN` | No | empty | The public ntfy server for [faster Android calendar updates](#faster-android-calendar-updates), such as `https://push.example.org`. Leave empty to turn them off. |
-| `ETEBASE_ITEM_PURGE_ENABLED` | No | `true` | Lets an app permanently remove the encrypted earlier versions of items deleted at least 30 days ago. No SilentSuite app does this yet. Set to `false` to refuse it. Change it only after the upgrade that adds this setting; the updater refuses that upgrade if you set it to `false` first. |
+| `ETEBASE_ITEM_PURGE_ENABLED` | No | `true` | Lets an app permanently remove the encrypted earlier versions of items deleted at least 30 days ago. The SilentSuite web app does this only for contacts on the hosted service, not on your own server yet. Set to `false` to refuse it. Change it only after the upgrade that adds this setting; the updater refuses that upgrade if you set it to `false` first. |
 | `ETEBASE_CLOUD_BACKUP_ENABLED` | No | `false` | Enable [automatic backups](../user-guide/automatic-backups.md) after configuring the worker. Stop the worker before disabling backups. |
 | `ETEBASE_CLOUD_BACKUP_PUBLIC_KEY` | For backups | empty | Public key printed by the worker. Keep the private key in the worker volume. |
 | `ETEBASE_CLOUD_BACKUP_ALLOW_PRIVATE` | No | `false` | Allows private networks, other ports and plain HTTP. Use only if you trust every user. |
@@ -143,7 +143,7 @@ These have sensible defaults and rarely need changing:
 | `DATABASE_USER` | `silentsuite` | PostgreSQL username. Must match `user` in the `[database]` section of `etebase-server.ini`. |
 | `PROXY_NETWORK` | unset | Recorded by the installer when you name a Docker reverse-proxy network. The network itself is wired by the generated `docker-compose.override.yml`. |
 
-To allow the SilentSuite desktop app to connect when you set your own `CORS_ALLOWED_ORIGINS`, add `silentsuite-desktop://app` to the sync server’s comma-separated list.
+The bundled Compose file doesn't pass `CORS_ALLOWED_ORIGINS` to the server, so setting it in `.env` has no effect. The default already allows app.silentsuite.io and the SilentSuite desktop app. If you run the server another way and set your own value, add `silentsuite-desktop://app` to the comma-separated list.
 
 ## Host Settings: `etebase-server.ini`
 
@@ -185,4 +185,4 @@ The `.env` file contains secrets. Restrict its permissions:
 chmod 600 .env
 ```
 
-Never commit `.env` to version control. It is already listed in `.gitignore`.
+Never commit `.env` to version control.

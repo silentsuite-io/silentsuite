@@ -183,3 +183,42 @@ it('an all-day series opened on a date with its own time keeps its end when that
   await inDialog(local(3), () => { zone('America/New_York')(); retitle() }, /All events/)
   expect(events()[0]).toMatchObject({ title: 'Later', recurrenceRule: 'FREQ=DAILY;UNTIL=20260605' })
 })
+
+describe('an event with extra dates and no repeat rule', () => {
+  beforeEach(() => useCalendarStore.setState({
+    events: [series({ recurrenceRule: null, unknownProperties: ['RDATE;TZID=Europe/Berlin:20260603T110000,20260608T110000'] })],
+  }))
+
+  it('moves the clicked date only', async () => {
+    await inDialog(at11(3), startOn('2026-06-05'), /This event/)
+    expect(days()).toEqual([[1, 8], [5]])
+  })
+
+  it('moves every date by the same days', async () => {
+    await inDialog(at11(3), startOn('2026-06-05'), /All events/)
+    expect(days()).toEqual([[3, 5, 10]])
+  })
+
+  it('offers no split, which needs a repeat rule', async () => {
+    renderWithIntl(<EventDialog mode="edit" event={events()[0]!} instanceDate={at11(3)} onClose={() => {}} />)
+    fireEvent.click(screen.getByRole('button', { name: /Delete event/ }))
+    const dialog = await screen.findByRole('dialog', { name: /Delete recurring event/ })
+    expect(within(dialog).queryByRole('button', { name: /This and all future/ })).toBeNull()
+  })
+})
+
+it('offers no split at an extra date of a series', async () => {
+  useCalendarStore.setState({ events: [series({ unknownProperties: ['RDATE;TZID=Europe/Berlin:20260603T150000'] })] })
+  const extra = new Date(at11(3).getTime() + 4 * 3_600_000)
+  renderWithIntl(<EventDialog mode="edit" event={events()[0]!} instanceDate={extra} onClose={() => {}} />)
+  fireEvent.click(screen.getByRole('button', { name: /Delete event/ }))
+  const dialog = await screen.findByRole('dialog', { name: /Delete recurring event/ })
+  expect(within(dialog).queryByRole('button', { name: /This and all future/ })).toBeNull()
+})
+
+it('a move of an extra date for all events leaves the dates of the repeat rule where they are', async () => {
+  useCalendarStore.setState({ events: [series({ recurrenceRule: 'FREQ=WEEKLY;BYDAY=MO;COUNT=2', unknownProperties: ['RDATE;TZID=Europe/Berlin:20260603T110000'] })] })
+  await inDialog(at11(3), () => { startOn('2026-06-05')(); retitle() }, /All events/)
+  expect(events()[0]!.title).toBe('Later')
+  expect(days()).toEqual([[1, 3, 8]])
+})

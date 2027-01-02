@@ -1,6 +1,6 @@
 import { parseICalDateValue, parseVEvent, generateVEvent, partitionRetainedRDates, recurrenceIdMatchesStart, splitCalendarItem, topLevelProperty, generateRetainedComponent } from '../utils/ical-parser.js';
 import type { VEvent, VAlarm } from '../utils/ical-parser.js';
-import { resolveTimeZone, decodeTimeZone, encodeTimeZone, isKnownTimeZone, isUtcTimeZone, wallTimeInZone, wallTimeToInstant } from '../utils/zoned-time.js';
+import { resolveTimeZone, decodeTimeZone, encodeTimeZone, formatterFor, isKnownTimeZone, isUtcTimeZone, wallTimeInZone, wallTimeToInstant } from '../utils/zoned-time.js';
 import { expandRecurrence, recurrenceSlots, moveRecurrence, occurrenceWallClock, occurrencesBefore, retimeUntil, untilLastDay } from '../utils/recurrence.js';
 import type { RecurrenceMove } from '../utils/recurrence.js';
 import type { DateRange } from './types.js';
@@ -74,13 +74,7 @@ function formatICalDate(date: Date, allDay: boolean): string {
  * given timezone rather than converting to UTC.
  */
 function formatICalDateTimeLocal(date: Date, tzid: string): string {
-  const fmt = new Intl.DateTimeFormat('en-US', {
-    timeZone: resolveTimeZone(tzid) ?? 'UTC',
-    year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', second: '2-digit',
-    hour12: false,
-  });
-  const parts = fmt.formatToParts(date);
+  const parts = formatterFor(resolveTimeZone(tzid) ?? 'UTC').formatToParts(date);
   const p = (type: string) => parts.find((x) => x.type === type)?.value ?? '00';
   const year = p('year');
   const month = p('month');
@@ -226,16 +220,37 @@ export function recurrenceRuleFrom(master: CalendarEvent, instance: Date): strin
   return parts.join(';');
 }
 
+/** Whether the event has more than one date: a repeat rule or extra dates (RDATE). */
+export function isRepeating(event: Pick<CalendarEvent, 'recurrenceRule' | 'unknownProperties'>): boolean {
+  return !!event.recurrenceRule || event.unknownProperties?.some((line) => /^RDATE[;:]/i.test(line)) === true;
+}
+
+/** The event's extra dates, kept as retained RDATE lines. A period counts from its start. */
+export function extraDates(event: Pick<CalendarEvent, 'allDay' | 'timezone' | 'unknownProperties'>): Date[] {
+  return [...splitRetainedRecurrenceDates(event, new Date(-8.64e15)).fromInstants].map((at) => new Date(at));
+}
+
 /**
- * Expand a recurring event's occurrences within `range`, in the event's own anchor zone,
- * excluding its EXDATEs. Returns [] for an event without a recurrence rule.
+ * Expand a repeating event's occurrences within `range`, in the event's own anchor zone,
+ * with its extra dates and without its EXDATEs. Returns [] for an event with a single date.
  */
 export function expandEventRecurrence(event: CalendarEvent, range: DateRange): Date[] {
-  if (!event.recurrenceRule) return [];
-  return expandRecurrence(event.recurrenceRule, event.startDate, range, event.exceptions, {
-    timeZone: recurrenceTimeZone(event),
-    startWallClock: validStartWallClock(event),
-  });
+  if (!isRepeating(event)) return [];
+  const ruled = event.recurrenceRule
+    ? expandRecurrence(event.recurrenceRule, event.startDate, range, event.exceptions, {
+      timeZone: recurrenceTimeZone(event),
+      startWallClock: validStartWallClock(event),
+    })
+    : [];
+  const extra = extraDates(event);
+  if (!event.recurrenceRule) extra.push(event.startDate);
+  if (extra.length === 0) return ruled;
+  const excluded = new Set(event.exceptions.map((date) => date.getTime()));
+  const dates = new Set(ruled.map((date) => date.getTime()));
+  for (const date of extra) {
+    if (date >= range.start && date <= range.end && !excluded.has(date.getTime())) dates.add(date.getTime());
+  }
+  return [...dates].sort((a, b) => a - b).map((at) => new Date(at));
 }
 
 /**
@@ -633,6 +648,21 @@ export function shiftRecurrenceExclusions(
 }
 
 /**
+ * The retained lines of `after`, an edit of `before` without a repeat rule, with the extra dates
+ * moved along with its start. They are all the dates such an event has, so they move like a rule's.
+ */
+export function movedExtraDates(before: CalendarEvent, after: CalendarEvent): string[] | undefined {
+  const dates = extraDates(before);
+  const moved = shiftRecurrenceExclusions(before, before, after, dates);
+  if (moved === dates) return after.unknownProperties;
+  // EXDATE and RDATE values share the form of DTSTART.
+  const lines = toVEvent({ ...after, exceptions: moved, unknownProperties: undefined, unknownComponents: undefined })
+    .replace(/\r\n[ \t]/g, '').split('\r\n').filter((line) => /^EXDATE[;:]/.test(line));
+  return [...(after.unknownProperties ?? []).filter((line) => !/^RDATE[;:]/i.test(line)),
+    ...lines.map((line) => line.replace('EXDATE', 'RDATE'))];
+}
+
+/**
  * Split an event's retained RDATE values at `cutoff`, for ending a series there. `before` is the
  * event's retained property lines without RDATE values at or after `cutoff`; `from` holds those
  * later RDATE lines. A value is compared as an instant, read with its own TZID, else the event's
@@ -645,7 +675,7 @@ export function splitRetainedRecurrenceDates(
   const fromInstants = new Set<number>();
   const { rest, from } = partitionRetainedRDates(event.unknownProperties ?? [], (value, params) => {
     const isDate = (params['VALUE'] ?? '').toUpperCase() === 'DATE' || /^\d{8}$/.test(value);
-    const tzid = params['TZID'] ?? (isDate || event.allDay ? undefined : event.timezone);
+    const tzid = unquote(params['TZID']) ?? (isDate || event.allDay ? undefined : event.timezone);
     const at = parseICalDateValue(value, tzid).date.getTime();
     if (at >= cutoff.getTime()) fromInstants.add(at);
     return at >= cutoff.getTime();

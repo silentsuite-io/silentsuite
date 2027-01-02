@@ -49,7 +49,7 @@ SilentSuite uses the [Etebase protocol](https://www.etebase.com/) with XChaCha20
 
 ### Can I reset my password?
 
-No. Your encryption keys are derived from your password, and the server never has access to them. If you forget your password, your data cannot be recovered. Use a password manager.
+No. Your encryption keys are derived from your password, and the server never has access to them. If you forget your password, your data cannot be recovered. Still signed in somewhere? Don't log out there, and first export your data under **Settings → Export**. Use a password manager.
 
 ### Are imports and exports also private?
 

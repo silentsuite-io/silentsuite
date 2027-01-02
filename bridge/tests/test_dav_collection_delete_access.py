@@ -105,6 +105,7 @@ def _server(world, *, detail=ADMIN_REQUIRED, access_level=CollectionAccessLevel.
             raise etebase_python.Error(detail)
 
     world.remote.col_mgr.upload.side_effect = upload
+    world.remote.col_mgr.transaction.side_effect = upload
     world.remote.col_mgr.fetch.side_effect = lambda _uid: copy.deepcopy(copy_on_server)
     return copy_on_server, uploads
 
@@ -167,6 +168,19 @@ def test_refused_queued_delete_keeps_a_waiting_rename(dav_world):
     assert uploads[-1].meta == {
         "name": "Renamed", "color": "#112233", "description": "Set by another member",
     }
+
+
+def test_refused_queued_delete_sends_only_the_colour_changed_here(dav_world):
+    _shared(dav_world)
+    on_server, uploads = _server(dav_world)
+    on_server.meta["name"] = "Team contacts"
+    dav_world.service().get("shared").update_meta({"name": "Contacts", "color": "#112233"})
+    dav_world.service().get("shared").delete()
+
+    dav_world.service().push_collection_list()
+    dav_world.service().push_collection_list()
+
+    assert uploads[-1].meta == {"name": "Team contacts", "color": "#112233"}
 
 
 def test_refused_queued_delete_takes_a_rename_made_by_another_member(dav_world):

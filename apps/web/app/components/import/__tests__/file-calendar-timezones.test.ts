@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseVCalendar, serializeCalendarEvent, deserializeCalendarEvent } from '@silentsuite/core'
+import { parseVCalendar, serializeCalendarEvent, deserializeCalendarEvent, expandEventRecurrence } from '@silentsuite/core'
 import { vEventToImportEvent } from '../import-mappers'
 
 function imported(text: string) {
@@ -30,11 +30,66 @@ describe('file time zone preservation', () => {
     const winter = definition('Europe/Berlin')
     const both = winter.replace('END:VTIMEZONE', ['BEGIN:DAYLIGHT', 'DTSTART:19700329T020000',
       'TZOFFSETFROM:+0100', 'TZOFFSETTO:+0200', 'END:DAYLIGHT', 'END:VTIMEZONE'].join('\r\n'))
-    const custom = definition('Custom/Work')
+    // An offset no known zone uses, so the definition has to stay with the event.
+    const custom = definition('Custom/Work', '+0117')
     const override = meeting('one', 'Custom/Work').replace('UID:one', 'UID:one\r\nRECURRENCE-ID;TZID=Europe/Berlin:20261117T100000')
     const file = ['BEGIN:VCALENDAR', winter, custom, both, definition('Custom/Work', '+0300'), winter,
       meeting('one', 'Europe/Berlin'), override, 'END:VCALENDAR'].join('\r\n')
     expect(parseVCalendar(file)[0]?.vtimezones?.map(block => block.join('\r\n'))).toEqual([both, custom])
+  })
+
+  describe('a zone with a name of its own', () => {
+    const seasonal = (winter: string, summer: string, standard: string, daylight: string, start = '1601') => [
+      'BEGIN:VTIMEZONE', 'TZID:Customized Time Zone', 'BEGIN:STANDARD', `DTSTART:${start}1028T${standard.slice(0, 6)}`, `TZOFFSETFROM:${summer}`, `TZOFFSETTO:${winter}`,
+      `RRULE:${standard.slice(7)}`, 'END:STANDARD', 'BEGIN:DAYLIGHT', `DTSTART:${start}0325T${daylight.slice(0, 6)}`, `TZOFFSETFROM:${winter}`, `TZOFFSETTO:${summer}`,
+      `RRULE:${daylight.slice(7)}`, 'END:DAYLIGHT', 'END:VTIMEZONE',
+    ].join('\r\n')
+    const europe = seasonal('+0100', '+0200', '030000 FREQ=YEARLY;BYDAY=-1SU;BYMONTH=10', '020000 FREQ=YEARLY;BYDAY=-1SU;BYMONTH=3')
+    const weekly = (zone: string, first: string) => ['BEGIN:VCALENDAR', zone, 'BEGIN:VEVENT', 'UID:weekly',
+      `DTSTART;TZID=Customized Time Zone:${first}T090000`, `DTEND;TZID=Customized Time Zone:${first}T100000`, 'RRULE:FREQ=WEEKLY;COUNT=3',
+      `EXDATE;TZID=Customized Time Zone:20300101T090000`, 'END:VEVENT', 'END:VCALENDAR'].join('\r\n')
+    const starts = (text: string, from: string, to: string) => expandEventRecurrence(deserializeCalendarEvent(text), { start: new Date(from), end: new Date(to) }).map(date => date.toISOString())
+
+    it('keeps the hour of a weekly event when the clocks change', () => {
+      const saved = imported(weekly(europe, '20260322'))
+      expect(saved).not.toContain('Customized Time Zone')
+      expect(starts(saved, '2026-03-21Z', '2026-04-06Z')).toEqual(['2026-03-22T08:00:00.000Z', '2026-03-29T07:00:00.000Z', '2026-04-05T07:00:00.000Z'])
+    })
+
+    it('follows rules of the southern half of the year', () => {
+      const auckland = seasonal('+1200', '+1300', '030000 FREQ=YEARLY;BYDAY=1SU;BYMONTH=4', '020000 FREQ=YEARLY;BYDAY=-1SU;BYMONTH=9')
+      expect(starts(imported(weekly(auckland, '20260329')), '2026-03-27Z', '2026-04-13Z'))
+        .toEqual(['2026-03-28T20:00:00.000Z', '2026-04-04T21:00:00.000Z', '2026-04-11T21:00:00.000Z'])
+    })
+
+    it('looks at the rules in the years of the extra dates too', () => {
+      // Los Angeles and Tijuana had the same rules in 2006, but not in March 2007.
+      const part = (kind: string, start: string, from: string, to: string, rule: string) => [`BEGIN:${kind}`, `DTSTART:${start}T020000`,
+        `TZOFFSETFROM:${from}`, `TZOFFSETTO:${to}`, `RRULE:FREQ=YEARLY;${rule}`, `END:${kind}`]
+      const pacific = ['BEGIN:VTIMEZONE', 'TZID:Customized Time Zone',
+        ...part('DAYLIGHT', '19870405', '-0800', '-0700', 'BYMONTH=4;BYDAY=1SU;UNTIL=20060402T100000Z'),
+        ...part('STANDARD', '19871025', '-0700', '-0800', 'BYMONTH=10;BYDAY=-1SU;UNTIL=20061029T090000Z'),
+        ...part('DAYLIGHT', '20070311', '-0800', '-0700', 'BYMONTH=3;BYDAY=2SU'),
+        ...part('STANDARD', '20071104', '-0700', '-0800', 'BYMONTH=11;BYDAY=1SU'), 'END:VTIMEZONE'].join('\r\n')
+      const saved = imported(['BEGIN:VCALENDAR', pacific, 'BEGIN:VEVENT', 'UID:extra', 'DTSTART;TZID=Customized Time Zone:20060320T090000',
+        'DTEND;TZID=Customized Time Zone:20060320T100000', 'RDATE;TZID=Customized Time Zone:20070320T090000', 'END:VEVENT', 'END:VCALENDAR'].join('\r\n'))
+      expect(starts(saved, '2006-03-19Z', '2007-03-22Z')).toEqual(['2006-03-20T17:00:00.000Z', '2007-03-20T16:00:00.000Z'])
+    })
+
+    it('reads a fixed offset', () => {
+      const saved = imported(weekly(['BEGIN:VTIMEZONE', 'TZID:Customized Time Zone', 'BEGIN:STANDARD', 'DTSTART:16010101T000000',
+        'TZOFFSETFROM:+0200', 'TZOFFSETTO:+0200', 'END:STANDARD', 'END:VTIMEZONE'].join('\r\n'), '20260322'))
+      expect(starts(saved, '2026-03-21Z', '2026-04-06Z')).toEqual(['2026-03-22T07:00:00.000Z', '2026-03-29T07:00:00.000Z', '2026-04-05T07:00:00.000Z'])
+    })
+
+    it.each([
+      ['rules that no known zone follows', europe.replace('BYMONTH=3', 'BYMONTH=6')],
+      ['a rule this reader does not understand', europe.replace('FREQ=YEARLY;BYDAY=-1SU;BYMONTH=3', 'FREQ=MONTHLY;BYDAY=-1SU')],
+    ])('keeps the name and the definition for %s', (_, zone) => {
+      const saved = imported(weekly(zone, '20260322'))
+      expect(saved).toContain('DTSTART;TZID=Customized Time Zone:20260322T090000')
+      expect(saved).toContain(zone)
+    })
   })
 
   it('maps undefined Windows references, including recurrence dates, to IANA', () => {

@@ -20,9 +20,19 @@ If you're testing locally without a reverse proxy: `http://localhost:3735/admin/
 
 ## What You Can Do
 
-- **Manage user accounts** -- view, create, and delete users.
-- **View collections** -- inspect the encrypted data collections stored on your server (you can see metadata, but the contents are encrypted).
-- **Monitor database state** -- review the internal state of the sync server.
+You can see who has an account and delete accounts.
+
+::: warning Don't add app accounts here
+A user you create in this panel can't sign in to SilentSuite, and that name is then taken. People create their own account in the app.
+:::
+
+## Add Another Person
+
+If you [closed signups](./quick-start.md#_5-close-signups), open them again for a moment:
+
+1. Set `ETEBASE_DISABLE_SIGNUP=false` in `.env` and run `docker compose up -d --force-recreate server`.
+2. The person signs up in the app with your server address.
+3. Run `./close-signups.sh`.
 
 ## Delete a User
 
@@ -34,9 +44,9 @@ User deletion is a Django admin action:
 4. Set `ETEBASE_DISABLE_DJANGO_ADMIN=true` in `.env` again and recreate the server container to hide the panel.
 
 Deleting an app account removes the user and the collections they own from
-the database. With the default storage layout, the server then removes the
-encrypted files for those collections. Files can remain after an interrupted
-or failed cleanup, or if you deleted the account on an older version.
+the database. With the default storage layout, releases after v0.6.2-beta then
+remove the encrypted files for those collections. v0.6.2-beta and older keep
+the files. They can also remain after an interrupted or failed cleanup.
 If you set a custom `CHUNK_PATH_FUNC`, you manage file cleanup yourself.
 
 See [Uninstalling](./uninstalling.md) if you are taking the server down.

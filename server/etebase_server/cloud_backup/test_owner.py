@@ -493,6 +493,27 @@ def test_deleting_the_user_deletes_everything(account):
         assert not model.objects.exists()
 
 
+@pytest.mark.parametrize("offered", [True, False])
+def test_billing_ends_the_backups_of_an_account_it_deletes(account, user_factory, settings, monkeypatch, offered):
+    monkeypatch.setenv("ETEBASE_BILLING_LINK_PROOF_MACHINE_KEY", "machine-key")
+    other = Account(account.client, user_factory("bob-login"), account.key)
+    for one in (account, other):
+        assert one.connect().status_code == 204
+        add_file(one)
+    settings.ETEBASE_CLOUD_BACKUP_ENABLED = offered
+
+    def end(body, key="machine-key"):
+        headers = {"X-Etebase-Billing-Key": key} if key else {}
+        return account.client.post("/api/v1/billing/backup/end/", json=body, headers=headers).status_code
+
+    mine = {"id": account.user.pk}
+    assert [end(mine, None), end(mine, "wrong"), end({}), end({"id": str(account.user.pk)})] == [401, 401, 422, 422]
+    assert BackupConfig.objects.count() == 2
+    assert end(mine) == end(mine) == 200  # Billing may ask again.
+    assert BackupConfig.objects.get().pk == BackupFile.objects.get().config_id == other.user.pk
+    assert type(account.user).objects.filter(pk=account.user.pk).exists()
+
+
 def test_migration_matches_the_models():
     call_command("makemigrations", "cloud_backup", check=True, dry_run=True, verbosity=1)
 

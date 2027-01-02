@@ -547,12 +547,17 @@
 .sx-silentsuite-calendar .sx__title-and-time-compact {
   width: 100%;
   min-width: 0;
-  gap: 6px;
+  gap: 4px 6px;
+  /* One line: the title comes first, and the time shows only where both fit. */
+  flex-wrap: wrap;
+  height: 1lh;
+  overflow: hidden;
 }
 
 .sx-silentsuite-calendar .sx__title-and-time-compact .sx__time-grid-event-title {
   flex: 1 1 auto;
   min-width: 0;
+  max-width: 100%;
 }
 
 .sx-silentsuite-calendar .sx__title-and-time-compact .sx__time-grid-event-time {

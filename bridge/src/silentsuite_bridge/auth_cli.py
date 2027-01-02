@@ -19,7 +19,7 @@ logger = logging.getLogger("silentsuite-bridge.auth")
 
 def _display_dav_password(password):
     print(f"DAV password: {password}")
-    print("Save it now and use it in your calendar and contacts apps.")
+    print("Save it now: it is shown only once. Use it in your calendar and contacts apps.")
 
 
 def reset_dav_password(username):
