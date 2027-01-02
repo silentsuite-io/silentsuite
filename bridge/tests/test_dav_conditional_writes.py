@@ -364,23 +364,29 @@ def test_href_allocation_reserves_sqlite_before_python_lock(dav_world, monkeypat
 
 
 @pytest.mark.parametrize("trailing", ["", "/"])
-def test_collection_import_uses_independent_item_transactions(dav_world, monkeypatch, trailing):
+def test_collection_import_reads_its_items_before_the_one_write_that_saves_them(
+    dav_world, monkeypatch, trailing,
+):
     import vobject
     from radicale.item import Item
 
     world = dav_world
-    depths = []
-    original = storage.Collection.upload
+    depths = {"read": [], "save": []}
+    read = storage._unlock_for_store
+    save = local_cache.Collection.create
 
-    def upload(collection, href, item):
-        depths.append(world.database.transaction_depth())
-        if href == "second.vcf":
+    def reading(*args):
+        depths["read"].append(world.database.transaction_depth())
+        return read(*args)
+
+    def saving(collection, item, *, dav_href=None):
+        depths["save"].append(world.database.transaction_depth())
+        if dav_href == "second.vcf":
             raise ValueError("second item refused")
-        return original(collection, href, item)
+        return save(collection, item, dav_href=dav_href)
 
     def parent(app, environ, base_prefix, path, user):
-        items = [Item(vobject_item=vobject.readOne(_vcard(uid, uid)), href=uid + ".vcf",
-                      collection_path=path.strip("/"))
+        items = [Item(vobject_item=vobject.readOne(_vcard(uid, uid)), collection_path=path.strip("/"))
                  for uid in ("first", "second")]
         with app._storage.acquire_lock("w", user):
             try:
@@ -389,10 +395,11 @@ def test_collection_import_uses_independent_item_transactions(dav_world, monkeyp
                 return 400, {}, None
         return 201, {}, None
 
-    monkeypatch.setattr(storage.Collection, "upload", upload)
+    monkeypatch.setattr(storage, "_unlock_for_store", reading)
+    monkeypatch.setattr(local_cache.Collection, "create", saving)
     monkeypatch.setattr(RadicaleApplication, "do_PUT", parent)
     result = world.app.do_PUT({}, "", f"/{USERNAME}/imported" + trailing, USERNAME)
     assert result[0] == 400
-    assert depths == [0, 0], "collection imports must not hold a request-wide writer transaction"
-    assert [row.uid for row in models.ItemEntity.select()] == ["first"]
-    assert models.DavRevision.select().count() == 1
+    assert depths["read"] == [0, 0], "a large file must not hold up other writers while it is read"
+    assert len(depths["save"]) == 2 and min(depths["save"]) >= 1
+    assert models.CollectionEntity.select().count() == models.ItemEntity.select().count() == 0
