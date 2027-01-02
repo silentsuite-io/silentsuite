@@ -1222,6 +1222,8 @@ class NoteTests(AppTestCase):
         self.type('conflict', 'Note title')
         self.see_text('changed somewhere else')
         self.screenshot('notes-conflict')
+        # The list is drawn again with the other version.
+        self.see('Changed elsewhere,')
         # It stays open until that is settled.
         self.press('Lisbon in December,', with_key='Return')
         time.sleep(1)
