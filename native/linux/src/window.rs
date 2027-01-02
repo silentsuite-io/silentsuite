@@ -145,7 +145,6 @@ pub struct MainWindow {
     shell: Rc<Shell>,
     choices: Choices,
     app_menu: gio::Menu,
-    preferences: gio::SimpleAction,
     access: adw::Banner,
     /// The changes that wait.
     waiting: adw::Banner,
@@ -252,7 +251,6 @@ impl MainWindow {
             shell,
             choices,
             app_menu: gio::Menu::new(),
-            preferences: action("preferences", None),
             access: adw::Banner::new(""),
             waiting: adw::Banner::builder()
                 .use_markup(false)
@@ -622,7 +620,7 @@ impl MainWindow {
         self.on(&action("sign-out", None), |main, _| {
             glib::spawn_future_local(main.clone().sign_out());
         });
-        self.on(&self.preferences, |main, _| {
+        self.on(&action("preferences", None), |main, _| {
             let chosen = glib::clone!(
                 #[weak]
                 main,
@@ -634,7 +632,7 @@ impl MainWindow {
                     }
                 }
             );
-            preferences::open(&main.reminders, &main.window, chosen);
+            preferences::open(&main.reminders, &main.model, &main.window, chosen);
         });
         self.on(&action("account", None), |main, _| {
             main.show_area(Area::Settings)
@@ -771,17 +769,12 @@ impl MainWindow {
         for area in [Area::Admin, Area::Settings] {
             let page = not_yet_page(area.entry());
             if area == Area::Settings {
-                let reminders = gtk::Button::builder()
-                    .label("Reminders")
+                let preferences = gtk::Button::builder()
+                    .label("Preferences")
                     .halign(gtk::Align::Center)
                     .action_name("win.preferences")
                     .build();
-                // Off where the desktop shows none.
-                self.preferences
-                    .bind_property("enabled", &reminders, "visible")
-                    .sync_create()
-                    .build();
-                page.set_child(Some(&reminders));
+                page.set_child(Some(&preferences));
             }
             self.views.add_named(&page, Some(area.name()));
         }
@@ -1202,13 +1195,9 @@ impl MainWindow {
     }
 
     fn draw_app_menu(&self) {
-        let are_offered = self.reminders.are_offered();
-        self.preferences.set_enabled(are_offered);
         self.app_menu.remove_all();
         let add = |label: &str, action: &str| self.app_menu.append(Some(label), Some(action));
-        if are_offered {
-            add("Preferences", "win.preferences");
-        }
+        add("Preferences", "win.preferences");
         add("Keyboard Shortcuts", "win.show-help-overlay");
         add(&format!("About {NAME}"), "win.about");
         // Otherwise closing the window does that.
