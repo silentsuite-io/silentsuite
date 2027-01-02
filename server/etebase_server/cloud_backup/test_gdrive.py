@@ -249,10 +249,11 @@ def google(monkeypatch, caplog):
         port = server.server_address[1]
 
         # Everything else about the guarded request stays: only the place it connects to is another one.
-        def nearby(host, method, path, headers, body, deadline):
+        def nearby(host, method, path, headers, body, deadline, guard):
             headers = {**headers, "X-Host": host}
             return webdav.request(
-                "127.0.0.1", method, path, headers, body, deadline, port=port, tls=False, allow_private=True
+                "127.0.0.1", method, path, headers, body, deadline, port=port, tls=False, allow_private=True,
+                guard=guard,
             )
 
         monkeypatch.setattr(gdrive, "request", nearby)

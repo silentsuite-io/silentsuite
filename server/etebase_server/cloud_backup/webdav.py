@@ -168,11 +168,13 @@ def _shut(handle):
 
 
 @contextmanager
-def request(host, method, path, headers, body, deadline, *, port=443, tls=True, allow_private=False):
+def request(host, method, path, headers, body, deadline, *, port=443, tls=True, allow_private=False, guard=None):
     """One request to a checked address. Yields the http.client response, whatever its status.
 
     `deadline` is a time.monotonic() value and also covers reading the response inside the `with` block.
     The caller limits how much it reads. Redirects are for the caller to refuse, and never followed here.
+    `guard` is called once connected, right before anything is sent. Connecting to a slow server can take long
+    enough for the user to remove the connection meanwhile.
     """
     address = _lookup(host, port, allow_private)
     try:
@@ -190,6 +192,8 @@ def request(host, method, path, headers, body, deadline, *, port=443, tls=True, 
             timer.start()
             try:
                 with _handshake(raw, host) if tls else nullcontext(raw) as connected:
+                    if guard:
+                        guard()
                     with _send(connected, host, port, tls, method, path, headers, body) as response:
                         _check_deadline(deadline)
                         yield response
@@ -248,9 +252,10 @@ def _accept(response, *statuses):
 class WebDav:
     """The backup files in one folder. Every method raises CloudError and nothing else for remote failures."""
 
-    def __init__(self, url, username, password, *, nextcloud=False, allow_private=False):
+    def __init__(self, url, username, password, *, nextcloud=False, allow_private=False, guard=None):
         self.address = parse_address(url, nextcloud=nextcloud, allow_private=allow_private)
         self._allow_private = allow_private
+        self._guard = guard  # Raises when this job must not send anything more.
         if self.address.share:
             username = "anonymous"  # Nextcloud ignores the name here and checks only the link's password.
         if not password or not username or ":" in username:  # Basic authentication cannot carry a colon in the name.
@@ -268,7 +273,7 @@ class WebDav:
         return request(
             to.host, method, path, {**self._headers, **(headers or {})}, body,
             monotonic() + BASE_SECONDS + size / BYTES_PER_SECOND,
-            port=to.port, tls=to.tls, allow_private=self._allow_private,
+            port=to.port, tls=to.tls, allow_private=self._allow_private, guard=self._guard,
         )
 
     def make_folder(self):

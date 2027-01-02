@@ -177,7 +177,7 @@ class _Job:
             return
         self.cloud = WebDav(
             login["url"], login["username"], login["password"], nextcloud=login["nextcloud"],
-            allow_private=settings.ETEBASE_CLOUD_BACKUP_ALLOW_PRIVATE,
+            allow_private=settings.ETEBASE_CLOUD_BACKUP_ALLOW_PRIVATE, guard=self.guard,
         )
 
     def guard(self):

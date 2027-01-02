@@ -51,9 +51,9 @@ def client_secret():
     return secret
 
 
-def _open(host, method, path, headers, body=None):
+def _open(host, method, path, headers, body=None, guard=None):
     deadline = monotonic() + BASE_SECONDS + len(body or b"") / BYTES_PER_SECOND
-    return request(host, method, path, headers, body, deadline)
+    return request(host, method, path, headers, body, deadline, guard=guard)
 
 
 def _post_form(path, fields):
@@ -258,7 +258,7 @@ class GoogleDrive:
         """Returns how many bytes of the file Google has."""
         self.guard()
         # The address itself is the right to upload, so there is no token here that could end on the way.
-        with _open(DRIVE_HOST, "PUT", session, {"Content-Range": span}, piece) as response:
+        with _open(DRIVE_HOST, "PUT", session, {"Content-Range": span}, piece, self.guard) as response:
             if response.status != 308:
                 _check(response, 200, 201)
                 return size
