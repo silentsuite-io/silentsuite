@@ -1070,6 +1070,48 @@ class DemoTests(AppTestCase):
         self.is_opened('Zahnarzt Müller')
         self.assertFalse(can_choose('Work'))
 
+    def test_labels_and_reminders(self):
+        self.launch_demo()
+        self.create('Concert')
+        # The account's default.
+        self.see('Reminder 1, 15 minutes before')
+        self.press('Remove reminder 1')
+        self.see('No reminders')
+        self.type('Music', 'Event labels')
+        key('Return')
+        self.see('Remove label: Music')
+        self.press('Add reminder')
+        self.choose('Reminder 1,', -1)
+        custom = 'Custom reminder 1 minutes before'
+        self.wait(lambda: self.field(custom), 'no field for the minutes')
+        self.type('1.5', custom)
+        self.see('Enter whole minutes')
+        self.assertFalse(self.is_on(self.controls('Done')[0]))
+        self.type('45', custom)
+        self.see_no('Enter whole minutes')
+        self.screenshot('event-labels-reminders')
+        self.press('Save')
+        self.editor_closes()
+
+        self.open('Concert')
+        self.see('Remove label: Music')
+        self.assertEqual(self.value(custom), '45')
+        self.press('All day')
+        self.see('Reminder 1, On the day')
+        self.assertEqual(self.value('Reminder 1 time'), '09:00')
+        self.screenshot('event-reminder-all-day')
+        self.press('All day')
+        self.wait(lambda: self.field(custom) and self.value(custom) == '45', 'the minutes do not come back')
+        self.press('Remove reminder 1')
+        self.see('No reminders')
+        self.press('Remove label: Music')
+        self.see_no('Remove label: Music')
+        self.press('Save')
+        self.editor_closes()
+        self.open('Concert')
+        self.see('No reminders')
+        self.assertFalse(self.nodes('Remove label'))
+
     def test_read_only_calendar(self):
         self.launch_demo()
         self.open('Office closed')
@@ -2330,6 +2372,34 @@ class RealTests(AppTestCase):
             self.assertEqual(contents.count(f'SUMMARY:{title}\r\n'), count, title)
         self.sign_out()
         self.wait(lambda: self.field('Email or Username'), 'not signed out', 30)
+
+    @unittest.skipUnless('SS_FIXTURE_SERVER' in os.environ, 'run.mjs starts the server')
+    def test_labels_and_reminders_on_the_server(self):
+        password = self.new_account('linux-event-reminders@example.test')
+        self.addCleanup(KEYRING.forget_the_session)
+        self.launch()
+        self.sign_in(password)
+        self.see('First,', timeout=30)
+        self.create('Concert')
+        self.type('Music', 'Event labels')
+        self.choose('Reminder 1,', -4)
+        self.press('Save')
+        self.editor_closes()
+
+        def stored():
+            events = json.loads(self.other_client('show'))
+            return [event['content'] for event in events if 'SUMMARY:Concert' in event['content']]
+        [concert] = self.wait(stored, 'the event is not on the server', 30)
+        # The label was typed and not added, and is there all the same.
+        self.assertIn('CATEGORIES:Music', concert)
+        self.assertIn('TRIGGER:-PT30M', concert)
+        self.open('Concert')
+        self.see('Reminder 1, 30 minutes before')
+        self.press('Remove reminder 1')
+        self.press('Save')
+        self.editor_closes()
+        self.wait(lambda: 'VALARM' not in stored()[0], 'the reminder is still there', 30)
+        self.assertIn('CATEGORIES:Music', stored()[0])
 
     @unittest.skipUnless('SS_FIXTURE_SERVER' in os.environ, 'run.mjs starts the server')
     def test_first_notebook(self):

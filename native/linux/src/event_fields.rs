@@ -1,10 +1,14 @@
 //! The fields of the event dialog, with the look of the web app. `editor` fills and reads them.
 
+use std::rc::Rc;
+
 use gtk::prelude::*;
 use gtk::{accessible, glib, pango};
 use silentsuite_core::Calendar;
 
 use crate::dates::twelve_hours;
+use crate::event_labels::EventLabels;
+use crate::event_reminders::EventReminders;
 use crate::look::{fill, icon};
 
 pub const REPEATS: [&str; 5] = ["Does not repeat", "Daily", "Weekly", "Monthly", "Yearly"];
@@ -26,8 +30,8 @@ pub struct EventFields {
 
     pub title: gtk::Entry,
     pub location: gtk::Entry,
-    labels: gtk::Box,
-    new_label: gtk::Entry,
+    label_box: gtk::Box,
+    pub labels: Rc<EventLabels>,
     choices: gtk::Box,
     pub all_day: gtk::CheckButton,
     /// Over the dates, for what the user has to know about them.
@@ -47,7 +51,7 @@ pub struct EventFields {
     pub zone_box: gtk::Box,
     pub zone: gtk::DropDown,
     pub zone_note: gtk::Label,
-    pub reminders: gtk::Label,
+    pub reminders: Rc<EventReminders>,
     pub notes: gtk::TextView,
 }
 
@@ -97,8 +101,8 @@ impl EventFields {
             danger: danger_box(delete),
             title: entry("Event title", "Event title", &["sheet-field", "large"]),
             location: entry("Event location", "Add location", &["sheet-plain"]),
-            labels: row_box(8, &["low"]),
-            new_label: entry("Event labels", "Add label…", &["sheet-plain"]),
+            label_box: row_box(8, &["low"]),
+            labels: EventLabels::new(entry("Event labels", "Add label…", &["sheet-plain"])),
             choices: column(8),
             all_day: gtk::CheckButton::builder()
                 .label("All day")
@@ -138,10 +142,7 @@ impl EventFields {
                 .wrap(true)
                 .css_classes(["cal-note"])
                 .build(),
-            reminders: gtk::Label::builder()
-                .xalign(0.0)
-                .css_classes(["sheet-box", "empty", "sheet-hint"])
-                .build(),
+            reminders: EventReminders::new(),
             notes: gtk::TextView::builder()
                 .wrap_mode(gtk::WrapMode::WordChar)
                 .accepts_tab(false)
@@ -185,15 +186,11 @@ impl EventFields {
         self.location.set_hexpand(true);
         place.append(&mark("map-pin", 2));
         place.append(&self.location);
-        let labels = &self.labels;
+        let labels = &self.label_box;
         labels.set_width_request(278);
         labels.set_hexpand(false);
-        labels.set_tooltip_text(Some(NOT_YET));
-        labels.set_sensitive(false);
-        self.new_label.set_hexpand(true);
-        self.new_label.set_width_chars(1);
         let inner = gtk::Box::builder().css_classes(["sheet-inner"]).build();
-        inner.append(&self.new_label);
+        inner.append(&self.labels.root);
         inner.set_hexpand(true);
         inner.set_valign(gtk::Align::Start);
         labels.append(&mark("tag", 4));
@@ -276,15 +273,9 @@ impl EventFields {
     }
 
     fn reminder_section(&self) -> gtk::Box {
-        let add = gtk::Button::builder()
-            .label("+ Add")
-            .valign(gtk::Align::Center)
-            .css_classes(["sheet-add"])
-            .sensitive(false)
-            .tooltip_text(NOT_YET)
-            .build();
-        let reminders = section("bell", "Reminders", Some(add.upcast_ref()), 12);
-        reminders.append(&self.reminders);
+        let add = self.reminders.add.upcast_ref();
+        let reminders = section("bell", "Reminders", Some(add), 12);
+        reminders.append(&self.reminders.root);
         reminders
     }
 
@@ -319,8 +310,7 @@ impl EventFields {
 
     /// Without the field for another label, as on the web.
     pub fn show_read_only(&self) {
-        self.new_label.set_visible(false);
-        self.labels.set_width_request(224);
+        self.label_box.set_width_request(224);
     }
 
     /// Shows `calendars`. Without `is_free` the event stays in the selected one.
@@ -530,7 +520,7 @@ fn entry(name: &str, hint: &str, classes: &[&str]) -> gtk::Entry {
     entry
 }
 
-fn small_entry(name: &str, width: i32) -> gtk::Entry {
+pub fn small_entry(name: &str, width: i32) -> gtk::Entry {
     let entry = entry(name, "", &["sheet-field", "sheet-small"]);
     entry.set_width_request(width);
     entry.set_max_width_chars(0);
@@ -538,7 +528,7 @@ fn small_entry(name: &str, width: i32) -> gtk::Entry {
     entry
 }
 
-fn choice(name: &str, classes: &[&str]) -> gtk::DropDown {
+pub fn choice(name: &str, classes: &[&str]) -> gtk::DropDown {
     let choice = gtk::DropDown::builder()
         .css_classes(classes.to_vec())
         .build();

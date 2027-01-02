@@ -8,6 +8,8 @@ mod dates;
 mod editor;
 mod event;
 mod event_fields;
+mod event_labels;
+mod event_reminders;
 mod first_notebook;
 mod form;
 mod frame;

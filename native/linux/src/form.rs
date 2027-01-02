@@ -1,8 +1,8 @@
 //! The editor's fields. A draft that goes in comes out unchanged unless the user changed it.
 
 use silentsuite_core::{
-    device_zone, CivilDate, EventDraft, EventSpan, ReminderRow, RepeatEnd, RepeatFrequency,
-    RepeatRule, Weekday,
+    device_zone, switch_reminder, CivilDate, EventDraft, EventSpan, ReminderRow, RepeatEnd,
+    RepeatFrequency, RepeatRule, Weekday,
 };
 
 use crate::dates::{clock, seconds, utc, DAY};
@@ -22,6 +22,8 @@ pub enum Ending {
     OnDate,
 }
 
+type Reminders = Option<Vec<ReminderRow>>;
+
 #[derive(Clone, Debug)]
 pub struct EventForm {
     pub title: String,
@@ -40,10 +42,15 @@ pub struct EventForm {
     pub ending: Ending,
     pub count: i32,
     pub last_day: i64,
-    /// The editor does not show these yet. They go back to the core as they came.
+    /// The editor does not show all of it. It goes back to the core as it came.
     kept_rule: RepeatRule,
+    /// Nothing means that the core leaves alone what is stored, see `EventDraft`.
     labels: Option<Vec<String>>,
-    reminders: Option<Vec<ReminderRow>>,
+    had_labels: bool,
+    reminders: Reminders,
+    had_reminders: bool,
+    /// What they were before the event began or ceased to last all day, until the user changes one.
+    other_reminders: Option<Reminders>,
 }
 
 impl EventForm {
@@ -95,7 +102,10 @@ impl EventForm {
             last_day: start,
             kept_rule: draft.repeat.clone(),
             labels: draft.labels.clone(),
+            had_labels: draft.labels.is_some(),
             reminders: draft.reminders.clone(),
+            had_reminders: draft.reminders.is_some(),
+            other_reminders: None,
         };
         match &draft.repeat {
             RepeatRule::Never => {}
@@ -164,6 +174,43 @@ impl EventForm {
         }
     }
 
+    pub fn labels(&self) -> &[String] {
+        self.labels.as_deref().unwrap_or_default()
+    }
+
+    pub fn set_labels(&mut self, labels: Vec<String>) {
+        let is_kept = labels.is_empty() && !self.had_labels;
+        self.labels = (!is_kept).then_some(labels);
+    }
+
+    pub fn reminders(&self) -> &[ReminderRow] {
+        self.reminders.as_deref().unwrap_or_default()
+    }
+
+    pub fn set_reminders(&mut self, reminders: Vec<ReminderRow>) {
+        if reminders != self.reminders() {
+            self.other_reminders = None;
+            let is_kept = reminders.is_empty() && !self.had_reminders;
+            self.reminders = (!is_kept).then_some(reminders);
+        }
+    }
+
+    /// The account can have one that new events get.
+    pub fn set_default_reminder(&mut self, minutes: i32) {
+        let minutes = if self.all_day {
+            switch_reminder(minutes, true).ok()
+        } else {
+            Some(minutes)
+        };
+        let row = minutes.map(|minutes| ReminderRow {
+            stored_row: None,
+            minutes: Some(minutes),
+        });
+        self.reminders = row.map(|row| vec![row]);
+        self.had_reminders = self.reminders.is_some();
+        self.other_reminders = None;
+    }
+
     /// The length stays when the start moves.
     pub fn move_start(&mut self, start: i64) {
         self.end += start - self.start;
@@ -186,6 +233,14 @@ impl EventForm {
     /// An event that ends at midnight is not on the day that starts then. The second is given back
     /// when the event gets its times again.
     pub fn set_all_day(&mut self, all_day: bool) {
+        if all_day == self.all_day {
+            return;
+        }
+        let other = self.other_reminders.take();
+        let Some(reminders) = other.or_else(|| switched(&self.reminders, all_day)) else {
+            return;
+        };
+        self.other_reminders = Some(std::mem::replace(&mut self.reminders, reminders));
         let second = self.end.rem_euclid(DAY);
         if all_day && !self.all_day && second == 0 && self.end > self.start {
             self.end -= 1;
@@ -214,6 +269,22 @@ impl EventForm {
         }
         self.repeat = repeat;
     }
+}
+
+/// An event that lasts all day has its reminders at a time of a day. Nothing if one cannot be both.
+fn switched(reminders: &Reminders, all_day: bool) -> Option<Reminders> {
+    let Some(rows) = reminders else {
+        return Some(None);
+    };
+    let switch = |row: &ReminderRow| {
+        let minutes = row.minutes.map(|minutes| switch_reminder(minutes, all_day));
+        Some(ReminderRow {
+            stored_row: row.stored_row,
+            minutes: minutes.transpose().ok()?,
+        })
+    };
+    let rows: Option<Vec<_>> = rows.iter().map(switch).collect();
+    rows.map(Some)
 }
 
 fn midnight(day: CivilDate) -> i64 {
@@ -333,6 +404,48 @@ mod tests {
         assert_eq!(form.draft().span, day);
         form.set_all_day(false);
         assert_eq!(form.end, end);
+    }
+
+    #[test]
+    fn labels_and_reminders_that_are_changed_back_are_not_a_change() {
+        let mut form = at(9);
+        let before = form.draft();
+        let row = |minutes| ReminderRow {
+            stored_row: None,
+            minutes: Some(minutes),
+        };
+        form.set_labels(vec!["Trip".to_owned()]);
+        form.set_reminders(vec![row(15)]);
+        assert_ne!(form.draft(), before);
+        form.set_labels(Vec::new());
+        form.set_reminders(Vec::new());
+        assert_eq!(form.draft(), before);
+
+        let mut stored = draft(timed(None), RepeatRule::Never);
+        stored.reminders = Some(vec![row(15)]);
+        let mut form = EventForm::from_draft(&stored, "Etc/UTC".to_owned());
+        form.set_labels(Vec::new());
+        form.set_reminders(Vec::new());
+        assert_eq!(form.draft().labels, Some(Vec::new()));
+        assert_eq!(form.draft().reminders, Some(Vec::new()));
+    }
+
+    #[test]
+    fn a_reminder_follows_an_event_that_lasts_all_day() {
+        let mut form = at(9);
+        form.set_default_reminder(15);
+        let before = form.draft();
+        form.set_all_day(true);
+        assert_eq!(form.reminders()[0].minutes, Some(-540));
+        form.set_all_day(false);
+        assert_eq!(form.draft(), before);
+        // What the user chose meanwhile stays.
+        form.set_all_day(true);
+        let mut rows = form.reminders().to_vec();
+        rows[0].minutes = Some(900);
+        form.set_reminders(rows);
+        form.set_all_day(false);
+        assert_eq!(form.reminders()[0].minutes, Some(1440));
     }
 
     #[test]

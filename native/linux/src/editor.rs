@@ -73,6 +73,8 @@ impl Editor {
             Target::NewEvent(span) => {
                 editor.fill(EventForm::new(editor.writable(""), span));
                 editor.fields.title.grab_focus();
+                let this = editor.clone();
+                glib::spawn_future_local(async move { this.add_default_reminder().await });
             }
             Target::Kept(change, problem) => {
                 let this = editor.clone();
@@ -90,6 +92,28 @@ impl Editor {
             _ => {}
         }
         editor.frame.clone()
+    }
+
+    /// The one the user chose for new events, on any device.
+    async fn add_default_reminder(&self) {
+        let settings = self.frame.client.settings().await;
+        let minutes = settings
+            .ok()
+            .and_then(|now| now.default_reminder.parse::<i32>().ok());
+        let Some(minutes) = minutes.filter(|minutes| (0..=525_600).contains(minutes)) else {
+            return;
+        };
+        let form = {
+            let mut form = self.form.borrow_mut();
+            let form = form.as_mut().filter(|form| form.reminders().is_empty());
+            let Some(form) = form else { return };
+            form.set_default_reminder(minutes);
+            form.clone()
+        };
+        if let Some(filled) = self.filled.borrow_mut().as_mut() {
+            filled.reminders = form.draft().reminders;
+        }
+        self.show(Some(&form), &form);
     }
 
     /// The calendar with that ID if it can be changed, otherwise the first one that can.
@@ -140,6 +164,17 @@ impl Editor {
             #[weak(rename_to = this)]
             self,
             move |button| this.change(|form| form.set_all_day(button.is_active()))
+        ));
+
+        fields.labels.connect_changed(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            move |labels| this.change(|form| form.set_labels(labels))
+        ));
+        fields.reminders.connect_changed(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            move |reminders| this.change(|form| form.set_reminders(reminders))
         ));
 
         // What cannot be read changes nothing. See `is_wrong` for dates.
@@ -408,12 +443,12 @@ impl Editor {
         fields
             .zone_note
             .set_label(note.as_deref().unwrap_or(floating));
-        // The core does not say which ones an event has.
-        fields.reminders.set_label(if is_new {
-            "No reminders"
-        } else {
-            "Not available yet"
-        });
+        let details = self.details.borrow();
+        let can_write = details.as_ref().is_none_or(|details| details.can_write);
+        fields.labels.show(form.labels(), can_write);
+        fields
+            .reminders
+            .show(form.reminders(), form.all_day, can_write);
         self.filling.set(was_filling);
     }
 
@@ -440,7 +475,8 @@ impl Editor {
         let is_time = |entry: &gtk::Entry| parse_time(&entry.text(), twelve_hours()).is_some();
         let is_number = |entry: &gtk::Entry| number(&entry.text()).is_some();
         let has_rule = matches!(form.repeat, Repeat::Every(_));
-        !is_day(&fields.starts.date)
+        fields.reminders.is_wrong()
+            || !is_day(&fields.starts.date)
             || !is_day(&fields.ends.date)
             || !form.all_day && !(is_time(&fields.starts.time) && is_time(&fields.ends.time))
             || has_rule && !is_number(&fields.interval)

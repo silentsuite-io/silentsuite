@@ -280,6 +280,24 @@ button.sheet-save {
   padding: 10px 12px;
 }
 
+.sheet-box.reminder {
+  padding: 8px;
+}
+
+.reminder .icon-button {
+  border-radius: $radius-full;
+  color: $muted;
+}
+
+.reminder .icon-button:hover {
+  background: $red-500/10;
+  color: $red-500;
+}
+
+.reminder .icon-button image {
+  color: inherit;
+}
+
 .sheet-box.empty {
   background: $background/45;
   border-style: dashed;
@@ -349,6 +367,36 @@ entry.sheet-plain:focus-within {
   border: none;
   outline: none;
   padding: 0;
+}
+
+.label-chip {
+  border-radius: $radius-full;
+  font-weight: 500;
+  padding: 2px 8px;
+  $text-xs;
+}
+
+.label-chip.light-ink {
+  color: #ffffff;
+}
+
+.label-chip.dark-ink {
+  color: #0f172a;
+}
+
+.chip-button {
+  all: unset;
+  border-radius: $radius-full;
+  min-height: 16px;
+  min-width: 16px;
+}
+
+.chip-button:hover {
+  background: rgba(0, 0, 0, 0.1);
+}
+
+.chip-button:focus:focus-visible {
+  outline: 1px solid currentColor;
 }
 
 .sheet-inner {
