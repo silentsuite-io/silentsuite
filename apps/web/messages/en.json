@@ -422,7 +422,7 @@
     "calendarHelp": {
       "google": "On a computer, open Google Calendar and go to Settings → Import & export → Export. Unzip the download and select the .ics files below.",
       "apple": "On your Mac, select a calendar in Calendar, choose File → Export → Export and select the .ics file below.",
-      "outlook": "Save your Outlook calendar as an .ics file and choose it below.",
+      "outlook": "In Outlook for Windows, open the calendar and go to File → Save Calendar. Choose the .ics file below.",
       "file": "Select the .ics files from your old calendar app."
     },
     "contactsHelp": {
@@ -2991,14 +2991,13 @@
     "other": "Other",
     "google": "Go to Settings -> Import & Export -> Export",
     "apple": "Open Calendar app -> File -> Export",
-    "outlook": "Open Outlook -> Calendar -> Share -> Export to .ics",
+    "outlook": "In Outlook for Windows: File → Save Calendar",
     "otherCalendar": "Export your calendar as .ics from any app",
     "exportPage": "Open export page",
     "googleContacts": "Go to contacts.google.com → Export → select vCard (.vcf)",
     "appleContacts": "Open Contacts → Select All → File → Export vCard",
-    "outlookContacts": "People → Manage Contacts → Export",
+    "outlookContacts": "Choose a vCard (.vcf). Outlook CSV files won’t work here.",
     "otherContacts": "Export your contacts as .vcf from any app",
-    "appleTasks": "Export from macOS Calendar app (File → Export) — reminders are included as tasks",
     "todoist": "Go to todoist.com → Settings → Export → Download as CSV",
     "googleTasks": "Importing a Google Tasks file isn't supported yet. Google Takeout exports tasks as JSON, which this importer can't read.",
     "otherTasks": "Export your tasks as .ics (VTODO format)",
@@ -3234,7 +3233,7 @@
     "title": "Desktop bridge",
     "intro": "Install the SilentSuite bridge to use SilentSuite from supported desktop clients such as Thunderbird, Calendar on macOS, GNOME Calendar, Evolution, KDE Kontact, or Outlook on Windows.",
     "download": "Download the bridge",
-    "release": "View latest release on GitHub",
+    "release": "Download",
     "docs": "Read the bridge documentation",
     "encrypted": "Stays end-to-end encrypted",
     "details": "The bridge runs locally on <code>localhost:37358</code>. Plain DAV stays inside <code>localhost</code>; all upstream traffic is end-to-end encrypted Etebase."

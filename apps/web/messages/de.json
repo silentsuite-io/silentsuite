@@ -422,7 +422,7 @@
     "calendarHelp": {
       "google": "Öffne Google Kalender am Computer und gehe zu Einstellungen → Importieren & Exportieren → Exportieren. Entpacke die ZIP-Datei und wähle unten die .ics-Dateien aus.",
       "apple": "Wähle auf dem Mac in Kalender einen Kalender aus. Gehe zu Ablage → Exportieren → Exportieren und wähle unten die .ics-Datei aus.",
-      "outlook": "Speichere deinen Outlook-Kalender als .ics-Datei und wähle sie unten aus.",
+      "outlook": "Öffne in Outlook für Windows den Kalender und gehe zu Datei → Kalender speichern. Wähle die .ics-Datei unten aus.",
       "file": "Wähle die .ics-Dateien aus deiner bisherigen Kalender-App aus."
     },
     "contactsHelp": {
@@ -2991,14 +2991,13 @@
     "other": "Andere",
     "google": "Gehe zu Einstellungen -> Importieren & Exportieren -> Exportieren",
     "apple": "Öffne die App „Kalender“ -> Ablage -> Exportieren",
-    "outlook": "Öffne Outlook -> Kalender -> Freigeben -> Als .ics exportieren",
+    "outlook": "In Outlook für Windows: Datei → Kalender speichern",
     "otherCalendar": "Exportiere deinen Kalender aus einer beliebigen App als .ics",
     "exportPage": "Exportseite öffnen",
     "googleContacts": "Gehe zu contacts.google.com → Exportieren → vCard (.vcf) auswählen",
     "appleContacts": "Öffne Kontakte → Alle auswählen → Ablage → vCard exportieren",
-    "outlookContacts": "Personen → Kontakte verwalten → Exportieren",
+    "outlookContacts": "Wähle eine vCard (.vcf). CSV-Dateien aus Outlook funktionieren hier nicht.",
     "otherContacts": "Exportiere deine Kontakte aus einer beliebigen App als .vcf",
-    "appleTasks": "Exportiere aus der macOS-App „Kalender“ (Ablage → Exportieren). Erinnerungen werden als Aufgaben übernommen",
     "todoist": "Gehe zu todoist.com → Einstellungen → Exportieren → Als CSV herunterladen",
     "googleTasks": "Eine Datei aus Google Tasks lässt sich noch nicht importieren. Google Takeout exportiert Aufgaben als JSON, das dieser Import nicht lesen kann.",
     "otherTasks": "Exportiere deine Aufgaben als .ics (VTODO-Format)",
@@ -3234,7 +3233,7 @@
     "title": "Desktop-Bridge",
     "intro": "Installiere die SilentSuite-Bridge, um SilentSuite in unterstützten Programmen zu nutzen, zum Beispiel in Thunderbird, Kalender auf macOS, GNOME Kalender, Evolution, KDE Kontact oder Outlook unter Windows.",
     "download": "Bridge herunterladen",
-    "release": "Neueste Version auf GitHub ansehen",
+    "release": "Herunterladen",
     "docs": "Dokumentation zur Bridge lesen",
     "encrypted": "Bleibt Ende-zu-Ende-verschlüsselt",
     "details": "Die Bridge läuft lokal unter <code>localhost:37358</code>. Unverschlüsseltes DAV bleibt innerhalb von <code>localhost</code>; alles, was zum Server geht, ist Ende-zu-Ende-verschlüsseltes Etebase."

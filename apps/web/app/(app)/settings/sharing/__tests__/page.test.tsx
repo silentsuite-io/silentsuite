@@ -1,6 +1,7 @@
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { useAuthStore } from '@/app/stores/use-auth-store'
+import { useFreeSelection } from '@/app/lib/hosted-plan'
 import { useOutboundStatusStore } from '@/app/lib/outbound-caldav/session'
 import { useBirthdayMarkerStore } from '@/app/lib/birthday-calendar/markers'
 // Real core and the SDK it bundles; only the SDK account boundary below is faked.
@@ -1468,6 +1469,33 @@ describe('SharingSettingsPage incoming invitation confirmation', () => {
     expect(snapshot.uid).toBe('invite-1')
     expect(bytes(snapshot.fromPubkey)).toEqual(bytes(sharingKey(70)))
     expect(bytes(snapshot.signedEncryptionKey)).toEqual(sealed)
+  })
+
+  it('names the kind of each invitation', async () => {
+    setupPage('calendar', [incomingInvitation(), incomingInvitation({ uid: 'invite-2', collectionType: COLLECTION_TYPE_TASKS })])
+    const list = await screen.findAllByRole('button', { name: 'Review' })
+    expect(list.map(button => button.closest('li')!.textContent)).toEqual([
+      expect.stringContaining('Calendar'), expect.stringContaining('Task list'),
+    ])
+  })
+
+  it('does not blame the fingerprint when Free already has its one share', async () => {
+    const { invitationManager } = setupPage('calendar', [incomingInvitation()])
+    act(() => {
+      useAuthStore.setState({ hostedPlan: 'free' })
+      useFreeSelection.setState({ epoch: getAccountEpoch(), usage: {
+        revision: 1, storagePercent: 0, ownedCollections: [], editableCollections: [], incomingCollections: ['other'],
+      } })
+    })
+    onTestFinished(() => {
+      useAuthStore.setState({ hostedPlan: null })
+      useFreeSelection.setState({ epoch: -1, usage: null })
+    })
+    fireEvent.click(await screen.findByRole('button', { name: 'Review' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Fingerprint matches, accept' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Verify sender fingerprint' })).toBeNull())
+    expect(screen.queryByText(/was not accepted/)).toBeNull()
+    expect(invitationManager.accept).not.toHaveBeenCalled()
   })
 
   it('keeps focus on the accept dialog while the accept is pending', async () => {

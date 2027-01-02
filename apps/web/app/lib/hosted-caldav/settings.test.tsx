@@ -292,6 +292,16 @@ it.each([0, 404])('keeps Import accessible for a known connection when the list 
   }
 })
 
+it('names Premium on Free when the server gives no reason', async () => {
+  const { hostedPlan } = useAuthStore.getState()
+  useAuthStore.setState({ hostedPlan: 'free' })
+  try {
+    send.mockResolvedValueOnce(Response.json({ enabled: false, sources: [] }))
+    render(<ConnectedCalendarsSetting />)
+    expect(await screen.findByText(/You need Premium/)).toBeVisible()
+  } finally { useAuthStore.setState({ hostedPlan }) }
+})
+
 it('does not offer to disconnect an empty Free account', async () => {
   send.mockResolvedValueOnce(Response.json({ enabled: false, premiumRequired: true, sources: [] }))
   render(<ConnectedCalendarsSetting />)

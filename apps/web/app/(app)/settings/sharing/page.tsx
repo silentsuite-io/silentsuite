@@ -1,6 +1,7 @@
 'use client'
 
 import { useAuthStore } from '@/app/stores/use-auth-store'
+import { currentUsage } from '@/app/lib/hosted-plan'
 import { PremiumPrompt } from '@/app/components/premium-prompt'
 import { isIOSStore } from '@/app/lib/ios-store'
 import { appPageHref, isAndroidBundle } from '@/app/lib/android-bundle'
@@ -505,7 +506,8 @@ export default function SharingSettingsPage() {
       if (generation !== requestGeneration.current) return
       setPendingAccept(null)
       if (!ok) {
-        setMessage(t('failed'))
+        // At the Free limit the store already shows the Premium offer.
+        if (!free || !currentUsage()?.incomingCollections.length) setMessage(t('failed'))
         return
       }
       setMessage(t('accepted'))
@@ -716,6 +718,7 @@ export default function SharingSettingsPage() {
                   </p>
                   {!invitation.supported
                     ? <p className="text-xs text-[rgb(var(--muted))]">{t('unsupportedType')}</p>
+                    : invitation.type ? <p className="text-xs text-[rgb(var(--muted))]">{t('kind', { type: invitation.type })}</p>
                     : !invitation.senderFingerprint && <p className="text-xs text-red-400">{t(invitation.hasSenderKey ? 'cannotOpen' : 'missingKey')}</p>}
                 </div>
                 <div className="flex gap-2">

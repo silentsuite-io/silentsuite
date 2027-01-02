@@ -422,7 +422,7 @@
     "calendarHelp": {
       "google": "Sul computer, apri Google Calendar e vai a Impostazioni → Importazione ed esportazione → Esporta. Estrai i file .ics dallo ZIP e selezionali qui sotto.",
       "apple": "Sul Mac, seleziona un calendario in Calendario, scegli File → Esporta → Esporta e seleziona il file .ics qui sotto.",
-      "outlook": "Salva il calendario di Outlook come file .ics e selezionalo qui sotto.",
+      "outlook": "In Outlook per Windows apri il calendario e vai a File → Salva calendario. Scegli il file .ics qui sotto.",
       "file": "Seleziona i file .ics della tua vecchia app di calendario."
     },
     "contactsHelp": {
@@ -2991,14 +2991,13 @@
     "other": "Altro",
     "google": "Vai a Impostazioni -> Importa ed esporta -> Esporta",
     "apple": "Apri l’app Calendario -> File -> Esporta",
-    "outlook": "Apri Outlook -> Calendario -> Condividi -> Esporta in .ics",
+    "outlook": "In Outlook per Windows: File → Salva calendario",
     "otherCalendar": "Esporta il calendario in formato .ics da qualsiasi app",
     "exportPage": "Apri la pagina di esportazione",
     "googleContacts": "Vai su contacts.google.com → Esporta → scegli vCard (.vcf)",
     "appleContacts": "Apri Contatti → Seleziona tutto → File → Esporta vCard",
-    "outlookContacts": "Persone → Gestisci contatti → Esporta",
+    "outlookContacts": "Scegli una vCard (.vcf). I file CSV di Outlook non sono supportati.",
     "otherContacts": "Esporta i contatti in formato .vcf da qualsiasi app",
-    "appleTasks": "Esporta dall’app Calendario di macOS (File → Esporta): i promemoria sono inclusi come attività",
     "todoist": "Vai su todoist.com → Impostazioni → Esporta → Scarica in CSV",
     "googleTasks": "L’importazione di un file di Google Tasks non è ancora supportata. Google Takeout esporta le attività in JSON, che questa importazione non può leggere.",
     "otherTasks": "Esporta le attività in formato .ics (VTODO)",
@@ -3234,7 +3233,7 @@
     "title": "Bridge per computer",
     "intro": "Installa il Bridge di SilentSuite per usare SilentSuite nei programmi supportati, come Thunderbird, Calendario su macOS, GNOME Calendar, Evolution, KDE Kontact o Outlook su Windows.",
     "download": "Scarica il Bridge",
-    "release": "Vedi l’ultima versione su GitHub",
+    "release": "Scarica",
     "docs": "Leggi la documentazione del Bridge",
     "encrypted": "Resta crittografato end-to-end",
     "details": "Il Bridge funziona in locale su <code>localhost:37358</code>. Il traffico DAV in chiaro resta dentro <code>localhost</code>; tutto il traffico verso il server è Etebase crittografato end-to-end."

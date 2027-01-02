@@ -6,7 +6,7 @@ import { PrivateLinks } from '@/app/components/PrivateLinks'
 
 import { useCallback, useMemo, useState, useRef, useEffect } from 'react'
 import { createPortal } from 'react-dom'
-import { Repeat2, Bell, X, ChevronDown, ChevronRight, Calendar, Flag, WifiOff, TriangleAlert, AlignLeft, Pencil, List, Tag, MapPin, Link, BarChart3, CircleDot } from 'lucide-react'
+import { Repeat2, Bell, X, ChevronDown, ChevronRight, Calendar, Flag, WifiOff, TriangleAlert, AlignLeft, Pencil, List, Tag, MapPin, Link, BarChart3, CircleDot, Trash2 } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import { changedSinceOpened } from '@/app/lib/changed-since-opened'
 import { useLinkedItemSelection } from '@/app/hooks/use-linked-item-selection'
@@ -1518,7 +1518,7 @@ function TaskItem({ task, onEdit, now, onUndo }: { onUndo: (undo: UndoTick) => v
               className="ml-1 rounded-xl p-1 max-md:min-h-[44px] max-md:min-w-[44px] md:min-h-0 md:min-w-0 flex items-center justify-center text-[rgb(var(--muted))] md:opacity-0 md:group-hover:opacity-100 hover:bg-red-500/10 hover:text-red-400 transition-all motion-reduce:transition-none focus:outline-none focus:opacity-100 md:p-1"
               aria-label={tp('deleteTask')}
             >
-              <X className="h-4 w-4" />
+              <Trash2 className="h-4 w-4" />
             </button>
           )}
         </div>

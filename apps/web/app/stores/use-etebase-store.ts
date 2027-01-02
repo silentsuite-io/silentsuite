@@ -3466,6 +3466,8 @@ export type IncomingInvitationView = Readonly<{
   hasSenderKey: boolean
   /** False when the invitation is for a collection type the app does not use; it can only be declined. */
   supported: boolean
+  /** Read from the encrypted invitation, so the server cannot choose it. */
+  type: VisibleCollectionTypeKey | null
 }>
 
 interface SharingBoundary {
@@ -5517,12 +5519,15 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         let confirmedFromPubkey: Uint8Array | null = null
         let senderFingerprint: string | null = null
         let supported = true
+        let type: VisibleCollectionTypeKey | null = null
         try {
           snapshot = core.snapshotInvitation(invitation)
           confirmedFromPubkey = copySharingPublicKey(snapshot?.fromPubkey)
           senderFingerprint = confirmedFromPubkey ? core.getPublicKeyFingerprint(confirmedFromPubkey) : null
           if (snapshot && confirmedFromPubkey && senderFingerprint) {
-            supported = core.isSupportedInvitationType(core.invitationCollectionType(account, snapshot))
+            const collectionType = core.invitationCollectionType(account, snapshot)
+            supported = core.isSupportedInvitationType(collectionType)
+            type = COLLECTION_DEFINITIONS.find(([, name]) => name === collectionType)?.[0] ?? null
           }
         } catch {
           senderFingerprint = null
@@ -5546,6 +5551,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           senderFingerprint,
           hasSenderKey: copySharingPublicKey(invitation?.fromPubkey) !== null,
           supported,
+          type,
         })
         incomingInvitationBindings.set(view, {
           ...boundary,

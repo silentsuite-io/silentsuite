@@ -30,7 +30,7 @@ const onDestination = vi.fn()
 const onImportComplete = vi.fn()
 const caveat = /may already be saved/i
 
-const ics = (name: string, summaries: string[], uidPrefix = name) => new File([[
+const ics = (name: string, summaries: string[], uidPrefix = name, day = '20260601') => new File([[
   'BEGIN:VCALENDAR',
   'VERSION:2.0',
   `X-WR-CALNAME:${name}`,
@@ -38,8 +38,8 @@ const ics = (name: string, summaries: string[], uidPrefix = name) => new File([[
     'BEGIN:VEVENT',
     `UID:${uidPrefix.toLowerCase()}-${index}`,
     `SUMMARY:${summary}`,
-    'DTSTART:20260601T090000Z',
-    'DTEND:20260601T100000Z',
+    `DTSTART:${day}T090000Z`,
+    `DTEND:${day}T100000Z`,
     'END:VEVENT',
   ]),
   'END:VCALENDAR',
@@ -217,6 +217,19 @@ describe('C3a CalendarImport reports only acknowledged events and retries only t
     expect(onDestination).toHaveBeenCalledWith('home')
     expect(account.created).toEqual([])
     expect(account.batchCalls).toEqual([{ collectionUid: 'home', summaries: ['First', 'Second'], outcome: 'ok' }])
+  })
+
+  it.each([[20, true], [0, false]])('guided opens the first imported event when it is %s days away', async (days, moves) => {
+    setupFree(['home', 'cal-work'])
+    const today = new Date()
+    useCalendarStore.setState({ currentDate: today })
+    const start = new Date(today.getFullYear(), today.getMonth(), today.getDate() + days, 12)
+    const stamp = [start.getFullYear(), start.getMonth() + 1, start.getDate()].map(part => String(part).padStart(2, '0')).join('')
+    await dropFiles([ics('A', ['First'], 'A', stamp)], true)
+    await screen.findByText(/1 event found/)
+    fireEvent.click(importButton())
+    await waitFor(() => expect(onImportComplete).toHaveBeenCalledWith(1))
+    expect(useCalendarStore.getState().currentDate.toDateString()).toBe((moves ? start : today).toDateString())
   })
 
   it('guided rechecks a single destination after a duplicate decision', async () => {

@@ -43,10 +43,6 @@ interface TaskImportProps {
 
 const PLATFORM_INSTRUCTIONS = [
   {
-    name: 'Apple Reminders',
-    steps: 'appleTasks',
-  },
-  {
     name: 'Todoist',
     steps: 'todoist',
   },

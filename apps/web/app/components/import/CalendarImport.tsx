@@ -20,6 +20,10 @@ import { assignImportUids, calendarImportIdentity } from './import-identity'
 import { vEventToImportEvent } from './import-mappers'
 import type { GoogleCalendarImport } from '@/app/lib/google-import/importer'
 import { useCalendarStore } from '@/app/stores/use-calendar-store'
+import { usePreferencesStore } from '@/app/stores/use-preferences-store'
+import { endOfWeek } from '@/app/lib/date'
+import { resolveUserTimezone } from '@/app/lib/tz'
+import { floatingFromDisplay } from '@/app/(app)/calendar/lib/calendar-grid-events'
 import { canWriteCollection } from '@/app/lib/collection-access'
 import { isConnectedId } from '@/app/lib/connected-calendar-id'
 import { selectManagedBirthdayCalendarIds, useBirthdayMarkerStore } from '@/app/lib/birthday-calendar/markers'
@@ -46,6 +50,15 @@ function incompleteImportMessage(f: Forms, saved: number, unsaved: number, uncer
   if (refusal && refusal !== 'uncertain') return f(refusal === 'plan' ? 'eventsPlanLimit' : 'eventsRefused', { saved, unsaved, total: saved + unsaved })
   const message = f(uncertain ? 'eventsUncertain' : saved === 0 ? 'eventsNone' : 'eventsPartial', { saved, unsaved, total: saved + unsaved })
   return unconfirmedCalendar ? `${message} ${f('calendarUnconfirmed', { name: unconfirmedCalendar })}` : message
+}
+
+/** The calendar opens on today. Go to the first imported event if all of them are later than this week. */
+function showFirstEvent(events: VEvent[]) {
+  const { firstDayOfWeek, defaultTimezone } = usePreferencesStore.getState()
+  const timeZone = resolveUserTimezone(defaultTimezone)
+  const first = events.map(event => vEventToImportEvent(event, '')).map(event => event.allDay
+    ? event.startDate : floatingFromDisplay(event.startDate, timeZone)).reduce((a, b) => b < a ? b : a)
+  if (first > endOfWeek(new Date(), firstDayOfWeek)) useCalendarStore.getState().setCurrentDate(first)
 }
 
 type Forms = ReturnType<typeof useTranslations<'ImportForms'>>
@@ -361,6 +374,7 @@ function ImportForm({ source, onImportComplete, onDestination, heading, guided, 
     const complete = (count: number) => {
       if (!current()) return
       if (destination) onDestination?.(destination)
+      if (guided) showFirstEvent(groups.flatMap(group => group.events))
       onImportComplete(count)
     }
     if (totalEvents === 0 || !current()) return
