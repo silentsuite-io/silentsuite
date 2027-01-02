@@ -2011,6 +2011,7 @@ class RealTests(AppTestCase):
     @unittest.skipUnless('SS_FIXTURE_SERVER' in os.environ, 'run.mjs starts the server')
     def test_series_this_and_all_future_events(self):
         password = self.new_account('linux-future@example.test')
+        self.addCleanup(KEYRING.forget_the_session)
         # From the first day that the month shows, so that all ten are on screen.
         first = datetime.datetime.now(datetime.timezone.utc).replace(day=1)
         first -= datetime.timedelta(days=(first.weekday() + 1) % 7)
