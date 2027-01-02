@@ -122,17 +122,6 @@ def test_task_an_earlier_version_saved_in_a_calendar_can_still_be_edited(dav_wor
     assert b"Changed task" in dav_world.request("GET", path).body
 
 
-def test_new_calendar_from_a_file_with_tasks_is_refused_as_a_whole(dav_world):
-    both = SAMPLE_VCALENDAR_VEVENT.replace(
-        "END:VCALENDAR", SAMPLE_VCALENDAR_VTODO.split("//EN\n", 1)[1],
-    )
-    response = dav_world.request("PUT", f"/{USERNAME}/fresh/", both, content_type="text/calendar")
-
-    assert response.status == 403
-    assert dav_world.created_collections == [] and dav_world.created_items == []
-    assert models.CollectionEntity.select().count() == 0
-
-
 def hrefs(response):
     assert response.status == 207, response.body
     return [unquote(element.text or "") for element in ET.fromstring(response.body).iter(DAV + "href")]

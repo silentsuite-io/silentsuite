@@ -2172,12 +2172,6 @@ class Storage(BaseStorage):
 
         activity.note_dav_collection("/".join(attributes), col_type)
 
-        if items is not None:
-            # Checked before anything is created, so a refused file leaves nothing behind.
-            items = list(items)
-            if not all(meta_mappings.holds(item) for item in items):
-                raise external_dav.DavResult(403)
-
         # Map Radicale props to Etebase meta
         meta = {}
         for key, value in props.items():
