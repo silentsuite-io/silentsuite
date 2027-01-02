@@ -1433,6 +1433,8 @@ function TaskItem({ task, onEdit, now, onUndo, row, folded = false, onFold }: {
   const [titleValue, setTitleValue] = useState(task.title)
   const [descValue, setDescValue] = useState(task.description)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  // All of them, also those a search leaves out of the list: deleting reaches every one.
+  const subtaskCount = confirmDelete && row ? taskDescendants(taskTree(useTaskStore.getState().tasks), task.id).length : 0
   const titleInputRef = useRef<HTMLInputElement>(null)
   useAndroidOverlayBack(confirmDelete, () => setConfirmDelete(false))
 
@@ -1781,8 +1783,8 @@ function TaskItem({ task, onEdit, now, onUndo, row, folded = false, onFold }: {
       {confirmDelete && typeof document !== 'undefined' && createPortal(
         <ConfirmDialog
           title={tp('deleteConfirmTitle')}
-          message={row && row.total > 0
-            ? tp('deleteSubtasksMessage', { title: task.title, count: taskDescendants(taskTree(useTaskStore.getState().tasks), task.id).length })
+          message={subtaskCount > 0
+            ? tp('deleteSubtasksMessage', { title: task.title, count: subtaskCount })
             : tp('deleteConfirmMessage', { title: task.title })}
           confirmLabel={tp('deleteTask')}
           onConfirm={() => { if (canWrite) deleteTask(task.id); setConfirmDelete(false) }}

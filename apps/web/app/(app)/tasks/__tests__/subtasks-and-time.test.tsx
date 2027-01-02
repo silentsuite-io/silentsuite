@@ -117,6 +117,15 @@ describe('subtasks', () => {
   })
 })
 
+it('names the subtasks also when a search leaves them out of the list', () => {
+  page(family(), { subtasks: true })
+  fireEvent.click(screen.getByRole('button', { name: 'Search tasks' }))
+  fireEvent.change(screen.getByRole('textbox', { name: 'Search tasks' }), { target: { value: 'Trip' } })
+  expect(screen.queryByText('Pack')).toBeNull()
+  fireEvent.click(screen.getAllByRole('button', { name: /^Delete task/ })[0]!)
+  expect(screen.getByText('"Trip" and 2 subtasks will be permanently deleted. This cannot be undone.')).toBeVisible()
+})
+
 describe('time tracking', () => {
   const spent = (...lines: string[]) => task('Report', undefined, { unknownProperties: lines })
   const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString().slice(0, 19).replace(/[-:]/g, '') + 'Z'
