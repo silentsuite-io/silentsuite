@@ -1,5 +1,5 @@
-import { addICalDuration, parseICalDateValue, recurrenceTimeZone, type CalendarEvent } from './calendar-event.js'
-import { expandEventsForRangeWithStatus } from './event-occurrences.js'
+import { addICalDuration, parseICalDateValue, isRepeating, recurrenceTimeZone, type CalendarEvent } from './calendar-event.js'
+import { changedOccurrences, expandEventsForRangeWithStatus } from './event-occurrences.js'
 import { fromVTodo, type Task } from './task.js'
 import { parseProperty, parseVAlarmBlock, type VAlarm } from '../utils/ical-parser.js'
 import { parseICalDurationSeconds } from '../utils/ical-duration.js'
@@ -42,8 +42,8 @@ function alarmTiming(alarm: VAlarm | undefined, event: CalendarEvent, task?: Tas
   return { trigger: alarm.trigger, absoluteAt: undefined, relatedEnd, offset: seconds * 1000, local }
 }
 
-function singleOccurrence(event: CalendarEvent): AlarmOccurrence {
-  return { start: event.startDate, end: event.endDate, instance: event.startDate, title: event.title }
+function singleOccurrence(event: CalendarEvent, instance = event.startDate): AlarmOccurrence {
+  return { start: event.startDate, end: event.endDate, instance, title: event.title }
 }
 
 function expandAlarmOccurrences(event: CalendarEvent, range: { start: Date; end: Date }, overrideRange = range): AlarmOccurrence[] {
@@ -74,10 +74,18 @@ export function checkOverdue(previous: ReminderOccurrence, item: CalendarEvent |
   const task = 'completed' in item ? item : undefined
   const event = 'completed' in item ? taskEvent(item) : item
   if (!event || event.status?.toUpperCase() === 'CANCELLED') return null
+  const same = (current: ReminderOccurrence) =>
+    current.id === previous.id && current.triggerAt === previous.triggerAt ? current : null
+  const own = task ? undefined : changedOccurrences(event).get(previous.occurrence.instance.getTime())
+  const ownTiming = own && alarmTiming(own.alarms[previous.alarmIndex], own)
+  const ownReminder = ownTiming
+    && same(makeReminder(event.id, previous.alarmIndex, ownTiming, singleOccurrence(own, previous.occurrence.instance)))
+  if (ownReminder) return ownReminder
   const timing = alarmTiming(event.alarms[previous.alarmIndex], event, task)
   if (!timing || (task && !taskAnchored(task, event, timing))) return null
   let occurrence = singleOccurrence(event)
-  if (timing.absoluteAt === undefined && event.recurrenceRule) {
+  if (timing.absoluteAt === undefined && isRepeating(event)) {
+    if (own) return null
     const { start, end, instance } = previous.occurrence
     try {
       // All-day events exclude their end. A due-only task has a single instant,
@@ -91,8 +99,7 @@ export function checkOverdue(previous: ReminderOccurrence, item: CalendarEvent |
       return null
     }
   }
-  const current = makeReminder(event.id, previous.alarmIndex, timing, occurrence)
-  return current.id === previous.id && current.triggerAt === previous.triggerAt ? current : null
+  return same(makeReminder(event.id, previous.alarmIndex, timing, occurrence))
 }
 
 /** A due date never substitutes for DTSTART. END requires DUE or DTSTART plus DURATION. */
@@ -109,12 +116,17 @@ export function reminderOccurrences(item: CalendarEvent | Task, now: number, unt
   const event = 'completed' in item ? taskEvent(item) : item
   if (!event || event.status?.toUpperCase() === 'CANCELLED') return []
   const result: ReminderOccurrence[] = []
+  const add = (reminder: ReminderOccurrence) => {
+    if (reminder.triggerAt > now && reminder.triggerAt < until) result.push(reminder)
+  }
+  // A changed date of an event has its own reminders. Tasks keep those of the series.
+  const changed = task ? new Map<number, CalendarEvent>() : changedOccurrences(event)
   for (let index = 0; index < Math.min(event.alarms?.length ?? 0, MAX_SCHEDULED_ALARMS); index++) {
     const timing = alarmTiming(event.alarms[index], event, task)
     if (!timing) continue
     if (task && !taskAnchored(task, event, timing)) continue
     let occurrences = [singleOccurrence(event)]
-    if (timing.absoluteAt === undefined && event.recurrenceRule) {
+    if (timing.absoluteAt === undefined && isRepeating(event)) {
       // End anchors can belong to starts before the window. The margin covers nominal
       // durations that change across an offset transition.
       const length = timing.relatedEnd ? event.endDate.getTime() - event.startDate.getTime() : 0
@@ -135,8 +147,17 @@ export function reminderOccurrences(item: CalendarEvent | Task, now: number, unt
       }
     }
     for (const occurrence of occurrences) {
-      const reminder = makeReminder(event.id, index, timing, occurrence)
-      if (reminder.triggerAt > now && reminder.triggerAt < until) result.push(reminder)
+      if (timing.absoluteAt === undefined && changed.has(occurrence.instance.getTime())) continue
+      add(makeReminder(event.id, index, timing, occurrence))
+    }
+  }
+  for (const [instance, own] of changed) {
+    for (const [index, alarm] of own.alarms.slice(0, MAX_SCHEDULED_ALARMS).entries()) {
+      const timing = alarmTiming(alarm, own)
+      if (!timing) continue
+      // A fixed time copied from the series is the same reminder, whatever its place in the list.
+      if (timing.absoluteAt !== undefined && result.some(({ absoluteAt }) => absoluteAt === timing.absoluteAt)) continue
+      add(makeReminder(event.id, index, timing, singleOccurrence(own, new Date(instance))))
     }
   }
   return result

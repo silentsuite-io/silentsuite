@@ -229,6 +229,18 @@ describe('ContactsPage mobile reachability', () => {
     expect(screen.getByTestId('contact-total')).toHaveTextContent('1 contact')
   })
 
+  it('leaves out contact groups, which hold no person', () => {
+    const contact = (id: string, unknownProperties?: string[]): Contact => ({ id, uid: id, displayName: `Name ${id}`, name: { prefix: '', given: '', family: '', suffix: '' }, phones: [], emails: [], addresses: [], organization: '', title: '', notes: '', birthday: null, photoUrl: null, unknownProperties, listId: 'work', created_at: new Date(), updated_at: new Date() })
+    storeMock.contactListState.lists = [{ id: 'work', name: 'Work', color: '#fff', visible: true, accessLevel: 2 }]
+    storeMock.contactState.contacts = [contact('1'), contact('2', ['KIND:group', 'MEMBER:urn:uuid:1']), contact('3', ['X-ADDRESSBOOKSERVER-KIND:group'])]
+    useDomainSnapshotStore.setState({ appliedEpoch: { contacts: getAccountEpoch() } })
+    renderWithIntl(<ContactsPage />)
+    expect(screen.getByText('Name 1')).toBeInTheDocument()
+    expect(screen.queryByText('Name 2')).toBeNull()
+    expect(screen.queryByText('Name 3')).toBeNull()
+    expect(screen.getByTestId('contact-total')).toHaveTextContent('1 contact')
+  })
+
   it('shows no total after a failed load, even though the empty list is final', () => {
     useEtebaseStore.setState({ isInitialized: true, domainLoadState: { ...useEtebaseStore.getState().domainLoadState, contacts: 'failed' } })
     renderWithIntl(<ContactsPage />)

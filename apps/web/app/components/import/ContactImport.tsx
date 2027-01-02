@@ -12,7 +12,7 @@ import FileDropZone from './FileDropZone'
 import ImportPreview from './ImportPreview'
 import { GuidedList, type Destination } from './GuidedList'
 import ImportListSelector from './ImportListSelector'
-import { readImportText } from './read-import-text'
+import { MAX_IMPORT_FILE_MB, readImportText } from './read-import-text'
 import { assignImportUids } from './import-identity'
 import GoogleImportButton from './GoogleImportButton'
 import MicrosoftImportButton from './MicrosoftImportButton'
@@ -24,9 +24,6 @@ import { getSafeErrorDetails } from '@/app/lib/privacy-safe-errors'
 import { normalizeLabels } from '@/app/components/LabelEditor'
 import type { ImportIncompleteError, ImportPositionOutcome } from '@/app/lib/import-outcome'
 import { importOutcome, startImportReport } from '@/app/lib/import-report'
-
-// Large address books with long notes can exceed 10 MB; each batch still uploads separately.
-export const MAX_CONTACT_IMPORT_FILE_BYTES = 50 * 1024 * 1024
 
 // Android stores a contact in one provider batch; a note far past this (an estimate) can stop its sync.
 export const LONG_CONTACT_NOTE_CHARS = 200_000
@@ -177,8 +174,8 @@ function ImportForm({ source, onImportComplete, heading, destination }: ContactI
       const readable: { item: VCard; text: string }[] = []
       let unreadable = 0
       for (const file of files) {
-        if (file.size > MAX_CONTACT_IMPORT_FILE_BYTES) {
-          setError(f('tooLarge', { size: 50 }))
+        if (file.size > MAX_IMPORT_FILE_MB * 1024 * 1024) {
+          setError(f('tooLarge', { size: MAX_IMPORT_FILE_MB }))
           return
         }
         const text = await readImportText(file)

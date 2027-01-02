@@ -141,3 +141,54 @@ it('keeps the first reminder if a series has an invalid end date', () => {
   expect(alarms.map(alarm => alarm.triggerAt)).toEqual([Date.parse('2026-12-01T08:45:00Z')])
   expect(checkOverdue(alarms[0]!, event)).toBeNull()
 })
+
+it('rings at a changed date’s own reminders instead of the series’', () => {
+  const alarm = (trigger: string) => ['BEGIN:VALARM', 'ACTION:DISPLAY', `TRIGGER${trigger}`, 'END:VALARM']
+  const changed = (day: string, ...lines: string[]) => ['BEGIN:VEVENT', 'UID:daily', `RECURRENCE-ID:202701${day}T090000Z`,
+    `DTSTART:202701${day}T090000Z`, `DTEND:202701${day}T100000Z`, `SUMMARY:Changed ${day}`, ...lines, 'END:VEVENT']
+  const event = fromVEvent(['BEGIN:VCALENDAR', 'VERSION:2.0', 'BEGIN:VEVENT', 'UID:daily', 'DTSTART:20270104T090000Z', 'DTEND:20270104T100000Z',
+    'RRULE:FREQ=DAILY;COUNT=5', 'SUMMARY:Daily', ...alarm(':-PT15M'), 'END:VEVENT',
+    ...changed('06', ...alarm(':-P1D'), ...alarm(';RELATED=END:PT0S')),
+    ...changed('07'),
+    ...changed('08', ...alarm(':-PT15M')),
+    'END:VCALENDAR'].join('\r\n'))
+  const from = Date.parse('2027-01-01')
+  const rows = reminderOccurrences(event, from, Date.parse('2027-02-01')).sort((a, b) => a.triggerAt - b.triggerAt)
+  expect(rows.map(r => [new Date(r.triggerAt).toISOString(), r.occurrence.title])).toEqual([
+    ['2027-01-04T08:45:00.000Z', 'Daily'],
+    ['2027-01-05T08:45:00.000Z', 'Daily'],
+    ['2027-01-05T09:00:00.000Z', 'Changed 06'],
+    ['2027-01-06T10:00:00.000Z', 'Changed 06'],
+    ['2027-01-08T08:45:00.000Z', 'Changed 08'],
+  ])
+  expect(new Set(rows.map(r => r.id)).size).toBe(rows.length)
+  // An unchanged reminder keeps the id it is already scheduled under.
+  expect(rows.at(-1)!.id).toBe(`daily_${Date.parse('2027-01-08T09:00:00Z')}_-PT15M`)
+  for (const row of rows) expect(checkOverdue(row, event)).toEqual(row)
+  // A reminder scheduled from the series before the date got its own is no longer due.
+  const before = reminderOccurrences({ ...event, overrides: undefined }, from, Date.parse('2027-02-01'))
+  expect(before.map(r => checkOverdue(r, event)?.occurrence.title)).toEqual(['Daily', 'Daily', undefined, undefined, 'Changed 08'])
+})
+
+it.each([
+  ['alone', ['20270103T120000Z'], ['20270103T120000Z']],
+  ['without the other reminder', ['-PT15M', '20270103T120000Z'], ['20270103T120000Z']],
+  ['in another order', ['-PT15M', '20270103T120000Z'], ['20270103T120000Z', '-PT15M']],
+])('rings once for a fixed time that a changed date repeats %s', (_, series, own) => {
+  const alarms = (triggers: string[]) => triggers.flatMap(trigger =>
+    ['BEGIN:VALARM', 'ACTION:DISPLAY', `TRIGGER${trigger.startsWith('2') ? ';VALUE=DATE-TIME' : ''}:${trigger}`, 'END:VALARM'])
+  const event = fromVEvent(['BEGIN:VCALENDAR', 'VERSION:2.0', 'BEGIN:VEVENT', 'UID:daily', 'DTSTART:20270104T090000Z', 'RRULE:FREQ=DAILY;COUNT=5',
+    'SUMMARY:Daily', ...alarms(series), 'END:VEVENT', 'BEGIN:VEVENT', 'UID:daily', 'RECURRENCE-ID:20270106T090000Z', 'DTSTART:20270106T110000Z',
+    'SUMMARY:Daily', ...alarms(own), 'END:VEVENT', 'END:VCALENDAR'].join('\r\n'))
+  const rows = reminderOccurrences(event, Date.parse('2027-01-01'), Date.parse('2027-02-01'))
+  expect(rows.filter(r => r.triggerAt === Date.parse('2027-01-03T12:00:00Z'))).toHaveLength(1)
+})
+
+it('reminds of every extra date of an event without a repeat rule', () => {
+  const event = fromVEvent(['BEGIN:VCALENDAR', 'VERSION:2.0', 'BEGIN:VEVENT', 'UID:course', 'DTSTART:20270104T090000Z', 'DTEND:20270104T100000Z',
+    'RDATE:20270106T090000Z,20270108T090000Z', 'SUMMARY:Course', 'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER:-PT15M', 'END:VALARM',
+    'END:VEVENT', 'END:VCALENDAR'].join('\r\n'))
+  const rows = reminderOccurrences(event, Date.parse('2027-01-05'), Date.parse('2027-02-01'))
+  expect(rows.map(r => new Date(r.triggerAt).toISOString())).toEqual(['2027-01-06T08:45:00.000Z', '2027-01-08T08:45:00.000Z'])
+  for (const row of rows) expect(checkOverdue(row, event)?.triggerAt).toBe(row.triggerAt)
+})

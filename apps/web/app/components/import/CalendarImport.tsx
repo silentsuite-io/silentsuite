@@ -13,7 +13,7 @@ import type { VEvent } from '@silentsuite/core/utils/ical-parser'
 import FileDropZone from './FileDropZone'
 import { CollectionColorPicker } from '../CollectionColorPicker'
 import ImportListSelector from './ImportListSelector'
-import { readImportText } from './read-import-text'
+import { MAX_IMPORT_FILE_MB, readImportText } from './read-import-text'
 import GoogleImportButton from './GoogleImportButton'
 import MicrosoftImportButton from './MicrosoftImportButton'
 import { assignImportUids, calendarImportIdentity } from './import-identity'
@@ -297,8 +297,8 @@ function ImportForm({ source, onImportComplete, onDestination, heading, guided, 
       let todoCount = 0
 
       for (const [index, file] of files.entries()) {
-        if (file.size > 10 * 1024 * 1024) {
-          setError(f('tooLarge', { size: 10 }))
+        if (file.size > MAX_IMPORT_FILE_MB * 1024 * 1024) {
+          setError(f('tooLarge', { size: MAX_IMPORT_FILE_MB }))
           return
         }
         const text = await readImportText(file)
@@ -420,8 +420,7 @@ function ImportForm({ source, onImportComplete, onDestination, heading, guided, 
         const state = useEtebaseStore.getState()
         const seen = new Set<string>()
         for (const [event, original] of matches) {
-          const group = groups.find(group => group.events.includes(event))
-          const target = single ?? group?.calendarId ?? original?.calendarId
+          const target = single ?? groups.find(group => group.events.includes(event))?.calendarId ?? original?.calendarId
           if (!original || seen.has(original.id) || !target || !destinations.has(target) ||
               state.resolveCollectionUid('calendar', target) !== state.resolveCollectionUid('calendar', original.calendarId)) {
             report.finish('not_saved')

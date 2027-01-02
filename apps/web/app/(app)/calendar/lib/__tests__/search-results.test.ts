@@ -38,6 +38,11 @@ describe('toSearchResults (WEB-17)', () => {
     expect(iso(results[0]!.startDate)).toBe('2026-11-26T23:15:00.000Z')
   })
 
+  it('shows the next extra date of an event without a repeat rule', () => {
+    const course = calendarEvent({ unknownProperties: ['RDATE:20261201T090000Z,20261208T090000Z'] })
+    expect(iso(toSearchResults([course], now)[0]!.instanceDate)).toBe('2026-12-01T09:00:00.000Z')
+  })
+
   it('sorts results by the date they show', () => {
     const late = calendarEvent({ id: 'late', startDate: at('2026-12-10T09:00:00.000Z'), endDate: at('2026-12-10T10:00:00.000Z') })
     const early = calendarEvent({ id: 'early', startDate: at('2026-01-05T09:00:00.000Z'), endDate: at('2026-01-05T10:00:00.000Z') })

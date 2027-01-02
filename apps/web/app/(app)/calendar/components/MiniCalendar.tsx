@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter, usePathname } from 'next/navigation'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { useLocale, useTranslations } from 'next-intl'
-import type { CalendarEvent } from '@silentsuite/core'
+import { isRepeating, type CalendarEvent } from '@silentsuite/core'
 import { useCalendarStore } from '@/app/stores/use-calendar-store'
 import { useShownCalendars, useShownEventsOf } from '@/app/lib/birthday-calendar/shown'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
@@ -71,7 +71,7 @@ function addEventDots(
   }
 
   if (isDetachedCancellation(event)) return
-  if (!event.recurrenceRule) {
+  if (!isRepeating(event)) {
     addSpan(event.startDate, event.endDate)
     return
   }

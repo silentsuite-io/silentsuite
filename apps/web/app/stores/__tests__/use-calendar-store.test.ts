@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { useCalendarStore, type StoredCalendarEvent } from '../use-calendar-store'
-import { parseVCalendar, serializeCalendarEvent, deserializeCalendarEvent } from '@silentsuite/core'
+import { parseVCalendar, serializeCalendarEvent, deserializeCalendarEvent, overriddenOccurrence } from '@silentsuite/core'
 import type { CalendarEvent } from '@silentsuite/core'
 import { expandEventsForRange } from '@/app/(app)/calendar/lib/calendar-grid-events'
 import { vEventToImportEvent } from '@/app/components/import/import-mappers'
@@ -1417,6 +1417,73 @@ describe('useCalendarStore keeps unsupported event content (WEB-03)', () => {
     await save
     expect(useCalendarStore.getState().events).toEqual([])
     expect(useCalendarStore.getState().openEventDeleted?.overrides?.[0]).toContain('SUMMARY:Rehearsal')
+  })
+
+  it.each(['', 'X-SILENTSUITE-INVITE:1'])('keeps the reminder of a changed date when only its title is edited: %s', async invite => {
+    const alarm = (trigger: string) => ['BEGIN:VALARM', 'ACTION:DISPLAY', `TRIGGER:${trigger}`, 'DESCRIPTION:Reminder', 'END:VALARM']
+    const changed = (day: string, ...lines: string[]) => ['BEGIN:VEVENT', 'UID:web03-series', `RECURRENCE-ID:202703${day}T100000Z`,
+      `DTSTART:202703${day}T150000Z`, `DTEND:202703${day}T160000Z`, ...lines, 'END:VEVENT']
+    const ics = SERIES.replace('END:VEVENT', [invite, ...alarm('-PT15M'), 'END:VEVENT',
+      ...changed('08', 'SUMMARY:Moved', ...alarm('-P1D')), ...changed('15', 'SUMMARY:Moved'), ...changed('22'),
+    ].filter(Boolean).join('\r\n'))
+    for (const [day, triggers] of [['08', ['-P1D']], ['15', []], ['22', ['-PT15M']]] as const) {
+      resetStore()
+      const master = seedRemote(ics)
+      const slot = new Date(`2027-03-${day}T10:00:00Z`)
+      await useCalendarStore.getState().updateRecurringEvent(master.id, { title: 'Renamed' }, 'this', slot)
+      const saved = invite
+        ? overriddenOccurrence(deserializeCalendarEvent(lastUpdated()), slot)
+        : deserializeCalendarEvent(lastScoped().copyContent)
+      expect(saved?.title).toBe('Renamed')
+      expect(saved?.alarms.map(({ trigger }) => trigger)).toEqual(triggers)
+    }
+  })
+
+  describe('an event with extra dates and no repeat rule', () => {
+    const COURSE = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'BEGIN:VEVENT', 'UID:course', 'DTSTART;TZID=Europe/Berlin:20270315T100000',
+      'DTEND;TZID=Europe/Berlin:20270315T110000', 'RDATE;TZID=Europe/Berlin:20270317T100000,20270330T180000', 'SUMMARY:Course',
+      'X-EXAMPLE-PROP:keep-me', 'END:VEVENT', 'END:VCALENDAR'].join('\r\n')
+    const dates = (ics: string) => expandEventsForRange([deserializeCalendarEvent(ics)],
+      { start: new Date('2027-03-01'), end: new Date('2027-05-01') }).map(({ startDate }) => startDate.toISOString())
+
+    it('changes one of its dates', async () => {
+      const event = seedRemote(COURSE)
+      await expect(useCalendarStore.getState().updateRecurringEvent(event.id, { title: 'Room 2' }, 'this', new Date('2027-03-17T09:00:00Z')))
+        .resolves.toBe('saved')
+      expect(dates(lastScoped().masterContent)).toEqual(['2027-03-15T09:00:00.000Z', '2027-03-30T16:00:00.000Z'])
+      expect(dates(lastScoped().copyContent)).toEqual(['2027-03-17T09:00:00.000Z'])
+    })
+
+    it('deletes one of its dates, also the first', async () => {
+      const event = seedRemote(COURSE)
+      await useCalendarStore.getState().deleteRecurringEvent(event.id, 'this', event.startDate)
+      expect(dates(lastUpdated())).toEqual(['2027-03-17T09:00:00.000Z', '2027-03-30T16:00:00.000Z'])
+    })
+
+    it('moves all of its dates together', async () => {
+      const event = seedRemote(COURSE)
+      // An hour later and a day later, across the change to summer time on 28 March.
+      await useCalendarStore.getState().updateRecurringEvent(event.id, {
+        startDate: new Date('2027-03-16T10:00:00Z'), endDate: new Date('2027-03-16T11:00:00Z'),
+      }, 'all', event.startDate)
+      expect(lastUpdated()).toContain('RDATE;TZID=Europe/Berlin:20270318T110000,20270331T190000')
+      expect(lastUpdated()).toContain('X-EXAMPLE-PROP:keep-me')
+      expect(dates(lastUpdated())).toEqual(['2027-03-16T10:00:00.000Z', '2027-03-18T10:00:00.000Z', '2027-03-31T17:00:00.000Z'])
+    })
+
+    it('keeps its dates when it becomes all-day', async () => {
+      const event = seedRemote(COURSE)
+      await useCalendarStore.getState().updateRecurringEvent(event.id, {
+        allDay: true, startDate: new Date(2027, 2, 15), endDate: new Date(2027, 2, 16),
+      }, 'all', event.startDate)
+      expect(lastUpdated()).toContain('RDATE;VALUE=DATE:20270317,20270330')
+    })
+
+    it('leaves its dates alone when only the title changes', async () => {
+      const event = seedRemote(COURSE)
+      await useCalendarStore.getState().updateRecurringEvent(event.id, { title: 'Course B' }, 'all', event.startDate)
+      expect(lastUpdated()).toContain('RDATE;TZID=Europe/Berlin:20270317T100000,20270330T180000')
+    })
   })
 
   const html = 'DESCRIPTION;ALTREP="data:text/html,Weekly":Hello'

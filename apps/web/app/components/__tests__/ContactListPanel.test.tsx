@@ -70,6 +70,7 @@ describe('ContactListPanel', () => {
       { id: '1', listId: 'contacts-1' },
       { id: '2', listId: 'contacts-1' },
       { id: '3', listId: 'contacts-2' },
+      { id: 'group', listId: 'contacts-2', unknownProperties: ['KIND:group'] },
     ]
     renderWithIntl(<ContactListPanel />)
 

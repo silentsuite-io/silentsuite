@@ -689,7 +689,9 @@ export const useTaskStore = create<TaskState & TaskActions>()(
             const groups = new Map<string | undefined, number[]>()
             tasks.forEach((task, position) => {
               if (updates?.has(position)) return
-              groups.set(task.listId, [...(groups.get(task.listId) ?? []), position])
+              const group = groups.get(task.listId)
+              if (group) group.push(position)
+              else groups.set(task.listId, [position])
             })
 
             for (const [targetCollectionUid, positions] of groups) {

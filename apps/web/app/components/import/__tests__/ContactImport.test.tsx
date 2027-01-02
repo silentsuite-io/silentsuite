@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, onTestFinished, vi } from 'vitest'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
-import ContactImport, { MAX_CONTACT_IMPORT_FILE_BYTES } from '../ContactImport'
+import ContactImport from '../ContactImport'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { deserializeContact, serializeContact, type Contact } from '@silentsuite/core'
 import { ImportIncompleteError } from '@/app/lib/import-outcome'
@@ -538,9 +538,8 @@ describe('ContactImport file size limit', () => {
   })
 
   it('refuses a file over 50 MB', async () => {
-    expect(MAX_CONTACT_IMPORT_FILE_BYTES).toBe(50 * 1024 * 1024)
     const { container } = renderWithIntl(<ContactImport onImportComplete={vi.fn()} />)
-    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [sized(MAX_CONTACT_IMPORT_FILE_BYTES + 1)] } })
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [sized(50 * 1024 * 1024 + 1)] } })
     expect(await screen.findByText('File is too large. Maximum size is 50 MB.')).toBeTruthy()
     expect(screen.queryByRole('button', { name: /Import 1 contact/ })).toBeNull()
   })

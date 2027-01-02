@@ -1004,3 +1004,22 @@ describe('C3a CalendarImport reports only acknowledged events and retries only t
     expect(reportRows()).toEqual([['calendar', 'uncertain', false, 'TypeError'], ['calendar', 'saved', false, undefined]])
   })
 })
+
+describe('CalendarImport file size limit', () => {
+  async function choose(megabytes: number) {
+    const { container } = renderWithIntl(<CalendarImport onImportComplete={vi.fn()} />)
+    const file = new File(['BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:a\nDTSTART:20260601T090000Z\nSUMMARY:One\nEND:VEVENT\nEND:VCALENDAR'], 'calendar.ics')
+    Object.defineProperty(file, 'size', { value: megabytes * 1024 * 1024 })
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file] } })
+  }
+
+  it('takes back a large exported file', async () => {
+    await choose(50)
+    expect(await screen.findByRole('button', { name: /Import 1 event/ })).toBeEnabled()
+  })
+
+  it('refuses a file over 50 MB', async () => {
+    await choose(51)
+    expect(await screen.findByText('File is too large. Maximum size is 50 MB.')).toBeVisible()
+  })
+})

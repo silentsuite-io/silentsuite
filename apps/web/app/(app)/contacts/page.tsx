@@ -64,7 +64,7 @@ import { ReportFailureLink } from '@/app/components/report-failure-link'
 import { MoreContactFields } from './MoreContactFields'
 import { extendedRows, isInternalProperty, withoutEmptyProperties } from './contact-fields'
 import { hasContactValue } from '@silentsuite/core/utils/vcard-parser'
-import type { Contact } from '@silentsuite/core'
+import { isContactGroup, type Contact } from '@silentsuite/core'
 
 // ── Helpers ──
 
@@ -1558,7 +1558,8 @@ function ContactsPageBody({ fingerprint }: { fingerprint: string | null }) {
   // A new contact needs an address book the account may write to.
   const hasWritableList = useContactListStore((s) => s.lists.some(canWriteCollection))
   const canWrite = canWriteAccount && hasWritableList
-  const contacts = useContactStore((s) => s.contacts)
+  const cards = useContactStore((s) => s.contacts)
+  const contacts = useMemo(() => cards.filter((card) => !isContactGroup(card)), [cards])
   const initializing = useDomainInitializing('contacts')
   const isLoading = initializing && contacts.length === 0
   // The total shows only once this account's loaded server contacts reached the store,

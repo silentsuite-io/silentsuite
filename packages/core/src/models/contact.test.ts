@@ -4,6 +4,7 @@ import {
   fromVCard,
   serializeContact,
   deserializeContact,
+  isContactGroup,
 } from './contact.js';
 import type { Contact } from './contact.js';
 
@@ -418,3 +419,12 @@ it('keeps an oversized PHOTO on the card after a contact rename', () => {
   expect(reread.photoUrl).toBeNull();
   expect(reread.photoSourceLine === photo).toBe(true);
 });
+
+it('recognizes the group cards of phones and other apps', () => {
+  const card = (...lines: string[]) => deserializeContact(['BEGIN:VCARD', 'VERSION:4.0', 'UID:g', 'FN:Family', ...lines, 'END:VCARD'].join('\r\n'))
+  for (const line of ['KIND:group', 'kind:GROUP', 'item1.X-ADDRESSBOOKSERVER-KIND:group', 'KIND;VALUE=text:group'])
+    expect(isContactGroup(card(line, 'MEMBER:urn:uuid:a')), line).toBe(true)
+  for (const line of ['KIND:individual', 'KIND:org', 'X-KIND-OF:group', 'X-NOTE:KIND:group'])
+    expect(isContactGroup(card(line)), line).toBe(false)
+  expect(isContactGroup(card())).toBe(false)
+})
