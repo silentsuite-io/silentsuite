@@ -1001,6 +1001,7 @@
     "publicHolidaysRegionNeeded": "Scegli uno Stato o una regione per mostrare le festività."
   },
   "Notifications": {
+    "eventIn": "Evento {when}",
     "snooze10Minutes": "Rimanda di 10 min",
     "snooze1Hour": "Rimanda di 1 ora",
     "snooze5Minutes": "Rimanda di 5 min",

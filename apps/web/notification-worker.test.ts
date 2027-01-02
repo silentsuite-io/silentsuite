@@ -43,6 +43,19 @@ it.each(['en', 'ru'])('delivers a muted %s reminder without vibration', async lo
   expect(options.actions[0].title).toBe(locale === 'ru' ? 'Отложить на 5 мин' : 'Snooze 5 min')
 })
 
+it.each([[0, 0], [60000, 1]])('with the reminder from %i ms earlier on screen, it alerts %i times', async (earlier, alerts) => {
+  const showNotification = vi.fn()
+  const shown = [{ tag: alarm.id, data: { triggerAt: alarm.triggerAt - earlier } }]
+  const { message, read } = worker(Object.assign(new EventTarget(), {
+    registration: { getNotifications: async () => shown, showNotification },
+  }))
+  await message({ type: 'SCHEDULE_ALARMS_V2', alarms: [{ ...alarm, locale: 'de' }] })
+  await message({ type: 'CHECK_ALARMS' })
+  expect(showNotification).toHaveBeenCalledTimes(alerts)
+  if (alerts) expect(showNotification.mock.calls[0]![0]).toBe('Kalendererinnerung')
+  expect((await read()).fired).toBe(true)
+})
+
 it('keeps delivery across schedule refreshes for the same trigger only', async () => {
   const { message, read } = worker()
   const schedule = { type: 'SCHEDULE_ALARMS_V2', alarms: [alarm] }

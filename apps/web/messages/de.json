@@ -1001,6 +1001,7 @@
     "publicHolidaysRegionNeeded": "Wähle ein Bundesland oder eine Region, um Feiertage anzuzeigen."
   },
   "Notifications": {
+    "eventIn": "Termin {when}",
     "snooze10Minutes": "10 Min. schlummern",
     "snooze1Hour": "1 Std. schlummern",
     "snooze5Minutes": "5 Min. schlummern",
@@ -1011,8 +1012,8 @@
     "hour1": "1 Stunde",
     "dismiss": "Schließen",
     "permissionGranted": "Erinnerungsbenachrichtigungen sind aktiv.",
-    "permissionDefault": "Aktivieren Sie Erinnerungsbenachrichtigungen, damit Erinnerungen Sie erreichen.",
-    "permissionDenied": "Erinnerungsbenachrichtigungen sind in diesem Browser blockiert. Erlauben Sie Benachrichtigungen für diese Website in den Browsereinstellungen und öffnen Sie diese Seite erneut.",
+    "permissionDefault": "Aktiviere Erinnerungsbenachrichtigungen, damit Erinnerungen dich erreichen.",
+    "permissionDenied": "Erinnerungsbenachrichtigungen sind in diesem Browser blockiert. Erlaube Benachrichtigungen für diese Website in den Browsereinstellungen und öffne diese Seite erneut.",
     "permissionUnsupported": "Dieser Browser unterstützt keine Erinnerungsbenachrichtigungen.",
     "enableNotifications": "Benachrichtigungen aktivieren",
     "hapticFeedback": "Haptisches Feedback",
@@ -2117,8 +2118,8 @@
   "CalendarViewsConnected": {
     "label": "Verbundene Kalender",
     "unavailable": "Verbundene Kalender konnten nicht aktualisiert werden.",
-    "unrestoredDraft": "Eine nicht bestätigte Kalenderänderung konnte nicht wiederhergestellt werden. Prüfen Sie diesen Kalender, bevor Sie einen weiteren Termin erstellen.",
-    "dismissError": "Der Entwurf konnte nicht verworfen werden. Synchronisieren Sie und versuchen Sie es erneut.",
+    "unrestoredDraft": "Eine nicht bestätigte Kalenderänderung konnte nicht wiederhergestellt werden. Prüfe diesen Kalender, bevor du einen weiteren Termin erstellst.",
+    "dismissError": "Der Entwurf konnte nicht verworfen werden. Synchronisiere und versuche es erneut.",
     "lastConfirmed": "Letzter bestätigter Austausch {date}",
     "awaitingFirst": "Warte auf ersten Austausch",
     "controlStates": {

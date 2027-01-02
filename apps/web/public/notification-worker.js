@@ -3,10 +3,10 @@
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
   const snoozeDurations = { snooze: 300000, 'snooze-5': 300000, 'snooze-10': 600000, 'snooze-60': 3600000 }
   const actionLabels = {
-    en: { 5: 'Snooze 5 min', 10: 'Snooze 10 min', 60: 'Snooze 1 hour', dismiss: 'Dismiss', body: 'Reminder' },
-    de: { 5: '5 Min. schlummern', 10: '10 Min. schlummern', 60: '1 Std. schlummern', dismiss: 'Schließen', body: 'Erinnerung' },
-    it: { 5: 'Rimanda di 5 min', 10: 'Rimanda di 10 min', 60: 'Rimanda di 1 ora', dismiss: 'Ignora', body: 'Promemoria' },
-    ru: { 5: 'Отложить на 5 мин', 10: 'Отложить на 10 мин', 60: 'Отложить на час', dismiss: 'Закрыть', body: 'Напоминание' },
+    en: { 5: 'Snooze 5 min', 10: 'Snooze 10 min', 60: 'Snooze 1 hour', dismiss: 'Dismiss', body: 'Reminder', title: 'Calendar reminder' },
+    de: { 5: '5 Min. schlummern', 10: '10 Min. schlummern', 60: '1 Std. schlummern', dismiss: 'Schließen', body: 'Erinnerung', title: 'Kalendererinnerung' },
+    it: { 5: 'Rimanda di 5 min', 10: 'Rimanda di 10 min', 60: 'Rimanda di 1 ora', dismiss: 'Ignora', body: 'Promemoria', title: 'Promemoria del calendario' },
+    ru: { 5: 'Отложить на 5 мин', 10: 'Отложить на 10 мин', 60: 'Отложить на час', dismiss: 'Закрыть', body: 'Напоминание', title: 'Напоминание календаря' },
   }
   let writes = Promise.resolve()
   let cleared = 0
@@ -168,7 +168,8 @@
   }
 
   async function display(row, generation) {
-    let title = 'Calendar reminder'
+    const labels = actionLabels[row.locale] ?? actionLabels.en
+    let title = labels.title
     if (row.generation) {
       const entry = await readAuthority()
       if (!authorized(row, entry)) return
@@ -188,7 +189,6 @@
       || current.expires !== row.expires || String(current.iv) !== String(row.iv)) return
     if (row.generation && !authorized(row, await readAuthority())) return
     if (generation !== cleared) return
-    const labels = actionLabels[row.locale] ?? actionLabels.en
     const minutes = [5, 10, 60].includes(row.snoozeMinutes) ? row.snoozeMinutes : 5
     // Preserve the existing flow exactly: chosen Snooze duration, then Dismiss.
     const actions = [
@@ -204,7 +204,7 @@
       renotify: true, requireInteraction: true,
       ...(row.silent ? { silent: true } : { vibrate: [200, 100, 200] }),
       actions: actions.slice(0, Math.max(0, self.Notification?.maxActions ?? 2)),
-      data: { alarmId: row.id, generation: row.generation },
+      data: { alarmId: row.id, generation: row.generation, triggerAt: row.triggerAt },
     })
     if (generation !== cleared || (row.generation && !authorized(row, await readAuthority()))) {
       for (const notification of await self.registration.getNotifications({ tag: row.id })) notification.close()
@@ -251,9 +251,11 @@
     })
     for (const row of due) {
       if (generation !== cleared) return
-      // Do not replace a richer notification already shown by the open page.
+      // Do not replace a richer notification already shown by the open page. One still on screen
+      // from before the event moved must not stand in for the new time.
       const shown = await self.registration.getNotifications({ tag: row.id }).catch(() => [])
-      if (shown.some(notification => notification.tag === row.id) || await display(row, generation).catch(() => false)) {
+      if (shown.some(notification => notification.tag === row.id
+        && (notification.data?.triggerAt ?? row.triggerAt) === row.triggerAt) || await display(row, generation).catch(() => false)) {
         await markFired(row.id, row)
       }
     }

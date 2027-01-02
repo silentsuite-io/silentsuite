@@ -1001,6 +1001,7 @@
     "publicHolidaysRegionNeeded": "Выберите штат или регион, чтобы показать праздники."
   },
   "Notifications": {
+    "eventIn": "Событие {when}",
     "snooze10Minutes": "Отложить на 10 мин",
     "snooze1Hour": "Отложить на час",
     "snooze5Minutes": "Отложить на 5 мин",
