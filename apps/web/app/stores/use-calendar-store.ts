@@ -6,7 +6,7 @@ import { saveConnectedEvent } from './connected-calendars'
 import { create } from 'zustand'
 
 import type { CalendarEvent, SyncStatus, VAlarm } from '@silentsuite/core'
-import { deserializeCalendarEvent, serializeCalendarEvent, fromVEvent, isInvitedEvent, movedSeriesTimes, overrideBlockAt, overrideRecurrenceId, overridesMovedWith, withOccurrenceOverride, eventOccurrenceWallClock, gapWallClock, occurrenceEnd, occurrenceWallClock, overridesAfter, overridesBefore, hasMismatchedRecurrenceId, fixedOverrideDates, conflictsWithFixedDates, overridesInSeries, overridesInForm, overridesWithout, recurrenceRuleFrom, recurrenceMovedWith, recurrenceTimeZone, retimedRecurrenceRule, shiftRecurrenceExclusions, splitRetainedRecurrenceDates, untilDateBefore, untilTimeBefore } from '@silentsuite/core'
+import { deserializeCalendarEvent, serializeCalendarEvent, fromVEvent, isInvitedEvent, isRepeating, movedExtraDates, movedSeriesTimes, overrideBlockAt, overrideRecurrenceId, overridesMovedWith, withOccurrenceOverride, eventOccurrenceWallClock, gapWallClock, occurrenceEnd, occurrenceWallClock, overridesAfter, overridesBefore, hasMismatchedRecurrenceId, fixedOverrideDates, conflictsWithFixedDates, overridesInSeries, overridesInForm, overridesWithout, recurrenceRuleFrom, recurrenceMovedWith, recurrenceTimeZone, retimedRecurrenceRule, shiftRecurrenceExclusions, splitRetainedRecurrenceDates, untilDateBefore, untilTimeBefore } from '@silentsuite/core'
 import type { RecurrenceScope } from '@/app/(app)/calendar/components/RecurrenceScopeDialog'
 import { overriddenOccurrence } from '@/app/(app)/calendar/lib/calendar-grid-events'
 import { parseRemoteItems } from '@/app/lib/parse-remote-items'
@@ -835,7 +835,7 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
             sourceCalendarUid = committed.calendarId
           }
         }
-        if (!sourceCalendarUid || !revision || !master.recurrenceRule) {
+        if (!sourceCalendarUid || !revision || !isRepeating(master)) {
           await refreshSource(sourceCalendarUid)
           return 'failed'
         }
@@ -889,7 +889,7 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
       // unless this edit changes them; the series' are only the starting point of a new one.
       const own = readOverride(master, instanceDate)
       const base = own
-        ? { ...slot, categories: own.categories, alarms: own.alarms, unknownProperties: own.unknownProperties, unknownComponents: own.unknownComponents }
+        ? { ...slot, categories: own.categories, unknownProperties: own.unknownProperties, unknownComponents: own.unknownComponents }
         : slot
       const edited = mergeEventPatch({ ...base, uid: master.uid, overrides: undefined, overridesForm: undefined }, patch)
       let overrideFields: Pick<CalendarEvent, 'overrides' | 'overridesForm'>
@@ -1034,6 +1034,7 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
         Object.assign(updated, overridesMovedWith(master, updated, move))
         if (move) Object.assign(updated, movedSeriesTimes(updated, move))
         else updated.recurrenceRule = retimedRecurrenceRule(master, updated)
+        if (!master.recurrenceRule && !updated.recurrenceRule) updated.unknownProperties = movedExtraDates(master, updated)
         const next = [...events]
         next[masterIndex] = updated
         trackSavedEdit(master, updated)
@@ -1213,9 +1214,12 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
     if (etebase.account) {
       try {
         const { serializeCalendarEvent, savedRevisionOf } = await import('@silentsuite/core')
+        const imported = new Set(events)
         const groups = new Map<string | undefined, number[]>()
         events.forEach((event, position) => {
-          groups.set(event.calendarId, [...(groups.get(event.calendarId) ?? []), position])
+          const group = groups.get(event.calendarId)
+          if (group) group.push(position)
+          else groups.set(event.calendarId, [position])
         })
 
         for (const [targetCollectionUid, positions] of groups) {
@@ -1262,7 +1266,7 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
               return itemUid ? {
                 ...e, id: itemUid,
                 calendarId: useEtebaseStore.getState().itemCollectionMap.get(itemUid) ?? e.calendarId,
-                ...(events.includes(e) ? { revision: revisions.get(e.id) } : {}),
+                ...(imported.has(e) ? { revision: revisions.get(e.id) } : {}),
               } : e
             }),
           }))

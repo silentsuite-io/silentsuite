@@ -5,7 +5,7 @@ import { isIOSStore } from '@/app/lib/ios-store'
 import { useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslations } from 'next-intl'
-import type { Contact } from '@silentsuite/core'
+import { isContactGroup, type Contact } from '@silentsuite/core'
 import { ModalDialog } from '@/app/components/modal-dialog'
 import { NoteContactLinkRow, UnavailableNoteContactLinkRow } from '@/app/components/NoteContactLinkRow'
 import { useDomainInitializing } from '@/app/hooks/use-domain-initializing'
@@ -68,7 +68,7 @@ export function NoteContactPicker({ noteId, restoreFocusTo, onClose }: {
   const inFlight = useRef(false)
   const visibleBooks = useMemo(() => new Map(books.filter((book) => book.visible).map((book) => [book.id, book.name])), [books])
   const candidates = useMemo(() => contacts.filter((contact) => (
-    visibleBooks.has(contact.listId ?? 'default') && !linkedIds.has(contact.id)
+    !isContactGroup(contact) && visibleBooks.has(contact.listId ?? 'default') && !linkedIds.has(contact.id)
   )).sort((a, b) => a.displayName.localeCompare(b.displayName)), [contacts, linkedIds, visibleBooks])
   const choices = useMemo(() => getFilteredContacts(candidates, query.trim()), [candidates, query])
   const candidateIds = useMemo(() => new Set(candidates.map((contact) => contact.id)), [candidates])

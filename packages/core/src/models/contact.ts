@@ -57,6 +57,11 @@ export interface Contact {
   updated_at: Date;
 }
 
+/** Whether this card is a group of contacts, as phones and other apps save them, and not a person. */
+export function isContactGroup(contact: Pick<Contact, 'unknownProperties'>): boolean {
+  return contact.unknownProperties?.some((line) => /^(?:[^.;:]+\.)?(?:X-ADDRESSBOOKSERVER-)?KIND(?:;[^:]*)?:group$/i.test(line)) === true;
+}
+
 /**
  * Convert a Contact to a vCard 3.0 string.
  */

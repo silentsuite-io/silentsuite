@@ -91,6 +91,8 @@ function Connections({ session }: { session: HostedSession }) {
   const s = useTranslations('ConnectedSetup')
   const region = formatLocale(useLocale())
   const canWrite = useAuthStore((s) => s.canWrite())
+  // The server may answer without the reason while another request checks the plan.
+  const free = useAuthStore((s) => s.hostedPlan === 'free')
   const [status, setStatus] = useState<Awaited<ReturnType<typeof listSources>>>()
   const [setup, setSetup] = useState<HostedSource | 'new'>()
   const [confirm, setConfirm] = useState<HostedSource>()
@@ -150,7 +152,7 @@ function Connections({ session }: { session: HostedSession }) {
     done={() => { notifyHostedChanges(); void load() }} cancel={cancel} />
 
   return <div className="space-y-3 text-sm">
-    {status && !status.enabled && <p>{status.premiumRequired
+    {status && !status.enabled && <p>{status.premiumRequired || free
       ? t('needsPremium') : t('unavailable')}{status.sources.length > 0 && <> {canWrite ? t('canDisconnect') : t('readOnly')}</>}</p>}
     {status?.sources.map((source) => {
       const label = source.label || s('unnamed', { id: source.sourceId.slice(0, 8) })

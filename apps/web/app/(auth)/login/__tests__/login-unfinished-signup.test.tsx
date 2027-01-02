@@ -30,6 +30,7 @@ vi.mock('@/app/stores/use-auth-store', () => ({
 vi.mock('@/app/lib/android-bundle', () => ({
   get isAndroidBundle() { return bundles.android },
   androidBoundAccount: () => null,
+  androidLoginEmail: (account: string) => account,
   isLoginAllowedForAndroidAccount: () => true,
 }))
 vi.mock('@/app/lib/desktop-bundle', async importOriginal => ({

@@ -7,6 +7,7 @@
  * the server's `whoami`, called with that session's own token.
  */
 import { BILLING_API_URL, ETEBASE_SERVER_URL } from '@/app/lib/config'
+import { rememberAndroidLogin } from '@/app/lib/android-bundle'
 import { isCustomServer, isSelfHosted } from '@/app/lib/self-hosted'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { replaceSessionIfEqual, secureGetSessionWithIdentity, secureRemoveIfEqual } from '@/app/lib/secure-storage'
@@ -111,7 +112,10 @@ async function runIdentitySync(): Promise<void> {
   if (!next) {
     // Storage is already current (e.g. another tab stored this rename), but
     // this tab's live account may still carry the old name.
-    if (saved.identity && saved.identity.id === answer.id) setLiveUsername(token, saved.identity.username)
+    if (saved.identity && saved.identity.id === answer.id) {
+      setLiveUsername(token, saved.identity.username)
+      rememberAndroidLogin(user.id, saved.identity.username)
+    }
     return
   }
 
@@ -124,6 +128,7 @@ async function runIdentitySync(): Promise<void> {
     return
   }
   setLiveUsername(token, next.username)
+  rememberAndroidLogin(user.id, next.username)
 }
 
 /** Align the live account of the same session (same token) with the stored name. */

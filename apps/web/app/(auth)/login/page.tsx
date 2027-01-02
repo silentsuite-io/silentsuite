@@ -19,7 +19,7 @@ import { useAccountErrorText } from '@/app/lib/account-error-texts'
 import { AUTH_REFRESH_RETRY_MESSAGE, useAuthStore } from '@/app/stores/use-auth-store'
 import { normalizeServerUrl } from '@/app/lib/server-url'
 import { safeReturnTo } from '@/app/lib/login-return'
-import { androidBoundAccount, isAndroidBundle, isLoginAllowedForAndroidAccount } from '@/app/lib/android-bundle'
+import { androidBoundAccount, androidLoginEmail, isAndroidBundle, isLoginAllowedForAndroidAccount } from '@/app/lib/android-bundle'
 import { isMfaLoginCancelled } from '@/app/lib/mfa'
 import { isAndroidOwnServer } from '@/app/lib/android-server-transport'
 import {
@@ -318,7 +318,8 @@ const loginSchema = z.object({
   const [boundOwnServer, setBoundOwnServer] = useState(false)
   const [adoptFailed, setAdoptFailed] = useState(false)
   useEffect(() => {
-    const bound = androidBoundAccount()
+    const row = androidBoundAccount()
+    const bound = row && androidLoginEmail(row)
     setAndroidAccount(bound)
     if (bound) setValue('email', bound)
     setAndroidSetup(androidSetupBridge() !== null)
@@ -337,8 +338,9 @@ const loginSchema = z.object({
   useEffect(() => {
     // Wait for the startup restore: a remembered session always wins.
     if (!isAndroidBundle || isAuthenticated !== isUnlock || isLoading) return
-    const bound = androidBoundAccount()
-    if (!bound) return
+    const row = androidBoundAccount()
+    if (!row) return
+    const bound = androidLoginEmail(row)
     // Android answers only once its page check has passed and the app is in front (a permission
     // prompt pauses it). It sends focus when that changes; a few timed tries cover the rest.
     // Android hands the session over at most once per page load, so retries never mint a second one.
@@ -438,7 +440,7 @@ const loginSchema = z.object({
       }
       return
     }
-    if (!isLoginAllowedForAndroidAccount(data.email, androidAccount)) {
+    if (!isLoginAllowedForAndroidAccount(data.email, androidBoundAccount())) {
       setError('email', {
         message: androidAccount
           ? t('account', { account: androidAccount })

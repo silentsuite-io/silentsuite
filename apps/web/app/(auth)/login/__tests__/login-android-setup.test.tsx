@@ -32,6 +32,7 @@ const bound = vi.hoisted(() => ({ account: null as string | null }))
 vi.mock('@/app/lib/android-bundle', () => ({
   isAndroidBundle: true,
   androidBoundAccount: () => bound.account,
+  androidLoginEmail: (account: string) => account,
   isLoginAllowedForAndroidAccount: () => true,
 }))
 const logIn = vi.hoisted(() => ({ waiting: [] as Array<() => void>, release() { this.waiting.splice(0).forEach((go) => go()) } }))

@@ -4,6 +4,9 @@ type Identified = Parameters<typeof itemKey>[0] & { overrides?: string[][] }
 
 const UNSAFE_UID = /[\u0000-\u001f\u007f]/
 
+/** Whether an item brings a usable UID of its own. */
+export const hasUid = ({ uid }: Pick<Identified, 'uid'>): boolean => uid !== '' && !UNSAFE_UID.test(uid)
+
 export async function sha256Hex(text: string): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')
@@ -68,13 +71,12 @@ export function copyTask<T extends Identified>(task: T, copies: Map<string, stri
  * so the same file maps to the same UIDs on every import. Changed dates of one series share its UID.
  */
 export async function assignImportUids<T extends Identified>(items: { item: T; text: string }[]): Promise<T[]> {
-  const explicit = (uid: string) => uid !== '' && !UNSAFE_UID.test(uid)
-  const reserved = new Set(items.map(({ item }) => item.uid).filter(explicit))
+  const reserved = new Set(items.filter(({ item }) => hasUid(item)).map(({ item }) => item.uid))
   const assigned = new Set<string>()
   const result: T[] = []
   for (const { item, text } of items) {
     let uid = item.uid
-    if (!explicit(uid) || assigned.has(itemKey(item))) {
+    if (!hasUid(item) || assigned.has(itemKey(item))) {
       const hash = await sha256Hex(text)
       let n = 1
       while (reserved.has(`import-${hash}-${n}`) || assigned.has(`import-${hash}-${n}`)) n++

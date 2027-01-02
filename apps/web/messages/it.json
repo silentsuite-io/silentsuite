@@ -422,7 +422,7 @@
     "calendarHelp": {
       "google": "Sul computer, apri Google Calendar e vai a Impostazioni → Importazione ed esportazione → Esporta. Estrai i file .ics dallo ZIP e selezionali qui sotto.",
       "apple": "Sul Mac, seleziona un calendario in Calendario, scegli File → Esporta → Esporta e seleziona il file .ics qui sotto.",
-      "outlook": "Salva il calendario di Outlook come file .ics e selezionalo qui sotto.",
+      "outlook": "In Outlook per Windows apri il calendario e vai a File → Salva calendario. Scegli il file .ics qui sotto.",
       "file": "Seleziona i file .ics della tua vecchia app di calendario."
     },
     "contactsHelp": {
@@ -1045,6 +1045,7 @@
     "accountChanged": "Il tuo account è cambiato durante l’aggiornamento. Accedi di nuovo.",
     "wrongPassword": "La password attuale non è corretta",
     "changeFailed": "Impossibile modificare la password. Riprova.",
+    "changeUnconfirmed": "Il server non ha risposto. La nuova password potrebbe essere già attiva: prova prima quella.",
     "somethingWrong": "Qualcosa è andato storto",
     "AccountFingerprint": {
       "title": "Impronta digitale dell'account (Fingerprint)",
@@ -1928,6 +1929,8 @@
       "completed": "Completate",
       "cancelled": "Annullate"
     },
+    "allHidden": "Tutte le attività sono nascoste",
+    "showAll": "Mostra tutte",
     "emptyTitle": "Ancora nessuna attività",
     "emptyDescription": "Aggiungi la tua prima attività nel campo qui sopra."
   },
@@ -1942,6 +1945,8 @@
     "list": "Elenco",
     "noFavorites": "Nessun contatto preferito",
     "noFavoritesDescription": "Contrassegna un contatto con una stella per vederlo qui.",
+    "allHidden": "Tutti i contatti sono nascosti",
+    "showAll": "Mostra tutti",
     "emptyTitle": "Ancora nessun contatto",
     "emptyDescription": "La tua rubrica è vuota. Aggiungi il tuo primo contatto.",
     "addContact": "Aggiungi contatto",
@@ -2409,6 +2414,7 @@
     "reminder": "Promemoria",
     "atDueTime": "Alla scadenza",
     "noReminder": "Nessun promemoria",
+    "startAfterDue": "L’inizio è dopo la scadenza.",
     "seriesStartConflict": "Rimuovi la data di inizio per salvare. Questa attività si ripete a partire dalla data di scadenza. Aggiungere una data di inizio potrebbe modificare la serie.",
     "reminderKept": "Promemoria impostato in un’altra app",
     "listReadOnly": "Questo elenco attività è di sola lettura",
@@ -2991,14 +2997,13 @@
     "other": "Altro",
     "google": "Vai a Impostazioni -> Importa ed esporta -> Esporta",
     "apple": "Apri l’app Calendario -> File -> Esporta",
-    "outlook": "Apri Outlook -> Calendario -> Condividi -> Esporta in .ics",
+    "outlook": "In Outlook per Windows: File → Salva calendario",
     "otherCalendar": "Esporta il calendario in formato .ics da qualsiasi app",
     "exportPage": "Apri la pagina di esportazione",
     "googleContacts": "Vai su contacts.google.com → Esporta → scegli vCard (.vcf)",
     "appleContacts": "Apri Contatti → Seleziona tutto → File → Esporta vCard",
-    "outlookContacts": "Persone → Gestisci contatti → Esporta",
+    "outlookContacts": "Scegli una vCard (.vcf). I file CSV di Outlook non sono supportati.",
     "otherContacts": "Esporta i contatti in formato .vcf da qualsiasi app",
-    "appleTasks": "Esporta dall’app Calendario di macOS (File → Esporta): i promemoria sono inclusi come attività",
     "todoist": "Vai su todoist.com → Impostazioni → Esporta → Scarica in CSV",
     "googleTasks": "L’importazione di un file di Google Tasks non è ancora supportata. Google Takeout esporta le attività in JSON, che questa importazione non può leggere.",
     "otherTasks": "Esporta le attività in formato .ics (VTODO)",
@@ -3208,7 +3213,7 @@
     "invalid": "Inserisci un numero intero di minuti da {min} a {max}. Fino ad allora resta valida l’ultima durata corretta."
   },
   "ChangeEmail": {
-    "devices": "I telefoni e il Bridge per computer già connessi continuano a sincronizzare. Mostrano ancora la vecchia email. Prima di uscire da un dispositivo per usare lì la nuova email, aprilo e verifica che tutto sia sincronizzato: uscendo dall’app Android si rimuove la copia locale di calendari, contatti e attività, e il Bridge per computer conserva le modifiche non sincronizzate solo nel vecchio account.",
+    "devices": "L’app Android fino alla versione 0.6.2 smette di funzionare con questo account dopo la modifica. Prima attendi che lì sia tutto sincronizzato ed esci; poi accedi con la nuova email. Gli altri dispositivi restano connessi e potrebbero mostrare ancora la vecchia email. Prima di uscire da un dispositivo, verifica che tutto sia sincronizzato.",
     "receipts": "Poco dopo la modifica, riceverai le ricevute dei pagamenti con carta al nuovo indirizzo.",
     "sent": "Controlla la nuova casella di posta e apri il link per completare la modifica.",
     "unknown": "Se quell’indirizzo può ricevere email, un link di conferma è in arrivo. Aprilo per completare la modifica.",
@@ -3234,7 +3239,7 @@
     "title": "Bridge per computer",
     "intro": "Installa il Bridge di SilentSuite per usare SilentSuite nei programmi supportati, come Thunderbird, Calendario su macOS, GNOME Calendar, Evolution, KDE Kontact o Outlook su Windows.",
     "download": "Scarica il Bridge",
-    "release": "Vedi l’ultima versione su GitHub",
+    "release": "Scarica",
     "docs": "Leggi la documentazione del Bridge",
     "encrypted": "Resta crittografato end-to-end",
     "details": "Il Bridge funziona in locale su <code>localhost:37358</code>. Il traffico DAV in chiaro resta dentro <code>localhost</code>; tutto il traffico verso il server è Etebase crittografato end-to-end."
@@ -3764,7 +3769,7 @@
     "errorText": "Al momento non è stato possibile verificare la tua email. Riprova più tardi o contatta l’assistenza."
   },
   "ConfirmLoginEmail": {
-    "device": "I telefoni e il Bridge desktop con accesso effettuato continuano a sincronizzare. Continuano a mostrare la vecchia email. Prima di uscire da un dispositivo per usare lì la nuova email, aprilo e verifica che tutto sia sincronizzato: uscendo dall’app Android si rimuove la copia locale di calendari, contatti e attività, e il Bridge desktop conserva le modifiche non sincronizzate solo con il vecchio account.",
+    "device": "L’app Android 0.6.2 e precedenti non funziona più con questo account: rimuovi l’account lì e accedi con la nuova email. Gli altri dispositivi restano connessi e potrebbero mostrare ancora la vecchia email. Prima di uscire da un dispositivo, verifica che tutto sia sincronizzato.",
     "contact": "{state, select, applied {Anche le email di fatturazione ora arrivano a questo indirizzo.} pending {Le email di fatturazione passeranno a questo indirizzo quando il pagamento in corso sarà completato.} legacy_hold {Per ora le email di fatturazione e le ricevute della carta continuano ad arrivare all’indirizzo precedente.} other {Le email di fatturazione continuano ad arrivare al tuo indirizzo di contatto precedente. Puoi cambiarlo nelle impostazioni.}}",
     "refused": "{reason, select, taken {Quell’indirizzo è già usato da un altro account.} stale {La tua email di accesso è cambiata di nuovo dopo l’invio di questo link. Richiedi un nuovo link se vuoi ancora questo indirizzo.} superseded {La tua email di accesso è cambiata di nuovo dopo l’invio di questo link. Richiedi un nuovo link se vuoi ancora questo indirizzo.} credentials_changed {La tua password è cambiata dopo l’invio di questo link. Richiedi un nuovo link.} other {Impossibile fare questa modifica. Richiedi un nuovo link da Impostazioni > Account.}}",
     "done": "La tua email di accesso ora è <b>{email}</b>. Usala al prossimo accesso.",

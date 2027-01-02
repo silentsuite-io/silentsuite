@@ -1,6 +1,7 @@
 import { recurrenceSlots } from './recurrence.js';
 import { decodeTimeZone, encodeTimeZone, isKnownTimeZone, resolveTimeZone, wallTimeToInstant, zoneOffsetMs } from './zoned-time.js';
 import { utf8Size } from './utf8.js';
+import { zoneWithSameRules } from './zone-rules.js';
 /**
  * Lightweight iCalendar (RFC 5545) parser/generator.
  * Supports VEVENT components with common properties.
@@ -1244,16 +1245,30 @@ function importZoneDefinitions(blocks: string[][]) {
   return definitions;
 }
 
-/** File admission only. Ordinary saves retain existing zone labels, even unknown ones. */
+/**
+ * File admission only. Ordinary saves retain existing zone labels, even unknown ones. A zone with a
+ * name of its own becomes the IANA zone with the same rules in the years the event can use.
+ */
 export function normalizeImportTimeZones(event: VEvent, definitions = importZoneDefinitions(event.vtimezones ?? [])): VEvent {
   if (event.importError) return event;
   const used = new Map<string, string[]>();
+  const year = Number(event.dtstart.slice(0, 4));
+  // Zones keep their present rules from next year on, so later dates need no look of their own.
+  const limit = Math.max(year, new Date().getUTCFullYear()) + 1;
+  let lastYear = event.rrule ? limit : year;
+  for (const { name, value } of (event.unknownProperties ?? []).map(parseProperty)) {
+    if (name !== 'RDATE') continue;
+    for (const date of value.split(',')) lastYear = Math.min(limit, Math.max(lastYear, Number(date.slice(0, 4)) || year));
+  }
   const rewrite = (line: string) => mapTimeZoneParameters(line, zone => {
     let target = zone;
-    if (!definitions.has(zone) && !isKnownTimeZone(zone)) {
+    if (!isKnownTimeZone(zone)) {
+      const own = definitions.get(zone);
       const resolved = resolveTimeZone(zone);
-      if (!resolved) throw new Error('Time zone has no definition');
-      target = resolved;
+      if (!own) {
+        if (!resolved) throw new Error('Time zone has no definition');
+        target = resolved;
+      } else if (!resolved && year > 1900) target = zoneWithSameRules(own, year, lastYear) ?? zone;
     }
     const definition = definitions.get(target);
     if (definition) used.set(target, definition);

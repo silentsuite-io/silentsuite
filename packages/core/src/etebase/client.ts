@@ -122,6 +122,26 @@ export async function changePassword(
   await account.changePassword(newPassword, mfa);
 }
 
+/**
+ * After a password change whose answer was lost: whether the new password is active. The live session
+ * stays; it only takes over the new password's key, which the SDK stores only when an answer arrives.
+ */
+export async function confirmPasswordChange(account: Etebase.Account, newPassword: string): Promise<boolean> {
+  let fresh: Etebase.Account;
+  try {
+    fresh = await logIn(account.serverUrl, account.user.username, newPassword);
+  } catch (err) {
+    // The server asks for a code only after the right password. Without one the old key stays until the
+    // next sign-in; it still opens the data.
+    return isMfaRequiredError(err);
+  }
+  const live = account as unknown as { mainKey: Uint8Array };
+  live.mainKey = (fresh as unknown as { mainKey: Uint8Array }).mainKey;
+  account.user.encryptedContent = fresh.user.encryptedContent;
+  await logout(fresh).catch(() => undefined);
+  return true;
+}
+
 /** Always derive a fresh signing key from the supplied password, including on restored sessions. */
 export function signAccountDeletion(
   account: Etebase.Account,

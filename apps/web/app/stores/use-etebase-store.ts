@@ -2373,15 +2373,19 @@ async function readNotebookFresh(core: typeof import('@silentsuite/core'), accou
 // Only the client knows which items are notes. Count against a fresh
 // notebook and submit its stoken so two devices cannot both take slot ten.
 export async function commitNewNotes(
-  core: EtebaseCore, manager: any, notebook: any, items: any[], assertGuard: () => void,
+  core: EtebaseCore, manager: any, notebook: any, items: any[], assertGuard: () => void, beforeDispatch?: () => void,
 ) {
+  const send = (options?: { stoken: string }) => {
+    beforeDispatch?.()
+    return manager.transaction(items, [notebook.item], ...(options ? [options] : []))
+  }
   assertGuard()
-  if (useAuthStore.getState().hostedPlan !== 'free') return manager.transaction(items, [notebook.item])
+  if (useAuthStore.getState().hostedPlan !== 'free') return send()
   const usage = currentUsage()
   if (!usage || !usage.editableCollections.includes(notebook.uid) || !notebook.stoken) {
     throw new ReplayNotConfirmedError('Waiting for current notebook access.')
   }
-  if (usage.incomingCollections.includes(notebook.uid)) return manager.transaction(items, [notebook.item])
+  if (usage.incomingCollections.includes(notebook.uid)) return send()
   const ids = new Set<string>(items.map(item => item.uid))
   const state = useEtebaseStore.getState()
   for (const [id, type] of state.itemTypeMap) {
@@ -2401,7 +2405,7 @@ export async function commitNewNotes(
     stoken = next(page)
   }
   if (currentUsage()?.revision !== usage.revision) throw new ReplayNotConfirmedError('Notebook choice changed.')
-  await manager.transaction(items, [notebook.item], { stoken: notebook.stoken })
+  await send({ stoken: notebook.stoken })
 }
 
 /** The Etebase access level of a member who can read a collection but not write to it. */
@@ -3466,6 +3470,8 @@ export type IncomingInvitationView = Readonly<{
   hasSenderKey: boolean
   /** False when the invitation is for a collection type the app does not use; it can only be declined. */
   supported: boolean
+  /** Read from the encrypted invitation; trustworthy only once the fingerprint is compared. */
+  type: VisibleCollectionTypeKey | null
 }>
 
 interface SharingBoundary {
@@ -5517,12 +5523,15 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         let confirmedFromPubkey: Uint8Array | null = null
         let senderFingerprint: string | null = null
         let supported = true
+        let type: VisibleCollectionTypeKey | null = null
         try {
           snapshot = core.snapshotInvitation(invitation)
           confirmedFromPubkey = copySharingPublicKey(snapshot?.fromPubkey)
           senderFingerprint = confirmedFromPubkey ? core.getPublicKeyFingerprint(confirmedFromPubkey) : null
           if (snapshot && confirmedFromPubkey && senderFingerprint) {
-            supported = core.isSupportedInvitationType(core.invitationCollectionType(account, snapshot))
+            const collectionType = core.invitationCollectionType(account, snapshot)
+            supported = core.isSupportedInvitationType(collectionType)
+            type = COLLECTION_DEFINITIONS.find(([, name]) => name === collectionType)?.[0] ?? null
           }
         } catch {
           senderFingerprint = null
@@ -5546,6 +5555,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           senderFingerprint,
           hasSenderKey: copySharingPublicKey(invitation?.fromPubkey) !== null,
           supported,
+          type,
         })
         incomingInvitationBindings.set(view, {
           ...boundary,
@@ -6336,6 +6346,44 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       }
     }
 
+    // Takes in text replay just held, so a clean Notes page shows it at once. The record holds the
+    // text either way; the next page start reopens it.
+    const showHeldNoteText = async (itemUid: string, rev: number) => {
+      try {
+        const { heldNoteRecordChanged } = await import('@/app/stores/use-note-store')
+        assertOfflineQueueAccountGuard(guard, get())
+        await heldNoteRecordChanged(itemUid, { id: entry.id, rev })
+      } catch (err) {
+        if (err instanceof AccountBoundaryChangedError) throw err
+        logger.warn('[etebase-store] Reopening conflicting note text failed', getSafeErrorDetails(err))
+      }
+    }
+
+    // A draft whose note moved on elsewhere becomes the note's own held text, as a conflicting edit
+    // does. As a failed draft it could never be sent again and would cover the server's version.
+    const holdNoteDraft = async (
+      draft: NonNullable<Awaited<ReturnType<typeof openDraft>>>, held: 'base-changed' | 'target-missing',
+    ): Promise<never> => {
+      const itemUid = draft.item.uid
+      const text: SealedNotePayload = {
+        v: 2,
+        kind: 'note',
+        body: { content: draft.content, meta: { name: draft.meta.name ?? '', mtime: draft.meta.mtime ?? Date.now() } },
+        base: { revision: draft.upload.attempted, digest: await noteTextDigest(itemUid, draft.meta, draft.content) },
+        prior: [],
+      }
+      const sealed = await cacheSealQueuePayload(JSON.stringify(text), `${guard.accountFingerprint}|notes|${itemUid}`, guard.accountEpoch)
+      assertOfflineQueueAccountGuard(guard, get())
+      const rev = entry.rev
+      if (!sealed || rev === undefined
+        || !await casStub(entry.id, rev, { type: 'sealed-update', itemUid, tempId: undefined, sealed, held }, guard)) {
+        throw new ReplayNotConfirmedError('Draft replaced before it was held')
+      }
+      assertOfflineQueueAccountGuard(guard, get())
+      if (held === 'base-changed') await showHeldNoteText(itemUid, rev + 1)
+      throw new ReplayNotConfirmedError(`Draft held: ${held}`)
+    }
+
     switch (entry.type) {
       case 'create': {
         if (entry.sealed && (entry.collectionType === 'notes' || entry.collectionType === 'tasks')) {
@@ -6360,6 +6408,19 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           let rev = entry.rev
           if (remote?.isDeleted || (!remote && base) ||
               (remote && remote.etag !== attempted && remote.etag !== base)) {
+            // Only the server's own history shows that this exact text landed before the change
+            // elsewhere: the last attempt may have been lost on its way, with an earlier one stored.
+            for (let iterator: string | null = null; remote;) {
+              const page: Awaited<ReturnType<typeof core.listItemRevisions>> = await core.listItemRevisions(account, parent, remote, iterator)
+              check()
+              if (page.items.some(version => version.etag === draft.item.etag)) {
+                if (!remote.isDeleted) publishConfirmedReplayItem(remote, remote.uid, parent.uid)
+                return { remoteMutationConfirmed: true, itemUid: draft.item.uid, acknowledgeRev: rev }
+              }
+              if (page.done || !page.iterator || page.iterator === iterator) break
+              iterator = page.iterator
+            }
+            if (entry.collectionType === 'notes') return holdNoteDraft(draft, remote && !remote.isDeleted ? 'base-changed' : 'target-missing')
             await casStub(entry.id, rev, { status: 'failed', retryCount: entry.retryCount }, guard)
             throw new ReplayNotConfirmedError('Draft changed elsewhere')
           }
@@ -6467,14 +6528,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           const held = await casStub(entry.id, rev, { held: reason }, guard)
           assertOfflineQueueAccountGuard(guard, get())
           if (held && reason === 'base-changed' && entry.collectionType === 'notes' && entry.itemUid && typeof rev === 'number') {
-            try {
-              const { heldNoteRecordChanged } = await import('@/app/stores/use-note-store')
-              assertOfflineQueueAccountGuard(guard, get())
-              await heldNoteRecordChanged(entry.itemUid, { id: entry.id, rev: rev + 1 })
-            } catch (err) {
-              if (err instanceof AccountBoundaryChangedError) throw err
-              logger.warn('[etebase-store] Reopening conflicting note text failed', getSafeErrorDetails(err))
-            }
+            await showHeldNoteText(entry.itemUid, rev + 1)
           }
           throw new ReplayNotConfirmedError(`Sealed custody held: ${reason}`)
         }
@@ -7265,15 +7319,21 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     }
     // A prepared item has no remote editing base. Amend only the exact
     // encrypted draft read here. If replay won the race, keep the editor open.
-    if ((type === 'notes' || type === 'tasks') && get().offlineCopy && !get().itemCache.has(itemUid)) {
+    // The draft can still wait after a refresh or replay brought its item into memory.
+    if ((type === 'notes' || type === 'tasks') && get().offlineCopy) {
+      const known = get().itemCache.has(itemUid)
       const guard = captureOfflineQueueAccountGuard(get(), type)
       if (!guard) return false
       const key = { collectionType: type, itemUid }
-      const [entry] = await readOutstanding(key, guard)
+      const [entry] = await readOutstanding(key, guard).catch((err): QueueEntry[] => {
+        // The save of a known item below reads the queue itself and reports a failed read.
+        if (!known || err instanceof AccountBoundaryChangedError) throw err
+        return []
+      })
       if (entry?.type === 'create' && entry.sealed) {
         const check = () => assertOfflineQueueAccountGuard(guard, get())
         const draft = await openDraft(entry, guard)
-        if (!draft || entry.held || entry.status !== 'pending' || entry.collectionUid !== options?.collectionUid) return false
+        if (!draft || entry.held || entry.status !== 'pending' || entry.collectionUid !== (options?.collectionUid ?? get().itemCollectionMap.get(itemUid))) return false
         const core = await import('@silentsuite/core')
         if (options?.base && !await noteMatchesBase(core, draft.item, itemUid, options.base, check)) return false
         if (options?.taskBase && !await holdsTaskBase(core, draft.item, options.taskBase)) return false
@@ -7284,7 +7344,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         check()
         return sealed && await replaceStub(key, { id: entry.id, rev: entry.rev }, sealed, guard) ? 'queued' : false
       }
-      if (type === 'tasks') return false
+      if (type === 'tasks' && !known) return false
     }
     // Sealed-intent note saves dispatch only at their captured editing base (#744 §7).
     if (options?.sealIntent === 'note') {
@@ -7582,6 +7642,14 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     }
 
     let copyUnanswered = false
+    // The item may be in both collections: trying the move again could leave a further copy.
+    const unconfirmed = (state: MoveUnconfirmed): null => {
+      options?.onUnconfirmed?.(state)
+      if (!options?.suppressErrorToast) {
+        showErrorToast(`Move not confirmed: the ${collectionItemNoun(type).replace(/s$/, '')} may be in both ${collectionDisplayName(type)}s. Check after the next sync.`, { stay: true })
+      }
+      return null
+    }
     try {
       if (sourceCollection.uid === targetCollection.uid) {
         await get().updateItem(type, itemUid, content)
@@ -7625,10 +7693,12 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           assertOfflineQueueAccountGuard(offlineQueueGuard, get())
           try {
             await commitNewNotes(core, targetManager, target, [created],
-              () => assertOfflineQueueAccountGuard(offlineQueueGuard, get()))
+              () => assertOfflineQueueAccountGuard(offlineQueueGuard, get()), () => { copyUnanswered = true })
+            copyUnanswered = false
             break
           } catch (err) {
             if (sends >= 2 || !sdkErrorNamed(err, 'ConflictError')) throw err
+            copyUnanswered = false
             const reread = await readTarget()
             if (!reread) return null
             if (reread.etag === target.etag) throw err
@@ -7651,13 +7721,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       // The source delete may have landed, but nothing confirmed it and it could not be queued:
       // the copy stays, since taking it back could leave the item in neither place. Also said when
       // the source stays and its copy could not be taken back.
-      const keptBoth = (): null => {
-        options?.onUnconfirmed?.('kept-both')
-        if (!options?.suppressErrorToast) {
-          showErrorToast(`Move not confirmed: the ${collectionItemNoun(type).replace(/s$/, '')} may be in both ${collectionDisplayName(type)}s. Check after the next sync.`, { stay: true })
-        }
-        return null
-      }
+      const keptBoth = () => unconfirmed('kept-both')
       // #744 §13: a failed conditional move takes its copy back, only at the copy's own
       // saved revision. When the server cannot confirm that, the same conditional delete
       // is queued for this account; a copy someone changed meanwhile is never removed.
@@ -7827,7 +7891,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     } catch (err) {
       if (!isCurrentAccountEpoch(accountEpoch) || err instanceof AccountBoundaryChangedError) return null
       console.error(`[etebase-store] Failed to move ${type} item`, getSafeErrorDetails(err))
-      if (copyUnanswered && !isDefiniteRefusal(err)) options?.onUnconfirmed?.('copy-unknown')
+      if (copyUnanswered && !isDefiniteRefusal(err)) return unconfirmed('copy-unknown')
       if (!options?.suppressErrorToast) showErrorToast(`Failed to move ${collectionItemNoun(type).replace(/s$/, '')}. Please try again.`)
       return null
     }

@@ -8,7 +8,7 @@ import { TriangleAlert, WifiOff, CalendarDays, CheckSquare, StickyNote, Users, S
 interface EmptyStateProps {
   icon: LucideIcon
   title: string
-  description: string
+  description?: string
   /** Optional action button */
   action?: {
     label: string
@@ -23,9 +23,11 @@ export function EmptyState({ icon: Icon, title, description, action }: EmptyStat
         <Icon className="h-8 w-8 text-[rgb(var(--primary-text))]/60" />
       </div>
       <h3 className="mt-4 text-base font-medium text-[rgb(var(--foreground))]">{title}</h3>
-      <p className="mt-1.5 max-w-[280px] text-center text-sm leading-relaxed text-[rgb(var(--muted))]">
-        {description}
-      </p>
+      {description && (
+        <p className="mt-1.5 max-w-[280px] text-center text-sm leading-relaxed text-[rgb(var(--muted))]">
+          {description}
+        </p>
+      )}
       {action && (
         <button
           onClick={action.onClick}
@@ -111,6 +113,18 @@ export function ContactsEmptyState({ onAddContact }: { onAddContact?: () => void
       title={t('emptyTitle')}
       description={t('emptyDescription')}
       action={onAddContact ? { label: t('addContact'), onClick: onAddContact } : undefined}
+    />
+  )
+}
+
+/** Everything there is belongs to lists or address books switched off in the side panel. */
+export function HiddenItemsState({ type, onShowAll }: { type: 'tasks' | 'contacts'; onShowAll: () => void }) {
+  const t = useTranslations(type === 'tasks' ? 'TasksWorkspace' : 'ContactsWorkspace')
+  return (
+    <EmptyState
+      icon={type === 'tasks' ? CheckSquare : Users}
+      title={t('allHidden')}
+      action={{ label: t('showAll'), onClick: onShowAll }}
     />
   )
 }

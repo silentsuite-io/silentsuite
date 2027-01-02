@@ -364,7 +364,7 @@ describe('NotificationProvider schedules zone-correct alarms for a UTC-anchored 
       'BEGIN:VEVENT', 'UID:moved', 'SUMMARY:Daily', 'DTSTART:20260309T180000Z', 'DTEND:20260309T190000Z',
       'RRULE:FREQ=DAILY;COUNT=3', 'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER:-PT15M', 'END:VALARM', 'END:VEVENT',
       'BEGIN:VEVENT', 'UID:moved', 'RECURRENCE-ID:20260310T180000Z', 'DTSTART:20260310T200000Z', 'DTEND:20260310T210000Z',
-      'SUMMARY:Moved', 'END:VEVENT',
+      'SUMMARY:Moved', 'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER:-PT15M', 'END:VALARM', 'END:VEVENT',
       'BEGIN:VEVENT', 'UID:moved', 'RECURRENCE-ID:20260311T180000Z', 'STATUS:CANCELLED', 'END:VEVENT',
       'END:VCALENDAR'].join('\r\n'))]
     const view = render(<NotificationProvider>{null}</NotificationProvider>)
@@ -382,7 +382,7 @@ describe('NotificationProvider schedules zone-correct alarms for a UTC-anchored 
       'BEGIN:VEVENT', 'UID:collide', 'SUMMARY:Daily', 'DTSTART:20260309T180000Z', 'DTEND:20260309T190000Z',
       'RRULE:FREQ=DAILY;COUNT=3', 'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER:-PT15M', 'END:VALARM', 'END:VEVENT',
       'BEGIN:VEVENT', 'UID:collide', 'RECURRENCE-ID:20260310T180000Z', 'DTSTART:20260311T180000Z', 'DTEND:20260311T190000Z',
-      'SUMMARY:Moved', 'END:VEVENT',
+      'SUMMARY:Moved', 'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER:-PT15M', 'END:VALARM', 'END:VEVENT',
       'END:VCALENDAR'].join('\r\n'))]
     const view = render(<NotificationProvider>{null}</NotificationProvider>)
     await flushAsync()

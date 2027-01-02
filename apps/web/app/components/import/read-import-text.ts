@@ -35,6 +35,9 @@ function decodeUtf8(bytes: Uint8Array): string | null {
   }
 }
 
+/** The largest import file, in MB. The app's own export of a long-used calendar can be over 10 MB. */
+export const MAX_IMPORT_FILE_MB = 50
+
 /**
  * An import file's text: UTF-8, except lines that are not valid UTF-8, which are read as
  * Windows-1252 (older Outlook files). Judged line by line because merged files mix both.

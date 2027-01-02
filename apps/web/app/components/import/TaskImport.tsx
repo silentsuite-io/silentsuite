@@ -17,8 +17,8 @@ import FileDropZone from './FileDropZone'
 import ImportPreview from './ImportPreview'
 import { GuidedList, type Destination } from './GuidedList'
 import ImportListSelector from './ImportListSelector'
-import { readImportText } from './read-import-text'
-import { assignImportUids, copyTask } from './import-identity'
+import { MAX_IMPORT_FILE_MB, readImportText } from './read-import-text'
+import { assignImportUids, hasUid, copyTask } from './import-identity'
 import { useImportChoice } from './use-import-choice'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { taskToImportTask } from './import-mappers'
@@ -42,10 +42,6 @@ interface TaskImportProps {
 }
 
 const PLATFORM_INSTRUCTIONS = [
-  {
-    name: 'Apple Reminders',
-    steps: 'appleTasks',
-  },
   {
     name: 'Todoist',
     steps: 'todoist',
@@ -289,37 +285,42 @@ function ImportForm({ onImportComplete, heading, destination, google, source }: 
     setFileSelection(token)
     const current = () => token === selection.current && isCurrentAccountEpoch(epoch)
     try {
-      const allTasks: Task[] = []
-      const sources = new Map<string, string>()
+      const found: { item: Task; text: string }[] = []
+      const texts = new Set<string>()
+      const sources = new Map<string, Set<string>>()
       let separated = 0
       let incomplete = 0
       for (const file of files) {
         if (!current()) return
-        if (file.size > 10 * 1024 * 1024) {
-          setError(f('tooLarge', { size: 10 }))
+        if (file.size > MAX_IMPORT_FILE_MB * 1024 * 1024) {
+          setError(f('tooLarge', { size: MAX_IMPORT_FILE_MB }))
           return
         }
         const text = await readImportText(file)
+        if (!current()) return
+        // The same file picked twice, maybe under another name.
+        if (texts.has(text)) continue
+        texts.add(text)
         const entries = file.name.endsWith('.csv')
           ? parseTodoistCsv(text).map(({ todo, incomplete }) => ({ item: taskFromVTodo(todo), text: JSON.stringify(todo), separated: false, incomplete }))
           : tasksFromFile(text).map(({ task, text, separated, incomplete }) => ({ item: task, text, separated, incomplete }))
-        const assigned = await assignImportUids(entries)
-        if (!current()) return
-        // IDs are stable per file. A collision across files says nothing about what was saved.
-        for (const [index, task] of assigned.entries()) {
-          const key = itemKey(task)
-          const { text: source, separated: split, incomplete: lost } = entries[index]!
-          if (sources.has(key)) {
-            if (sources.get(key) === source) continue
-            setError(t('conflict'))
-            return
-          }
-          sources.set(key, source)
+        // Only a task with its own ID can be the same one in another file. Todoist's have none,
+        // so equal tasks of two projects are two tasks.
+        const fresh = entries.filter(({ item, text }) => !hasUid(item) || !sources.get(itemKey(item))?.has(text))
+        if (fresh.some(({ item }) => hasUid(item) && sources.has(itemKey(item)))) {
+          setError(t('conflict'))
+          return
+        }
+        for (const { item, text, separated: split, incomplete: lost } of fresh) {
           if (split) separated++
           if (lost) incomplete++
-          allTasks.push(task)
+          found.push({ item, text })
+        }
+        for (const { item, text } of fresh) if (hasUid(item)) {
+          sources.set(itemKey(item), (sources.get(itemKey(item)) ?? new Set()).add(text))
         }
       }
+      const allTasks = await assignImportUids(found)
       if (!current()) return
       if (allTasks.length === 0) {
         setError(t('empty'))
@@ -432,6 +433,10 @@ function ImportForm({ onImportComplete, heading, destination, google, source }: 
     if (uid) setSelectedListId(uid)
   }, [createCollection])
 
+  // sv-SE writes a time of day like the plain dates: 2027-01-12 09:30. Made once per render:
+  // one for each task of a large file takes seconds.
+  const dueTime = new Intl.DateTimeFormat('sv-SE', { dateStyle: 'short', timeStyle: 'short' })
+
   return (
     <div className="space-y-4">
       {heading && (
@@ -523,10 +528,9 @@ function ImportForm({ onImportComplete, heading, destination, google, source }: 
       {tasks.length > 0 && (
         <ImportPreview
           items={tasks.map(t => {
-            // sv-SE writes a time of day like the plain dates: 2027-01-12 09:30.
             const date = t.due_ical?.kind === 'date' || !t.due_date
               ? t.due_ical?.value.replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3')
-              : t.due_date.toLocaleString('sv-SE', { dateStyle: 'short', timeStyle: 'short' })
+              : dueTime.format(t.due_date)
             const due = date && (picker ? picker('due', { date }) : f('due', { date }))
             const done = t.completed && text('taskCompleted')
             return {

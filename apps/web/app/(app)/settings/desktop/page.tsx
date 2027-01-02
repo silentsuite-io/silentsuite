@@ -4,7 +4,7 @@ import { useTranslations } from 'next-intl'
 import { DesktopBrowserLink } from '@/app/components/desktop-browser-link'
 import { ExternalLink, ShieldCheck } from 'lucide-react'
 
-const RELEASES_URL = 'https://github.com/silentsuite-io/silentsuite/releases/latest'
+const DOWNLOAD_URL = 'https://silentsuite.io/download#bridge'
 const DOCS_URL = 'https://docs.silentsuite.io/user-guide/apps/dav-bridge'
 
 export default function DesktopSettingsPage() {
@@ -27,7 +27,7 @@ export default function DesktopSettingsPage() {
         </p>
         <div className="flex flex-col gap-2">
           <a
-            href={RELEASES_URL}
+            href={DOWNLOAD_URL}
             target="_blank"
             rel="noopener noreferrer"
             className="flex items-center justify-center gap-2 rounded-lg bg-[rgb(var(--primary-strong))] px-4 py-2.5 text-sm font-medium text-white hover:bg-[rgb(var(--primary-strong-hover))] transition-colors"

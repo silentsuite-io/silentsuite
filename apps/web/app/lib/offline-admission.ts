@@ -153,8 +153,9 @@ export async function verifyAndroidOfflineAccount(binding: string, email: string
   const sealed = await readReplicaName(ANDROID_REPLICA_ACCOUNT)
   if (!sealed) return null
   const bytes = await records(entry, current, fingerprint).open(ANDROID_REPLICA_ACCOUNT, sealed)
-  if (checkAndroidSession(new TextDecoder().decode(bytes), email) !== 'allowed' || !current()) return null
-  return { email, fingerprint, binding, current, sessionCurrent }
+  const confirmed = new TextDecoder().decode(bytes)
+  if (checkAndroidSession(confirmed, email) !== 'allowed' || !current()) return null
+  return { email: confirmed, fingerprint, binding, current, sessionCurrent }
 }
 
 // Checking the switch must never create a key, migrate names or contact the server.
@@ -248,6 +249,12 @@ export async function admitOfflineCopy(enable = false, verifyOnly = false) {
     const access = records(entry, current, accountFingerprint)
     // The refresh document shows nothing, so it neither moves nor publishes the private names.
     if (verifyOnly) return { ...access, disable: async () => false }
+    // The contact email can change while the copy stays; the next offline start compares it.
+    const email = useAuthStore.getState().user?.email
+    if (device.androidBinding && email && checkAndroidSession(email, androidBoundAccount()) === 'allowed') {
+      const sealed = await access.seal(ANDROID_REPLICA_ACCOUNT, new TextEncoder().encode(email))
+      await saveReplicaName(ANDROID_REPLICA_ACCOUNT, sealed, current)
+    }
     for (const name of NAME_STORE_KEYS) {
       if (!current()) return null
       localStorage.removeItem(name)

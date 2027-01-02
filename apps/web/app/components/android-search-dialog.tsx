@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom'
 import { useRouter } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
 import { X } from 'lucide-react'
+import { isContactGroup } from '@silentsuite/core'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
 import { useTimeFormat } from '@/app/hooks/use-time-format'
@@ -75,7 +76,7 @@ function useMatches(scope: Scope, available: Available, text: string) {
   }
   if (include('contacts')) {
     const ids = visible(addressBooks)
-    for (const contact of getFilteredContacts(contacts, query)) if (ids.has(contact.listId ?? 'default'))
+    for (const contact of getFilteredContacts(contacts, query)) if (ids.has(contact.listId ?? 'default') && !isContactGroup(contact))
       rows.push({ page: 'contacts', id: contact.id, title: contact.displayName })
   }
   if (include('notes')) {

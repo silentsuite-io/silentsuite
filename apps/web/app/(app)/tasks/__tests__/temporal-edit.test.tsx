@@ -168,6 +168,33 @@ describe('Mobile task editor keeps untouched dates (#295)', () => {
     expect(saved.due_date).toBeNull()
   })
 
+  it('names a start after the due date and saves once it is corrected', async () => {
+    const updateItem = acknowledgedAccount()
+    seedTask(['DTSTART;VALUE=DATE:20260530', 'DUE;VALUE=DATE:20260601'])
+    renderWithIntl(<TasksPage />)
+    const dialog = openEditor()
+    const save = within(dialog).getByRole('button', { name: 'Save' })
+    fireEvent.change(within(dialog).getByLabelText('Start date'), { target: { value: '2026-06-02' } })
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('The start is after the due date.')
+    expect(save).toBeDisabled()
+
+    fireEvent.change(within(dialog).getByLabelText('Start date'), { target: { value: '2026-06-01' } })
+    expect(within(dialog).queryByRole('alert')).toBeNull()
+    fireEvent.click(save)
+    await waitFor(() => expect(updateItem).toHaveBeenCalledTimes(1))
+  })
+
+  it('can still rename a task that already starts after its due date', async () => {
+    const updateItem = acknowledgedAccount()
+    seedTask(['DTSTART;VALUE=DATE:20260605', 'DUE;VALUE=DATE:20260601'])
+    renderWithIntl(<TasksPage />)
+    const dialog = openEditor()
+    expect(within(dialog).queryByRole('alert')).toBeNull()
+    fireEvent.change(within(dialog).getByPlaceholderText('Task title'), { target: { value: 'Renamed' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(updateItem).toHaveBeenCalledTimes(1))
+  })
+
   it('names the date-only due button and preserves it when editing a timed start', async () => {
     const due = 'DUE;VALUE=DATE:20260601'
     const original = seedTask([START_LINE, due])

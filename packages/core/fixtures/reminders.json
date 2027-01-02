@@ -19,12 +19,12 @@
   },
   "cases": [
     {
-      "name": "A moved override with its own alarm keeps the master trigger once",
+      "name": "A moved override with its own alarm rings at that one only",
       "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:M\r\nDTSTART:20260307T090000Z\r\nRRULE:FREQ=DAILY;COUNT=1\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT15M\r\nEND:VALARM\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:M\r\nRECURRENCE-ID:20260307T090000Z\r\nDTSTART:20260307T110000Z\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT1H\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR",
       "expected": [
         [
-          "M_1772874000000_-PT15M",
-          "2026-03-07T10:45:00Z"
+          "M_1772874000000_-PT1H",
+          "2026-03-07T10:00:00Z"
         ]
       ]
     },

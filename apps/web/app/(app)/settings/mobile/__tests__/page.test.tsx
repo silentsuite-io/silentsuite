@@ -6,6 +6,7 @@ import { screen } from '@testing-library/react'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { describe, expect, it, vi } from 'vitest'
 import MobileSettingsPage from '../page'
+import browserPaths from '@/app/lib/desktop-browser-paths.json'
 
 vi.mock('qrcode.react', () => ({
   QRCodeSVG: ({ value, size, className }: { value: string; size?: number; className?: string }) => (
@@ -53,6 +54,8 @@ describe('MobileSettingsPage Android download choices', () => {
       'href',
       'https://github.com/silentsuite-io/silentsuite/releases/latest',
     )
+    // The desktop app opens only listed addresses.
+    expect(browserPaths.downloadUrls).toContain(directApk.getAttribute('href'))
     expect(directApk).not.toHaveClass('min-h-28')
     expect(directApk.closest('[data-android-managed-channels]')).toBeNull()
 

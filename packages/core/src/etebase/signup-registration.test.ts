@@ -30,6 +30,7 @@ let codec: Codec;
 let signupBody: any;
 let loginChallengeStatus = 200;
 let requireFactor = false;
+let loseChangeAnswer = false;
 let challenge: Uint8Array;
 
 function respond(req: RecordedRequest): { status: number; body: Uint8Array } {
@@ -48,6 +49,7 @@ function respond(req: RecordedRequest): { status: number; body: Uint8Array } {
       if (loginChallengeStatus === 401) {
         return { status: 401, body: codec.msgpackEncode({ code: 'user_not_init', detail: 'User not properly init' }) };
       }
+      if (loginChallengeStatus !== 200) return { status: loginChallengeStatus, body: new Uint8Array() };
       return {
         status: 200,
         body: codec.msgpackEncode({ salt: signupBody.salt, challenge, version: 1 }),
@@ -57,7 +59,11 @@ function respond(req: RecordedRequest): { status: number; body: Uint8Array } {
       return { status: 200, body: codec.msgpackEncode({ token: 'synthetic-auth-token-2', user: user() }) };
     case '/api/v1/collection/':
       return { status: 201, body: new Uint8Array() };
-    case '/api/v1/authentication/change_password/':
+    case '/api/v1/authentication/change_password/': {
+      const change = codec.msgpackDecode(codec.msgpackDecode(req.body!).response);
+      Object.assign(signupBody, { loginPubkey: change.loginPubkey, encryptedContent: change.encryptedContent });
+      return { status: loseChangeAnswer ? 0 : 204, body: new Uint8Array() };
+    }
     case '/api/v1/authentication/logout/':
       return { status: 204, body: new Uint8Array() };
     case '/api/v1/authentication/dashboard_url/':
@@ -95,7 +101,7 @@ class FakeXMLHttpRequest {
     const result = respond(recorded);
     this.status = result.status;
     this.response = result.body.slice().buffer;
-    queueMicrotask(() => this.onload?.());
+    queueMicrotask(() => result.status === 0 ? this.onerror?.() : this.onload?.());
   }
 }
 
@@ -118,6 +124,7 @@ beforeEach(() => {
   signupBody = undefined;
   loginChallengeStatus = 200;
   requireFactor = false;
+  loseChangeAnswer = false;
   challenge = new Uint8Array(32);
 });
 
@@ -201,6 +208,25 @@ describe('signup-scoped registration token through the real SDK transport', () =
     }
     expect(requestsTo('/authentication/signup/')).toHaveLength(1);
     expectNoTokenAnywhereExceptSignupHeader();
+  }, 120_000);
+
+  it('recognises a password change whose answer was lost and keeps the live session usable', async () => {
+    const account = await core.signUp(SERVER_URL, 'synthetic@example.invalid', PASSWORD);
+    const token = account.authToken;
+    loseChangeAnswer = true;
+    await expect(core.changePassword(account, `${PASSWORD}-lost`)).rejects.toMatchObject({ name: 'NetworkError' });
+    await expect(core.confirmPasswordChange(account, `${PASSWORD}-lost`)).resolves.toBe(true);
+    expect(account.authToken).toBe(token);
+    // Only the extra sign-in is ended, and the next change signs with the new password's key.
+    expect(requestsTo('/logout/').map((r) => r.headers.authorization)).toEqual(['Token synthetic-auth-token-2']);
+    loseChangeAnswer = false;
+    await core.changePassword(account, `${PASSWORD}-again`);
+    await expect(core.logIn(SERVER_URL, 'synthetic@example.invalid', `${PASSWORD}-again`)).resolves.toBeTruthy();
+
+    requireFactor = true;
+    await expect(core.confirmPasswordChange(account, `${PASSWORD}-again`)).resolves.toBe(true);
+    loginChallengeStatus = 500;
+    await expect(core.confirmPasswordChange(account, `${PASSWORD}-again`)).resolves.toBe(false);
   }, 120_000);
 
   it('keeps existing signup calls without the option unchanged', async () => {

@@ -1,4 +1,4 @@
-import { expandEventRecurrence, occurrenceEnd, fromVEvent, parseICalDateValue } from './calendar-event.js'
+import { expandEventRecurrence, isRepeating, occurrenceEnd, fromVEvent, parseICalDateValue } from './calendar-event.js'
 import { topLevelProperty } from '../utils/ical-parser.js'
 import type { CalendarEvent } from './calendar-event.js'
 import type { DateRange } from './types.js'
@@ -35,7 +35,7 @@ export interface DisplayEventExpansion {
  * Null when it does not apply or cannot be read, so the series' own occurrence stays.
  */
 function readOverride(event: CalendarEvent, block: string[]): { instance: Date; changed: CalendarEvent | null } | null {
-  if (!event.recurrenceRule || topLevelProperty(block, 'UID')?.value !== event.uid) return null
+  if (!isRepeating(event) || topLevelProperty(block, 'UID')?.value !== event.uid) return null
   const rid = topLevelProperty(block, 'RECURRENCE-ID')
   if (!rid) return null
   const instance = parseICalDateValue(rid.value, rid.params.TZID ?? event.timezone).date
@@ -49,11 +49,15 @@ function readOverride(event: CalendarEvent, block: string[]): { instance: Date; 
       instance,
       changed: {
         ...changed, recurrenceRule: null, overrides: undefined, calendarId: event.calendarId,
+        unknownProperties: changed.unknownProperties?.filter((line) => !/^RDATE[;:]/i.test(line)),
         title: topLevelProperty(block, 'SUMMARY') ? changed.title : event.title,
         description: descriptionSource.description,
         descriptionLine: descriptionSource.descriptionLine,
         location: topLevelProperty(block, 'LOCATION') ? changed.location : event.location,
         categories: topLevelProperty(block, 'CATEGORIES') ? changed.categories : event.categories,
+        // A full copy of the date (it has its own title) without a reminder has none. One that
+        // stores little more than another time rings like the series.
+        alarms: changed.alarms.length || topLevelProperty(block, 'SUMMARY') ? changed.alarms : event.alarms,
         // Without its own end an override keeps the series' length, except a date-only one in a
         // timed series, which lasts its day (RFC 5545 §3.6.1).
         endDate: topLevelProperty(block, 'DTEND') || topLevelProperty(block, 'DURATION')
@@ -72,7 +76,7 @@ function readOverride(event: CalendarEvent, block: string[]): { instance: Date; 
 /**
  * The occurrence of `master` at `instance` as a same-UID override moved or changed it: the series
  * with the override's start, end, time form (all-day, zone or floating), title, description,
- * location and labels, as the grid shows it. Undefined when no readable override replaces that
+ * location, labels and reminders, as the grid shows it. Undefined when no readable override replaces that
  * occurrence.
  */
 export function overriddenOccurrence(master: CalendarEvent, instance: Date): CalendarEvent | undefined {
@@ -90,6 +94,7 @@ export function overriddenOccurrence(master: CalendarEvent, instance: Date): Cal
       descriptionLine: changed.descriptionLine,
       location: changed.location,
       categories: changed.categories,
+      alarms: changed.alarms,
     }
     // The override's own DTSTART form wins: a moved occurrence can be timed in an all-day series.
     if (changed.timezone) occurrence.timezone = changed.timezone
@@ -101,6 +106,16 @@ export function overriddenOccurrence(master: CalendarEvent, instance: Date): Cal
     return occurrence
   }
   return undefined
+}
+
+/** The changed dates of a series by the instant of the occurrence each one replaces. */
+export function changedOccurrences(event: CalendarEvent): Map<number, CalendarEvent> {
+  const result = new Map<number, CalendarEvent>()
+  for (const block of event.overrides ?? []) {
+    const override = readOverride(event, block)
+    if (override?.changed) result.set(override.instance.getTime(), override.changed)
+  }
+  return result
 }
 
 /** A cancelled occurrence stored on its own (RECURRENCE-ID, no RRULE): it hides a slot and shows nothing itself. */
@@ -140,7 +155,7 @@ function expandEvents(
         isRecurring: true, instanceDate: override.instance,
       })))
     }
-    if (!event.recurrenceRule) {
+    if (!isRepeating(event)) {
       const overlaps = gridSemantics
         // A zero-length event at the range start has no length inside the range but still shows.
         ? (event.endDate > range.start || event.startDate >= range.start) && event.startDate < range.end
