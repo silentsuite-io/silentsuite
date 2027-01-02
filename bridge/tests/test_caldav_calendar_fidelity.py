@@ -1,8 +1,8 @@
 """A calendar item keeps its field values when it is served over CalDAV and saved back.
 
-The calendar side of ``test_carddav_vcard_fidelity``: vobject cut every property it
-has no rule for at the first unescaped comma. The checks compare unfolded text, because
-parsing it with vobject again would hide exactly that loss.
+The calendar side of ``test_carddav_vcard_fidelity``: vobject cut text properties and
+every property it has no rule for at the first unescaped comma. The checks compare
+unfolded text, because parsing it with vobject again would hide exactly that loss.
 """
 import re
 
@@ -57,6 +57,19 @@ KNOWN = [
     "EXDATE:20260102T100000Z,20260103T100000Z",
 ]
 
+# Text not escaped the way the standard asks, and how it is written back: whole.
+UNESCAPED_TEXT = [
+    pytest.param("SUMMARY:Delta, Echo Foxtrot", "SUMMARY:Delta\\, Echo Foxtrot", id="title"),
+    pytest.param("DESCRIPTION:One, two; three\\nfour, five", "DESCRIPTION:One\\, two\\; three\\nfour\\, five",
+                 id="description"),
+    pytest.param("LOCATION:Street 1, Town", "LOCATION:Street 1\\, Town", id="place"),
+    pytest.param("SUMMARY;LANGUAGE=en:a\\, b, c", "SUMMARY;LANGUAGE=en:a\\, b\\, c", id="both-spellings"),
+    pytest.param("SUMMARY:,", "SUMMARY:\\,", id="only-a-comma"),
+    pytest.param("SUMMARY:C:\\", "SUMMARY:C:\\\\", id="ends-in-backslash"),
+    pytest.param("DESCRIPTION;ENCODING=BASE64:QUJD", "DESCRIPTION;ENCODING=BASE64:QUJD", id="base64-label"),
+    pytest.param("RELATED-TO:parent,1", "RELATED-TO:parent\\,1", id="parent"),
+]
+
 
 def _calendar(*lines, component="VEVENT", root=()):
     return "\r\n".join([
@@ -70,8 +83,7 @@ def _round_trip(text):
     return re.sub(r"\r\n ", "", vobject.readOne(text).serialize()).split("\r\n")
 
 
-@pytest.mark.parametrize("line", PASSED_THROUGH)
-def test_line_is_served_as_stored_and_survives_an_unrelated_edit(tmp_path, monkeypatch, line):
+def _bridge_with_event(tmp_path, monkeypatch, line):
     app, database, user, remote, _direct = _bridge(tmp_path, monkeypatch)
     monkeypatch.setattr(config, "E2EE_LOCK_PREFIX", False)
     collection = _remote_collection("col-1")
@@ -83,6 +95,12 @@ def test_line_is_served_as_stored_and_survives_an_unrelated_edit(tmp_path, monke
     remote.queue_collection_page(collection, stoken="list-1")
     remote.queue_item_page(item, stoken="items-1")
     _service(database, user, remote).sync()
+    return app, item
+
+
+@pytest.mark.parametrize("line", PASSED_THROUGH)
+def test_line_is_served_as_stored_and_survives_an_unrelated_edit(tmp_path, monkeypatch, line):
+    app, item = _bridge_with_event(tmp_path, monkeypatch, line)
 
     status, served = _call(app, "GET", EVENT)
     assert status.startswith("200")
@@ -93,6 +111,34 @@ def test_line_is_served_as_stored_and_survives_an_unrelated_edit(tmp_path, monke
     stored = item.content.decode()
     assert _lines(stored, "PRIORITY") == ["PRIORITY:1"]
     assert _lines(stored, _name(line)) == [line]
+
+
+@pytest.mark.parametrize("line, whole", UNESCAPED_TEXT)
+def test_unescaped_text_is_served_and_saved_whole(tmp_path, monkeypatch, line, whole):
+    app, item = _bridge_with_event(tmp_path, monkeypatch, line)
+
+    status, served = _call(app, "GET", EVENT)
+    assert status.startswith("200")
+    assert _lines(served, _name(line)) == [whole]
+
+    # An app that does not escape saves the same text, and nothing is lost on the way in.
+    edited = served.replace("BEGIN:VEVENT\r\n", "BEGIN:VEVENT\r\nPRIORITY:1\r\n").replace(whole, line)
+    assert _put(app, f"/{USERNAME}/{COLLECTION_UID}/{EVENT}", edited).startswith("2")
+    stored = item.content.decode()
+    assert _lines(stored, "PRIORITY") == ["PRIORITY:1"]
+    assert _lines(stored, _name(line)) == [whole]
+
+
+@pytest.mark.parametrize("component", ["VEVENT", "VTODO", "VJOURNAL"])
+@pytest.mark.parametrize("line, whole", UNESCAPED_TEXT)
+def test_every_item_type_keeps_unescaped_text(component, line, whole):
+    assert whole in _round_trip(_calendar(line, component=component))
+
+
+def test_an_identity_with_a_comma_stays_whole():
+    text = _calendar().replace("UID:event", "UID:event,1")
+    assert "UID:event\\,1" in _round_trip(text)
+    assert vobject.readOne(text).vevent.uid.value == vobject.readOne(text.replace(",1", "\\,1")).vevent.uid.value
 
 
 @pytest.mark.parametrize("component", ["VEVENT", "VTODO", "VJOURNAL"])

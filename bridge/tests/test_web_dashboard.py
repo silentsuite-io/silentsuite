@@ -1660,6 +1660,36 @@ global.window = {SILENTSUITE_DASHBOARD_CSRF: 'csrf-test'};
 
 
 @pytest.mark.skipif(NODE is None, reason="node is required to execute dashboard JavaScript")
+def test_dashboard_hides_its_old_account_state_while_it_shows_a_new_dav_password(tmp_path, monkeypatch):
+    """The page was rendered before the sign-in, so it still says that no account exists."""
+    _reset_status()
+    monkeypatch.setattr(config, "CREDS_FILE", str(tmp_path / "creds.json"))
+    html = _render_dashboard()
+    status, accounts = html.split('<div id="bridgeStatus">', 1)[1].split('<div id="accountList">', 1)
+    assert '<span class="status-text">Disconnected</span>' in status
+    assert accounts.startswith('<div class="log-empty">No accounts configured yet.')
+    assert "It is shown only once." in html.split('id="davPasswordResult"', 1)[1].split("</p>", 1)[0]
+    harness = r"""
+const assert = require('node:assert/strict');
+const element = () => ({hidden: false, textContent: '', classList: {add: () => {}}, scrollIntoView: () => {}});
+const elements = {bridgeStatus: element(), accountList: element(), dashboardLoginPanel: element(),
+    davPasswordResult: element(), davPassword: element()};
+elements.davPasswordResult.hidden = true;
+global.document = {getElementById: (id) => elements[id]};
+showDavPassword('synthetic');
+assert.equal(elements.davPassword.textContent, 'synthetic');
+assert.equal(elements.davPasswordResult.hidden, false);
+assert.equal(elements.bridgeStatus.hidden, true);
+assert.equal(elements.accountList.hidden, true);
+"""
+    result = subprocess.run(
+        [NODE, "-e", _extract_js_function(html, "showDavPassword") + harness],
+        capture_output=True, text=True, timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.skipif(NODE is None, reason="node is required to execute dashboard JavaScript")
 def test_open_dashboard_reloads_after_sync_attempt_with_refused_session(
     tmp_path, monkeypatch
 ):
