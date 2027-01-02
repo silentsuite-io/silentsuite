@@ -475,6 +475,8 @@ impl NotesPage {
             self.notebook.append(&name);
         }
         self.notebook.set_visible(book.is_some());
+        // Filled before its page is shown, it kept the width it had without a name.
+        self.notebook.queue_resize();
     }
 
     fn say_state(&self, state: &str) {
