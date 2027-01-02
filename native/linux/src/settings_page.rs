@@ -200,7 +200,11 @@ impl SettingsPage {
         this.root.connect_map(glib::clone!(
             #[weak]
             this,
-            move |_| this.draw()
+            move |_| {
+                this.draw();
+                let model = this.model.clone();
+                glib::spawn_future_local(async move { model.refresh_settings().await });
+            }
         ));
         this.send.connect_clicked(glib::clone!(
             #[weak]
@@ -442,16 +446,20 @@ impl SettingsPage {
         self.send.set_label("Syncing preferences…");
         self.answer.set_visible(false);
         let result: Result<ListStatus, CoreError> = self.model.client.send_settings().await;
+        // With nothing to send the core did not ask the server.
+        let is_read = matches!(result, Ok(ListStatus::Done)) && self.model.refresh_settings().await;
         self.send.set_label("Sync account preferences");
         self.send.set_sensitive(true);
         if has_focus {
             self.send.grab_focus();
         }
         let answer = match result {
-            Ok(ListStatus::Done) => "Preferences synced.",
-            _ => "Could not sync preferences. Check your connection and try again.",
+            Ok(ListStatus::Done) if is_read => "Preferences synced.".to_owned(),
+            Ok(ListStatus::Refused) => "The server refused these changes.".to_owned(),
+            Err(error @ (CoreError::ReadOnly | CoreError::SessionEnded)) => message(&error),
+            _ => "Could not sync preferences. Check your connection and try again.".to_owned(),
         };
-        self.answer_text.set_label(answer);
+        self.answer_text.set_label(&answer);
         self.answer.set_visible(true);
     }
 }

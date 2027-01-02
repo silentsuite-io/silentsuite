@@ -33,6 +33,7 @@ const LISTS = {
   tasks: ['etebase.vtodo', 'Fixture tasks'],
   contacts: ['etebase.vcard', 'Fixture contacts'],
   notes: ['etebase.md.note', 'Fixture notes'],
+  preferences: ['silentsuite.preferences', 'Preferences'],
 }
 const words = process.argv.slice(2)
 const [type, listName] = words[0] in LISTS ? LISTS[words.shift()] : [CALENDAR, 'Fixture calendar']

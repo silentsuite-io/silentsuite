@@ -13,7 +13,7 @@ use silentsuite_core::{
     NoteDraft, NoteEntry, SaveResult, SessionState,
 };
 
-use crate::dates::{civil, text, time_text, today};
+use crate::dates::{civil, shown_zone, text, time_text, today};
 use crate::event::title_label;
 use crate::look::{fill, icon};
 use crate::model::{message, refusal};
@@ -1137,7 +1137,9 @@ fn one_line(text: &str) -> String {
 }
 
 fn edited_text(edited_ms: i64) -> String {
-    let Ok(edited) = glib::DateTime::from_unix_local(edited_ms.div_euclid(1000)) else {
+    let edited = glib::DateTime::from_unix_utc(edited_ms.div_euclid(1000));
+    let zone = glib::TimeZone::new(Some(&shown_zone()));
+    let Ok(edited) = edited.and_then(|edited| edited.to_timezone(&zone)) else {
         return String::new();
     };
     let (date, today) = (civil(&edited), today());

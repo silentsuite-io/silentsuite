@@ -1498,7 +1498,10 @@ impl MainWindow {
             Area::Tasks => TaskEditor::open(client, self.lists(area), target, &self.window),
             Area::Contacts => ContactEditor::open(client, self.lists(area), target, &self.window),
             // Nothing in the other areas has an editor yet.
-            _ => Editor::open(client, self.model.calendars(), target, &self.window),
+            _ => {
+                let reminder = self.model.default_reminder();
+                Editor::open(client, self.model.calendars(), reminder, target, &self.window)
+            }
         };
         // What was saved was drawn anew behind the dialog, so the focus has no place to go back to.
         editor.dialog.connect_closed(glib::clone!(

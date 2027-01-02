@@ -52,6 +52,7 @@ impl Editor {
     pub fn open(
         client: Arc<CoreClient>,
         calendars: Vec<Calendar>,
+        default_reminder: Option<i32>,
         target: Target,
         window: &adw::ApplicationWindow,
     ) -> Rc<Frame> {
@@ -71,10 +72,12 @@ impl Editor {
         editor.present(window);
         match target {
             Target::NewEvent(span) => {
-                editor.fill(EventForm::new(editor.writable(""), span));
+                let mut form = EventForm::new(editor.writable(""), span);
+                if let Some(minutes) = default_reminder {
+                    form.set_default_reminder(minutes);
+                }
+                editor.fill(form);
                 editor.fields.title.grab_focus();
-                let this = editor.clone();
-                glib::spawn_future_local(async move { this.add_default_reminder().await });
             }
             Target::Kept(change, problem) => {
                 let this = editor.clone();
@@ -92,28 +95,6 @@ impl Editor {
             _ => {}
         }
         editor.frame.clone()
-    }
-
-    /// The one the user chose for new events, on any device.
-    async fn add_default_reminder(&self) {
-        let settings = self.frame.client.settings().await;
-        let minutes = settings
-            .ok()
-            .and_then(|now| now.default_reminder.parse::<i32>().ok());
-        let Some(minutes) = minutes.filter(|minutes| (0..=525_600).contains(minutes)) else {
-            return;
-        };
-        let form = {
-            let mut form = self.form.borrow_mut();
-            let form = form.as_mut().filter(|form| form.reminders().is_empty());
-            let Some(form) = form else { return };
-            form.set_default_reminder(minutes);
-            form.clone()
-        };
-        if let Some(filled) = self.filled.borrow_mut().as_mut() {
-            filled.reminders = form.draft().reminders;
-        }
-        self.show(Some(&form), &form);
     }
 
     /// The calendar with that ID if it can be changed, otherwise the first one that can.

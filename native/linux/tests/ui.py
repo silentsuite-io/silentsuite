@@ -1228,6 +1228,8 @@ class Line:
 
     def __init__(self):
         self.is_cut = False
+        # Everything waits then, and arrives later.
+        self.is_held = False
         self.listener = socket.create_server(('127.0.0.1', 0))
         self.address = f'http://127.0.0.1:{self.listener.getsockname()[1]}'
         threading.Thread(target=self.listen, daemon=True).start()
@@ -1261,6 +1263,8 @@ class Line:
     def carry(self, source, target):
         with contextlib.suppress(OSError):
             while part := source.recv(65536):
+                while self.is_held:
+                    time.sleep(0.05)
                 if not self.is_cut:
                     target.sendall(part)
         with contextlib.suppress(OSError):
@@ -2433,6 +2437,79 @@ class RealTests(AppTestCase):
         self.editor_closes()
         self.wait(lambda: 'VALARM' not in stored()[0], 'the reminder is still there', 30)
         self.assertIn('CATEGORIES:Music', stored()[0])
+
+    @unittest.skipUnless('SS_FIXTURE_SERVER' in os.environ, 'run.mjs starts the server')
+    def test_default_reminder_without_an_answer(self):
+        """A new event has the reminder at once, also while the server is silent."""
+        password = self.new_account('linux-default-reminder@example.test')
+        self.addCleanup(KEYRING.forget_the_session)
+        line = Line()
+        self.addCleanup(line.close)
+        self.launch(HTTPS_PROXY=line.address)
+        self.sign_in(password)
+        self.see('First,', timeout=30)
+        self.press('Settings')
+        self.focus(lambda: self.controls('Calendar')[-1:], 'the settings of the calendar')
+        key('space')
+        self.choose('Default reminder for new events,', -2)
+        key('alt+1')
+        self.see('First,')
+
+        line.is_held = True
+        self.addCleanup(setattr, line, 'is_held', False)
+        self.create('Concert')
+        self.press('Save')
+        time.sleep(2)
+        line.is_held = False
+        self.editor_closes()
+
+        def stored():
+            events = json.loads(self.other_client('show'))
+            return [event['content'] for event in events if 'SUMMARY:Concert' in event['content']]
+        [concert] = self.wait(stored, 'the event is not on the server', 60)
+        self.assertRegex(concert, 'TRIGGER:-PT(1H|60M)')
+
+    @unittest.skipUnless('SS_FIXTURE_SERVER' in os.environ, 'run.mjs starts the server')
+    def test_preferences_from_another_device(self):
+        password = self.new_account('linux-preferences@example.test')
+        self.addCleanup(KEYRING.forget_the_session)
+        self.other_client('preferences', 'make')
+
+        def choose_elsewhere(clock):
+            now = int(time.time() * 1000)
+            self.other_client('preferences', 'add', text=json.dumps({
+                'schemaVersion': 1, 'updatedAt': now,
+                'fields': {'timeFormat': {'value': clock, 'updatedAt': now}}}))
+
+        def is_shown(name):
+            return any(has(node, Atspi.StateType.PRESSED) for node in self.controls(name))
+        line = Line()
+        self.addCleanup(line.close)
+        self.launch(HTTPS_PROXY=line.address)
+        self.sign_in(password)
+        self.see('First,', timeout=30)
+        self.press('Settings')
+        self.press('Language and time')
+        self.wait(lambda: is_shown('24-hour'), 'the clock of the system is not shown')
+
+        # There is nothing to send, and it asks the server all the same.
+        choose_elsewhere('12h')
+        self.press('Sync account preferences')
+        self.see('Preferences synced.', timeout=30)
+        self.assertTrue(is_shown('12-hour'))
+        key('alt+1')
+        self.see('First,')
+        choose_elsewhere('24h')
+        self.press('Settings')
+        self.wait(lambda: is_shown('24-hour'), 'opening the settings does not read them', 30)
+
+        # It starts without a connection, and nobody opens the settings afterwards.
+        line.is_cut = True
+        self.start_again()
+        self.wait(lambda: self.nodes('Sync status: offline'), 'it is not offline', 90)
+        choose_elsewhere('12h')
+        line.is_cut = False
+        self.see('First, 10:00 AM', timeout=90)
 
     @unittest.skipUnless('SS_FIXTURE_SERVER' in os.environ, 'run.mjs starts the server')
     def test_first_notebook(self):

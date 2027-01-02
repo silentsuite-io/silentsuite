@@ -168,6 +168,10 @@ impl EventReminders {
         while let Some(line) = self.lines.first_child() {
             self.lines.remove(&line);
         }
+        // The new fields show the last number that could be read.
+        for row in &mut *self.rows.borrow_mut() {
+            row.is_wrong = false;
+        }
         let rows = self.rows.borrow();
         for (index, row) in rows.iter().enumerate() {
             self.lines.append(&self.line(index, row));

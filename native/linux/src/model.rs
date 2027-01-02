@@ -11,7 +11,7 @@ use gtk::glib;
 use silentsuite_core::{
     Calendar, ChangeListener, CivilDate, ContactEntry, CoreChange, CoreClient, CoreError,
     DayEvents, ItemList, KeptSettings, NoteEntry, OfflineCopy, RefusalReason, SessionState,
-    SyncStatus, TaskEntry, WaitingChange,
+    SyncPhase, SyncStatus, TaskEntry, WaitingChange,
 };
 
 use crate::dates::{follow, shown_zone, today};
@@ -58,6 +58,8 @@ pub struct Model {
     contact_search: RefCell<String>,
     note_search: RefCell<String>,
     settings: RefCell<Option<KeptSettings>>,
+    /// The server was asked for them and answered.
+    settings_read: Cell<bool>,
     latest_tasks: Cell<u32>,
     latest_contacts: Cell<u32>,
     latest_notes: Cell<u32>,
@@ -90,6 +92,7 @@ impl Model {
             contact_search: RefCell::default(),
             note_search: RefCell::default(),
             settings: RefCell::default(),
+            settings_read: Cell::default(),
             latest_tasks: Cell::default(),
             latest_contacts: Cell::default(),
             latest_notes: Cell::default(),
@@ -184,6 +187,14 @@ impl Model {
         self.settings.borrow().clone()
     }
 
+    /// What a new event gets, in minutes before it. Known without asking the server, because the
+    /// user can save the event before an answer comes.
+    pub fn default_reminder(&self) -> Option<i32> {
+        let settings = self.settings.borrow();
+        let minutes: Option<i32> = settings.as_ref()?.settings.default_reminder.parse().ok();
+        minutes.filter(|minutes| (0..=525_600).contains(minutes))
+    }
+
     /// Reads for the first time and then whenever the core says so. `watcher` is called when
     /// something is different.
     pub fn listen(self: &Rc<Self>, watcher: impl Fn(Changed) + 'static) {
@@ -197,7 +208,10 @@ impl Model {
                 match change {
                     CoreChange::Session => model.read_session().await,
                     CoreChange::Calendars | CoreChange::Events => model.read_calendar(false).await,
-                    CoreChange::Sync => model.read_sync().await,
+                    CoreChange::Sync => {
+                        model.read_sync().await;
+                        model.catch_up_settings().await;
+                    }
                     CoreChange::Tasks => model.read_tasks().await,
                     CoreChange::Contacts => model.read_contacts().await,
                     CoreChange::Reminders => model.tell(Changed::Reminders),
@@ -228,10 +242,27 @@ impl Model {
         self.read_tasks().await;
         self.read_contacts().await;
         self.read_notes().await;
-        // Another device may have changed them. This asks the server, so nothing waits for it.
+        // Last, because this asks the server.
+        self.refresh_settings().await;
+    }
+
+    /// Another device may have changed them. Says whether the server answered.
+    pub async fn refresh_settings(&self) -> bool {
         let is_signed_in = matches!(self.session(), Some(SessionState::SignedIn { .. }));
-        if is_signed_in && self.client.settings().await.is_ok() {
+        let is_read = is_signed_in && self.client.settings().await.is_ok_and(|now| now.loaded);
+        self.settings_read.set(is_read);
+        if is_signed_in {
             self.keep_settings().await;
+        }
+        is_read
+    }
+
+    /// The app may have started without a connection.
+    async fn catch_up_settings(&self) {
+        let Some(sync) = self.sync() else { return };
+        let is_synced = sync.phase == SyncPhase::Idle && sync.last_synced.is_some();
+        if is_synced && !self.settings_read.get() {
+            self.refresh_settings().await;
         }
     }
 

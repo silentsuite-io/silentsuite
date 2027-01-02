@@ -82,7 +82,8 @@ impl EventLabels {
     }
 
     pub fn show(self: &Rc<Self>, labels: &[String], can_write: bool) {
-        if self.all() != labels || self.can_write.replace(can_write) != can_write {
+        let could_write = self.can_write.replace(can_write);
+        if self.all() != labels || could_write != can_write {
             self.fill(labels.to_vec());
         }
     }
