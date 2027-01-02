@@ -449,6 +449,21 @@ class AppTestCase(unittest.TestCase):
         self.press(name)
         self.wait(lambda: self.is_checked(name) == is_on, f'“{name}” does not change')
 
+    def keep_an_offline_copy(self):
+        name = 'Keep an offline copy on this device'
+        key('ctrl+comma')
+        self.wait(lambda: self.controls(name), 'no switch for the offline copy')
+        self.assertFalse(self.is_checked(name))
+        self.set_switch(name, True)
+        key('Escape')
+        self.see_no(name)
+        # It is read again, so this says that it was stored.
+        key('ctrl+comma')
+        self.wait(lambda: self.controls(name) and self.is_checked(name), 'the offline copy is not kept')
+        self.screenshot('offline-copy')
+        key('Escape')
+        self.see_no(name)
+
     def turn_reminders_on(self):
         self.open_preferences()
         self.set_switch('Reminders', True)
@@ -516,7 +531,7 @@ class DemoTests(AppTestCase):
         self.see('Hide Familie')
         self.press('Settings')
         self.see('Not available yet')
-        self.press('Reminders')
+        self.press('Preferences')
         self.see('Start at Login')
         key('Escape')
         self.see_no('Start at Login')
@@ -1948,6 +1963,7 @@ class RealTests(AppTestCase):
         self.screenshot('server-contacts')
         self.check_items(['Water the garden', 'Buy soil'], ['Augusta Lovelace', 'Emmy Noether'])
 
+        self.keep_an_offline_copy()
         # Nothing listens there, so no request gets through.
         self.environment['HTTPS_PROXY'] = 'http://127.0.0.1:9'
         self.start_again()
@@ -2020,6 +2036,7 @@ class RealTests(AppTestCase):
         self.sign_in(password)
         self.see('First,', timeout=30)
 
+        self.keep_an_offline_copy()
         # Nothing listens there, so no request gets through.
         self.environment['HTTPS_PROXY'] = 'http://127.0.0.1:9'
         self.start_again()

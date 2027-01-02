@@ -188,7 +188,7 @@ impl Model {
         self.read_contacts().await;
     }
 
-    async fn read_sync(&self) {
+    pub async fn read_sync(&self) {
         let sync = self.client.sync_status().await.ok();
         let waiting = self.client.waiting_changes().await.unwrap_or_default();
         self.sync.replace(sync);
