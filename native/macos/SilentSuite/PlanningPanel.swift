@@ -47,7 +47,7 @@ struct PlanningPanel: View {
                         .padding(8).foregroundStyle(Look.muted).contentShape(.rect).focusMark()
                     }
                     .buttonStyle(Bare())
-                    .help("Show tasks")
+                    .hint("Show tasks")
                     .accessibilityLabel("Show tasks sidebar")
                     .accessibilityIdentifier("planning-open")
                     .focused($focus, equals: .open)
@@ -93,12 +93,11 @@ struct PlanningPanel: View {
                 HStack {
                     Text("Tasks").line(.sm, .semibold).accessibilityAddTraits(.isHeader)
                     Spacer()
-                    IconButton(icon: .panelRightClose, name: "Hide tasks sidebar", kind: .quiet, box: 24) {
+                    IconButton(icon: .panelRightClose, name: "Hide tasks sidebar", kind: .quiet, box: 24, hint: "Hide tasks") {
                         cancel()
                         plan.open = false
                         focus = .open
                     }
-                    .help("Hide tasks")
                     .accessibilityIdentifier("planning-close")
                     .focused($focus, equals: .close)
                 }

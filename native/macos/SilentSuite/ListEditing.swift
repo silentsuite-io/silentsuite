@@ -258,6 +258,7 @@ struct NewListForm: View {
         .buttonStyle(Bare())
         .focusMark()
         .accessibilityLabel(Text(color.name))
+        .hint(color.name)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 

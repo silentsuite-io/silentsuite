@@ -163,6 +163,7 @@ struct InviteSheet: View {
                 Button(action: close) { Icon(.x, 18).frame(width: 26, height: 26).focusMark() }
                     .buttonStyle(Bare())
                     .accessibilityLabel(Text(language.text("sharing.close")))
+                    .hint(language.text("sharing.close"))
                     .accessibilityIdentifier("invite-close")
             }
             .padding(.horizontal, 16).frame(height: 56)

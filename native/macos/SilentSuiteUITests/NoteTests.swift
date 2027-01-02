@@ -275,7 +275,7 @@ final class NoteTests: AppTestCase {
         let plan = noteRow("Planning", in: app)
         XCTAssertTrue(plan.waitForExistence(timeout: 5))
         for name in ["Alpha", "Beta"] {
-            app.buttons["Add notebook"].click()
+            app.buttons["New notebook"].click()
             let field = app.textFields["list-name"]
             XCTAssertTrue(field.waitForExistence(timeout: 5))
             field.typeText(name)
@@ -324,7 +324,7 @@ final class NoteTests: AppTestCase {
         app.buttons["Notes"].click()
         let plan = noteRow("Planning", in: app)
         XCTAssertTrue(plan.waitForExistence(timeout: 5))
-        app.buttons["Add notebook"].click()
+        app.buttons["New notebook"].click()
         let name = app.textFields["list-name"]
         XCTAssertTrue(name.waitForExistence(timeout: 5))
         name.typeText("Scratch")

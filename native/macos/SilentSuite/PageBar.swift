@@ -16,7 +16,7 @@ struct PageBar: View {
             Icon(.lock, 16, label: "End-to-end encrypted")
                 .foregroundStyle(Look.Shade.success500)
                 .padding(.leading, 4)
-                .help("End-to-end encrypted")
+                .hint("End-to-end encrypted")
             Spacer(minLength: 8)
             SyncState(model: model, hasWords: width >= 768)
             MenuButton(name: "Theme options", width: 144) {
@@ -28,6 +28,7 @@ struct PageBar: View {
             } label: { Icon(.sunMoon, 16, label: "Toggle theme").frame(width: 32, height: 32) }
                 .buttonStyle(IconFace(kind: .bar))
                 .accessibilityLabel("Toggle theme")
+                .hint("Toggle theme")
             account
         }
         .padding(.horizontal, Look.Layout.headerPaddingX)
@@ -60,6 +61,7 @@ struct PageBar: View {
         }
         .buttonStyle(IconFace(kind: .bar))
         .accessibilityLabel("User menu")
+        .hint("User menu")
     }
 }
 
@@ -68,7 +70,6 @@ private struct SyncState: View {
     let model: AppModel
     let hasWords: Bool
     @Environment(Layers.self) private var layers
-    @State private var frame = CGRect.zero
 
     var body: some View {
         let phase = model.sync?.phase
@@ -115,10 +116,7 @@ private struct SyncState: View {
             .opacity(phase == .syncing || phase == .offline ? 0.4 : 1)
             .accessibilityLabel("Sync now")
             .accessibilityValue(Self.text(model.sync))
-        }
-        .place($frame)
-        .onHover { isOver in
-            layers.hint = isOver ? Layers.Hint(side: .below, text: { Self.text(model.sync) }, frame: frame) : nil
+            .hint { String(localized: "Sync now") + "\n" + Self.text(model.sync) }
         }
     }
 

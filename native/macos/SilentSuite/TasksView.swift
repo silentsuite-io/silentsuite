@@ -398,6 +398,7 @@ struct TasksView: View {
         return HStack(spacing: 12) {
             Toggle(title, isOn: Binding(get: { task.progress == .completed }, set: { setDone(task, $0) }))
                 .toggleStyle(TaskCheck())
+                .hint(task.progress == .completed ? "Mark incomplete" : "Mark complete")
                 .disabled(!editable(task))
                 // Space and Return do this for the selected row. From a row macOS 27 does not let the Tab key go on.
                 .skippedByTab(!opened)

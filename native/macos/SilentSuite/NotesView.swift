@@ -38,7 +38,6 @@ struct NotesView: View {
                     IconButton(icon: .folder, name: "Manage notebooks", kind: .quiet, size: 20, box: 40) {
                         state.toggleSidebar(model.settings)
                     }
-                    .help("Manage notebooks")
                     .onKeyPress(.return) {
                         state.toggleSidebar(model.settings)
                         return .handled
@@ -299,7 +298,6 @@ private struct NoteBrowser: View {
                     state.searchRequests += 1
                 }
             }
-            .help("Show all notebooks")
         }
         .foregroundStyle(Look.primaryText)
         .padding(4).padding(.leading, 8)

@@ -32,7 +32,7 @@ struct LabelChip: View {
                     .accessibilityLabel("Change color for \(label)")
                     .accessibilityIdentifier("Change color for \(label)")
                     .accessibilityValue(Text(verbatim: "\(style.background), text \(style.foreground)"))
-                    .help("Change color for \(label)")
+                    .hint("Change color for \(label)")
                     // Present the owner and initial color together, even on the first click.
                     .popover(item: $selection) { item in
                         ColorChoicePanel(current: item.current) { color in
@@ -50,7 +50,7 @@ struct LabelChip: View {
                 }
                 .buttonStyle(Bare())
                 .accessibilityLabel("Remove \(label)")
-                .help("Remove \(label)")
+                .hint("Remove \(label)")
             }
         }
         .foregroundStyle(Color(hex: style.foreground))

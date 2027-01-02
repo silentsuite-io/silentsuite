@@ -198,6 +198,7 @@ struct EventReminders: View {
                     }
                     .buttonStyle(Bare())
                     .accessibilityLabel("Remove reminder \(number)")
+                    .hint("Remove reminder \(number)")
                     .accessibilityIdentifier("remove-reminder-\(number)")
                 }
             }

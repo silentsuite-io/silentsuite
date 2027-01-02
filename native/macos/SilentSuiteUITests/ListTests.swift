@@ -5,7 +5,7 @@ final class ListTests: AppTestCase {
     func testCalendarNamesColorAndDelete() {
         let app = launchDemo()
         let field = app.textFields["list-name"]
-        app.buttons["Add calendar"].click()
+        app.buttons["New calendar"].click()
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["create-list"].isEnabled)
         field.typeText("Choose a color")
@@ -22,13 +22,13 @@ final class ListTests: AppTestCase {
         app.buttons["cancel-list"].click()
         XCTAssertTrue(field.waitForNonExistence(timeout: 5))
         XCTAssertFalse(app.checkBoxes["Choose a color"].exists)
-        app.buttons["Add calendar"].click()
+        app.buttons["New calendar"].click()
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.typeText("Cancel this")
         app.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(field.waitForNonExistence(timeout: 5))
         XCTAssertFalse(app.checkBoxes["Cancel this"].exists)
-        app.buttons["Add calendar"].click()
+        app.buttons["New calendar"].click()
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.typeText("Travel")
         app.typeKey(.return, modifierFlags: [])
@@ -86,7 +86,7 @@ final class ListTests: AppTestCase {
         let app = launchDemo(arguments: ["--narrow-window"])
         app.buttons["Expand sidebar"].click()
         for name in ["Travel", "Lessons"] {
-            app.buttons["Add calendar"].click()
+            app.buttons["New calendar"].click()
             let field = app.textFields["list-name"]
             XCTAssertTrue(field.waitForExistence(timeout: 5))
             field.typeText(name)

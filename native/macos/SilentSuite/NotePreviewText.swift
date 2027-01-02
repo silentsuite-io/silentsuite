@@ -84,6 +84,6 @@ struct NotePreviewButton: View {
         .buttonStyle(Bare())
         .accessibilityLabel(active ? "Show source" : "Preview")
         .accessibilityAddTraits(active ? .isSelected : [])
-        .help(active ? "Show source" : "Preview")
+        .hint(active ? "Return to editor" : "Preview Markdown")
     }
 }

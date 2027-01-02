@@ -78,7 +78,7 @@ final class PlanningTests: AppTestCase {
         app.buttons["Month"].click()
         XCTAssertFalse(place.isEnabled)
         app.buttons["Week"].click()
-        app.buttons["Add calendar"].click()
+        app.buttons["New calendar"].click()
         XCTAssertTrue(app.textFields["list-name"].waitForExistence(timeout: 5))
         XCTAssertFalse(place.isEnabled)
         app.buttons["cancel-list"].click()

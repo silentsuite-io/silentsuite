@@ -62,7 +62,6 @@ struct ContactCard: View {
                 if contact.canWrite {
                     // Delete stays in the editor, which owns revision conflicts and pending changes.
                     IconButton(icon: .pencil, name: language.text("Edit"), kind: .quiet, box: 28, action: edit)
-                        .help(Text(language.text("Edit")))
                         .disabled(changing)
                 }
             }

@@ -53,7 +53,7 @@ struct ContactsView: View {
                 .buttonStyle(WebButton(kind: .main, calendar: true))
                 .disabled(!state.canCreateNew(model))
                 .accessibilityLabel("New Contact")
-                .help("New Contact")
+                .hint { wide ? nil : String(localized: "New Contact") }
             }
             .onGeometryChange(for: Bool.self, of: { $0.size.width >= 768 }) { wide = $0 }
             if searchFailed && !search.text.isEmpty {
@@ -270,7 +270,7 @@ struct FavoriteButton: View {
         // The card has the same button. From a row of the list, macOS 27 does not let the Tab key go on.
         .skippedByTab(inList)
         .accessibilityLabel(Text(label))
-        .help(Text(label))
+        .hint(label)
         .disabled(!contact.canWrite)
     }
 }

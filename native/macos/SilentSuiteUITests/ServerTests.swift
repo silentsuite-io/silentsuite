@@ -183,7 +183,7 @@ final class ServerTests: AppTestCase {
         try signIn(app, user: "MOVE_USER")
         let original = event("Lunch", in: app)
         XCTAssertTrue(original.waitForExistence(timeout: 60), app.debugDescription)
-        app.buttons["Add calendar"].click()
+        app.buttons["New calendar"].click()
         let field = app.textFields["list-name"]
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.typeText("Outings")
@@ -582,7 +582,7 @@ final class ServerTests: AppTestCase {
         iris.click()
         confirm.click()
         XCTAssertTrue(contact.waitForExistence(timeout: 60))
-        app.buttons["Add notebook"].click()
+        app.buttons["New notebook"].click()
         let field = app.textFields["list-name"]
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.typeText("Trips")
@@ -690,7 +690,7 @@ final class ServerTests: AppTestCase {
 
         XCTAssertTrue(noteRow("fixture", in: app).waitForExistence(timeout: 60))
         isolatedOwner = owner
-        app.buttons["Add notebook"].click()
+        app.buttons["New notebook"].click()
         let field = app.textFields["list-name"]
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.typeText("Trips")
@@ -1272,7 +1272,7 @@ final class ServerTests: AppTestCase {
         XCTAssertFalse(app.buttons["manage-delete-calendar"].exists)
         app.typeKey("1", modifierFlags: [.command, .option])
         XCTAssertTrue(event("Keep", in: app).waitForExistence(timeout: 10))
-        app.buttons["Add calendar"].click()
+        app.buttons["New calendar"].click()
         let field = app.textFields["list-name"]
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.typeText("Discard")
@@ -1321,7 +1321,7 @@ final class ServerTests: AppTestCase {
         }
 
         try enter()
-        app.buttons["Add task list"].click()
+        app.buttons["New task list"].click()
         let field = app.textFields["list-name"]
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.typeText("Trips")

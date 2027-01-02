@@ -409,6 +409,7 @@ private struct PageTools: View {
         }
         .buttonStyle(WebButton(kind: .main, isSmall: true, calendar: calendar))
         .accessibilityLabel(Text(new))
+        .hint { calendar && width + sidebar + 2 * Look.Layout.contentPadding < 1024 ? String(localized: new) : nil }
         .disabled(!state.canCreateNew(model))
         .fixedSize()
     }

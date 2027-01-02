@@ -142,6 +142,8 @@ struct IconButton: View {
     var kind = Kind.bar
     var size: CGFloat = 16
     var box: CGFloat = 32
+    /// What the eye reads, if that is less than the name.
+    var hint: LocalizedStringResource?
     let action: () -> Void
 
     var body: some View {
@@ -150,6 +152,7 @@ struct IconButton: View {
         }
         .buttonStyle(IconFace(kind: kind))
         .accessibilityLabel(Text(name))
+        .hint(hint ?? name)
     }
 }
 

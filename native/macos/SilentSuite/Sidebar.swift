@@ -47,7 +47,7 @@ struct Sidebar: View {
                 if let trial = model.activeTrial { trialLink(trial) }
                 link(.settings)
                 SidebarRow(icon: state.isCollapsed ? .chevronRight : .chevronLeft, title: "Collapse",
-                           isCollapsed: state.isCollapsed, hasHint: false) { state.toggleSidebar(model.settings) }
+                           isCollapsed: state.isCollapsed, hint: "Expand sidebar") { state.toggleSidebar(model.settings) }
                     .accessibilityLabel(state.isCollapsed ? "Expand sidebar" : "Collapse sidebar")
             }
             .padding(8)
@@ -71,7 +71,6 @@ struct Sidebar: View {
             state.settingsTopic = .subscription
         }
         .disabled(!state.canOpenAccountSettings(model))
-        .help(Text(title))
         .accessibilityIdentifier("trial-status")
     }
 
@@ -108,11 +107,10 @@ private struct SidebarRow: View {
     let title: LocalizedStringResource
     var isActive = false
     let isCollapsed: Bool
-    var hasHint = true
+    /// Beside the icon alone, if that is not the title.
+    var hint: LocalizedStringResource?
     var trialLabel: LocalizedStringResource?
     let action: () -> Void
-    @Environment(Layers.self) private var layers
-    @State private var frame = CGRect.zero
     @FocusState private var isFocused: Bool
 
     var body: some View {
@@ -128,27 +126,13 @@ private struct SidebarRow: View {
         .buttonStyle(RowFace(isActive: isActive, isTrial: trialLabel != nil))
         .focusMark(focused: isFocused, gap: 2)
         .accessibilityLabel(Text(trialLabel ?? title))
-        .place($frame)
         .focused($isFocused)
         .onKeyPress(.return) {
             action()
             return .handled
         }
-        .onHover(perform: showHint)
-        .onChange(of: title) {
-            if trialLabel != nil && layers.hint?.frame == frame { showHint(true) }
-        }
-        .onDisappear {
-            if trialLabel != nil && layers.hint?.frame == frame { layers.hint = nil }
-        }
-        .onChange(of: isFocused) { showHint(isFocused && KeyUse.shared.isOn) }
-    }
-
-    /// The name, which is not beside the icon then.
-    private func showHint(_ isOn: Bool) {
-        guard hasHint else { return }
-        layers.hint = isOn && isCollapsed
-            ? Layers.Hint(side: .trailing, text: { String(localized: title) }, frame: frame) : nil
+        // The name, which is not beside the icon then.
+        .hint(.trailing) { isCollapsed ? String(localized: hint ?? title) : nil }
     }
 }
 
@@ -173,6 +157,7 @@ extension WindowArea {
     struct Words {
         let title: LocalizedStringResource
         let add: LocalizedStringResource
+        let icon: Lucide
         let theDefault: LocalizedStringResource
         let delete: LocalizedStringResource
         let onlyAdmin: LocalizedStringResource
@@ -183,20 +168,23 @@ extension WindowArea {
     var words: Words? {
         switch self {
         case .calendar:
-            Words(title: "Calendars", add: "Add calendar", theDefault: "Default calendar", delete: "Delete calendar",
+            Words(title: "Calendars", add: "New calendar", icon: .calendarPlus,
+                  theDefault: "Default calendar", delete: "Delete calendar",
                   onlyAdmin: "Only an admin of this shared calendar can delete it.",
                   another: "Create another calendar before deleting.")
         case .tasks:
-            Words(title: "Task Lists", add: "Add task list", theDefault: "Default task list", delete: "Delete task list",
+            Words(title: "Task Lists", add: "New task list", icon: .listPlus,
+                  theDefault: "Default task list", delete: "Delete task list",
                   onlyAdmin: "Only an admin of this shared task list can delete it.",
                   another: "Create another task list before deleting.")
         case .contacts:
-            Words(title: "Address Books", add: "Add address book", theDefault: "Default address book",
-                  delete: "Delete address book",
+            Words(title: "Address Books", add: "New address book", icon: .bookPlus,
+                  theDefault: "Default address book", delete: "Delete address book",
                   onlyAdmin: "Only an admin of this shared address book can delete it.",
                   another: "Create another address book before deleting.")
         case .notes:
-            Words(title: "Notebooks", add: "Add notebook", theDefault: "Default notebook", delete: "Delete notebook",
+            Words(title: "Notebooks", add: "New notebook", icon: .folderPlus,
+                  theDefault: "Default notebook", delete: "Delete notebook",
                   onlyAdmin: "Only an admin of this shared notebook can delete it.",
                   another: "Create another notebook before deleting.")
         case .admin, .settings: nil
@@ -224,7 +212,7 @@ private struct ListPanel: View {
                     .foregroundStyle(Look.muted)
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
-                IconButton(icon: .plus, name: words.add, kind: .tiny, size: 14, box: 18) {
+                IconButton(icon: words.icon, name: words.add, kind: .tiny, size: 14, box: 18) {
                     state.listEditing.begin(model, area: state.area, lists: lists)
                 }
                 .disabled(state.noteInPane != nil || !state.listEditing.allowed(model) || state.listEditing.field != nil ||
@@ -365,6 +353,7 @@ private struct ListRow: View {
                 .disabled(!model.listChoices.ready)
                 .toggleStyle(ColorBox(color: Color(hex: list.color)))
                 .accessibilityHint(visibilityHint)
+                .hint(isShown ? "Hide \(list.name)" : "Show \(list.name)")
             if editing.field?.list?.id == list.id {
                 ListNameField(model: model, editing: editing)
             } else if state.area == .notes {
@@ -438,6 +427,7 @@ private struct ListRow: View {
                     }
                     .buttonStyle(IconFace(kind: .tiny))
                     .accessibilityLabel("Open \(list.name) actions")
+                    .hint("Open \(list.name) actions")
                 }
             }
             .frame(width: canCreateNote ? (isDefault ? 64 : 48) : 40, height: 20)
@@ -471,6 +461,7 @@ private struct ListRow: View {
                         }
                         .buttonStyle(Bare())
                         .accessibilityLabel(Text(color.name))
+                        .hint(color.name)
                         .accessibilityAddTraits(selected ? .isSelected : [])
                     }
                 }

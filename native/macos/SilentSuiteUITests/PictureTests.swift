@@ -541,6 +541,11 @@ final class PictureTests: AppTestCase {
         menu("shell-account-menu", "User menu", "Log out")
         app.buttons["Sync now"].hover()
         take("shell-sync", keepsPointer: true)
+        for (name, button) in [("theme", "Toggle theme"), ("new-calendar", "New calendar"),
+                               ("actions", "Open Personal actions"), ("month", "Previous month")] {
+            app.buttons[button].hover()
+            take("hint-\(name)", keepsPointer: true)
+        }
         app.buttons["Contacts"].hover()
         take("shell-hover-navigation", keepsPointer: true)
         window.coordinate(withNormalizedOffset: CGVector(dx: 0.999, dy: 0.02)).hover()
@@ -721,7 +726,7 @@ final class PictureTests: AppTestCase {
         }
         app.typeKey("1", modifierFlags: [.command, .option])
         func takeCalendarNames(width: Int) {
-            let add = app.buttons["Add calendar"]
+            let add = app.buttons["New calendar"]
             let actions = app.buttons["Open Work actions"]
             let listName = app.textFields["list-name"]
             let left = window.frame.minX

@@ -26,17 +26,10 @@ struct WebMenu {
     }
 }
 
-/// What lies over the page and the sidebar: one menu, one hint, and messages that go away.
+/// What lies over the page and the sidebar: one menu, and messages that go away.
 @MainActor @Observable
 final class Layers {
     nonisolated static let space = "window"
-
-    struct Hint {
-        enum Side { case trailing, below }
-        let side: Side
-        let text: @MainActor () -> String
-        let frame: CGRect
-    }
 
     struct Toast: Identifiable {
         let id = UUID()
@@ -44,7 +37,6 @@ final class Layers {
     }
 
     fileprivate(set) var menu: (menu: WebMenu, frame: CGRect, owner: UUID)?
-    var hint: Hint?
     private(set) var toasts: [Toast] = []
 
     func isOpen(_ owner: UUID) -> Bool { menu?.owner == owner }
@@ -112,7 +104,7 @@ extension View {
         onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Layers.space)) } action: { frame.wrappedValue = $0 }
     }
 
-    /// Room for menus, hints and messages over the view.
+    /// Room for menus and messages over the view.
     func layered(_ layers: Layers) -> some View {
         overlay { LayersView(layers: layers) }
             .coordinateSpace(.named(Layers.space))
@@ -136,9 +128,6 @@ private struct LayersView: View {
                     MenuView(menu: open.menu) { layers.closeMenu() }
                         .id(open.owner)
                         .offset(x: open.frame.maxX - open.menu.width, y: y)
-                }
-                if let hint = layers.hint, layers.menu == nil {
-                    HintView(hint: hint)
                 }
                 VStack(alignment: .trailing, spacing: 8) {
                     ForEach(layers.toasts) { toast in ToastView(text: toast.text) { layers.close(toast.id) } }
@@ -269,50 +258,6 @@ private struct MenuFace: ButtonStyle {
     }
 }
 
-private struct HintView: View {
-    let hint: Layers.Hint
-
-    var body: some View {
-        // As large as what it is about, to stand in the middle beside it or below it.
-        Color.clear
-            .frame(width: hint.frame.width, height: hint.frame.height)
-            .overlay(alignment: hint.side == .below ? .top : .leading) {
-                TimelineView(.periodic(from: .now, by: 1)) { _ in bubble }
-                    .fixedSize()
-                    .offset(x: hint.side == .below ? 0 : hint.frame.width + 8,
-                            y: hint.side == .below ? hint.frame.height + 8 : 0)
-            }
-            .offset(x: hint.frame.minX, y: hint.frame.minY)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-    }
-
-    @ViewBuilder private var bubble: some View {
-        let text = Text(hint.text()).line(.xs)
-        if hint.side == .below {
-            text.foregroundStyle(Look.foreground)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .panel(Look.background, radius: Look.Radius.md, shadows: Look.Shadows.md)
-                .overlay(alignment: .top) {
-                    Path { path in
-                        path.move(to: CGPoint(x: 0, y: 4))
-                        path.addLine(to: CGPoint(x: 4, y: 0))
-                        path.addLine(to: CGPoint(x: 8, y: 4))
-                    }
-                    .fill(Look.border)
-                    .frame(width: 8, height: 4)
-                    .offset(y: -4)
-                }
-        } else {
-            text.foregroundStyle(Look.background)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .panel(Look.foreground, line: .clear, radius: Look.Radius.md, shadows: Look.Shadows.lg)
-        }
-    }
-}
-
 /// Dark in both themes.
 private struct ToastView: View {
     let text: String
@@ -325,6 +270,7 @@ private struct ToastView: View {
             Button(action: close) { Icon(.x, 14).foregroundStyle(Color(0xFECDD3)) }
                 .buttonStyle(Bare())
                 .accessibilityLabel("Dismiss")
+                .hint("Dismiss")
         }
         .padding(.horizontal, 17)
         .padding(.vertical, 11)

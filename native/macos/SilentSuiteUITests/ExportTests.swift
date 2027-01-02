@@ -97,7 +97,7 @@ final class ExportTests: AppTestCase {
     private func addEmptyNotebook(_ name: String = "Scratch", in app: XCUIApplication) {
         app.buttons["Notes"].click()
         XCTAssertTrue(noteRow("Planning", in: app).waitForExistence(timeout: 5))
-        app.buttons["Add notebook"].click()
+        app.buttons["New notebook"].click()
         let field = app.textFields["list-name"]
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.typeText(name)

@@ -831,7 +831,7 @@ final class SettingsPageTests: AppTestCase {
         XCTAssertTrue(text("Your free trial ended. Your data is safe and read-only.", in: app).waitForExistence(timeout: 5))
         XCTAssertEqual(subscription.label, "Subscribe")
         XCTAssertFalse(app.buttons["trial-status"].exists)
-        app.buttons["Add calendar"].click()
+        app.buttons["New calendar"].click()
         let field = app.textFields["list-name"]
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         type("Draft", into: field)

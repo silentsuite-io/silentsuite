@@ -315,6 +315,7 @@ struct NoteEditor: View {
         }
         .buttonStyle(Bare())
         .accessibilityLabel("Note actions")
+        .hint("Note actions")
         .disabled(covered || note.deleting)
     }
 

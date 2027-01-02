@@ -311,6 +311,25 @@ final class KeyboardTests: AppTestCase {
         checkEveryTab(to: "task-label", in: app)
     }
 
+    func testSymbolButtonsSayWhatTheyDo() {
+        let app = launchDemo()
+        for name in ["New calendar", "Open Work actions", "Toggle theme", "User menu"] {
+            app.buttons[name].hover()
+            XCTAssertTrue(app.helpTags[name].waitForExistence(timeout: 5), app.debugDescription)
+        }
+        app.buttons["Sync now"].hover()
+        let sync = app.helpTags.matching(NSPredicate(format: "label BEGINSWITH %@", "Sync now\n")).firstMatch
+        XCTAssertTrue(sync.waitForExistence(timeout: 5), app.debugDescription)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(sync.waitForNonExistence(timeout: 5), app.debugDescription)
+
+        tabToControl("Previous month", in: app)
+        XCTAssertTrue(app.helpTags["Previous month"].waitForExistence(timeout: 5), app.debugDescription)
+        app.typeKey(.tab, modifierFlags: [])
+        XCTAssertTrue(app.helpTags["Next month"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.helpTags["Previous month"].exists)
+    }
+
     func testTabLeavesTheTaskList() {
         let app = launchDemo()
         app.typeKey("2", modifierFlags: [.command, .option])
