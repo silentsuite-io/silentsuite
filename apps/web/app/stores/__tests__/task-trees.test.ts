@@ -119,6 +119,33 @@ describe('finishing a task with subtasks', () => {
     expect(writes).toHaveLength(4)
   })
 
+  it('keeps an edit made while the subtasks are being saved', async () => {
+    open(tree())
+    const finishing = store().toggleComplete('root')
+    await expect(store().updateTask('root', { priority: 'high' })).resolves.toBe('remote')
+    await finishing
+    expect(finished()).toEqual(['a', 'a1', 'b', 'root'])
+    expect(shown('root').priority).toBe('high')
+  })
+
+  it('keeps that edit also when a subtask is refused', async () => {
+    open(tree())
+    refused.add('b')
+    const finishing = store().toggleComplete('root')
+    await expect(store().updateTask('root', { priority: 'high' })).resolves.toBe('remote')
+    await finishing
+    expect(shown('root')).toMatchObject({ completed: false, priority: 'high' })
+  })
+
+  it('refuses lines worked out before the timer ended with the task', async () => {
+    const lines = ['RELATED-TO:x', `X-SILENTSUITE-TIMER-START:${new Date(Date.now() - 600_000).toISOString().slice(0, 19).replace(/[-:]/g, '')}Z`]
+    open([task('root', { lines }), task('a', { parent: 'root' })])
+    const finishing = store().toggleComplete('root')
+    await expect(store().updateTask('root', { unknownProperties: lines.slice(1) })).resolves.toBe(false)
+    await finishing
+    expect(taskTimeRecord(shown('root'))).toEqual({ spent: 600 })
+  })
+
   it('takes queued offline writes as saved', async () => {
     open(tree())
     answer = 'queued'
@@ -216,6 +243,25 @@ describe('deleting', () => {
     refused.clear()
     await store().deleteTask('root')
     expect(store().tasks).toEqual([])
+  })
+
+  it('deletes a subtask that gets its final id while another one is being deleted', async () => {
+    open(tree())
+    const { deleteItem } = useEtebaseStore.getState()
+    useEtebaseStore.setState({
+      deleteItem: vi.fn(async (...args: Parameters<typeof deleteItem>) => {
+        if (args[1] === 'a1') {
+          useEtebaseStore.setState((state) => ({ itemCache: new Map(state.itemCache).set('b-final', {} as never) }))
+          useTaskStore.setState((state) => ({ tasks: state.tasks.map((t) => (t.id === 'b' ? { ...t, id: 'b-final' } : t)) }))
+        }
+        return deleteItem(...args)
+      }),
+    })
+    await expect(store().deleteTask('root')).resolves.toBe('remote')
+    expect(store().tasks).toEqual([])
+    expect(writes).toContain('delete b-final')
+    expect(writes).not.toContain('delete b')
+    expect(writes.at(-1)).toBe('delete root')
   })
 
   it('deletes only the task itself while subtasks are off', async () => {

@@ -662,7 +662,8 @@ function TaskDialog({
   const [hours, setHours] = useState(String(Math.floor(openedMinutes / 60)))
   const [minutes, setMinutes] = useState(String(openedMinutes % 60))
   const spentMinutes = Number(hours) * 60 + Number(minutes)
-  const spentValid = /^\d{0,4}$/.test(hours) && /^\d{0,3}$/.test(minutes)
+  // An untouched time never holds back the save: with time tracking off there is no field to correct it.
+  const spentValid = spentMinutes === openedMinutes || (/^\d{0,4}$/.test(hours) && /^\d{0,3}$/.test(minutes))
   // `task` is what the dialog opened with; this one follows changes synced meanwhile.
   const current = useTaskStore((s) => s.tasks.find((t) => t.id === task?.id)) ?? task
   const currentAlarms = taskAlarmBlocks(current)

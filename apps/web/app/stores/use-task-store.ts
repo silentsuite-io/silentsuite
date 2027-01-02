@@ -150,8 +150,19 @@ function applyTaskPatch(task: Task, patch: Partial<Task>, { finishedAt, addLongS
   return updated
 }
 
-// A second tap while the subtasks are being saved must not finish the task on its own.
-const savingTrees = new Set<string>()
+// A second tap while the subtasks are being saved must not finish the task on its own, and another
+// edit of the task waits until they are saved.
+const savingTrees = new Map<string, Promise<void>>()
+
+/** Returns what ends the wait. */
+function holdTree(id: string): () => void {
+  let release!: () => void
+  savingTrees.set(id, new Promise((resolve) => { release = resolve }))
+  return () => {
+    savingTrees.delete(id)
+    release()
+  }
+}
 
 const inSeconds = (date: Date) => Math.floor(date.getTime() / 1000)
 
@@ -490,19 +501,27 @@ export const useTaskStore = create<TaskState & TaskActions>()(
         if (index === -1) return false
 
         const previous = tasks[index]!
-        if (!options.alone && savingTrees.has(id)) return false
+        const savingTree = options.alone ? undefined : savingTrees.get(id)
+        if (savingTree) {
+          await savingTree
+          if (!isCurrentAccountEpoch(accountEpoch)) return false
+          // Lines worked out before the task was finished would start its ended timer again: refused,
+          // so the caller says so or works them out again.
+          const linesChanged = get().tasks.find((t) => t.id === id)?.unknownProperties !== previous.unknownProperties
+          return patch.unknownProperties && linesChanged ? false : get().updateTask(id, patch, onChangedElsewhere, options)
+        }
         if (!options.alone && patch.completed !== undefined && patch.completed !== previous.completed && subtasksOn()) {
           const finishing = patch.completed
           const others = finishedTogether(previous, tasks, finishing)
           if (others.length > 0) {
             const finishedAt = new Date()
-            savingTrees.add(id)
+            const release = holdTree(id)
             try {
               const saved = await Promise.all(others.map((other) =>
                 get().updateTask(other.id, completionPatch(finishing), undefined, { alone: true, finishedAt })))
               if (!saved.every(Boolean) || !isCurrentAccountEpoch(accountEpoch)) return false
             } finally {
-              savingTrees.delete(id)
+              release()
             }
             return get().updateTask(id, patch, onChangedElsewhere, { ...options, alone: true, finishedAt })
           }
@@ -567,9 +586,18 @@ export const useTaskStore = create<TaskState & TaskActions>()(
         if (!options?.alone && subtasksOn()) {
           const startedFor = getAccountEpoch()
           // One after the other, deepest first: whatever fails, no subtask is left without its parent.
-          for (const subtask of taskDescendants(taskTree(get().tasks), id)) {
-            if (!await get().deleteTask(subtask.id, { alone: true }) || !isCurrentAccountEpoch(startedFor)) return false
+          // A task still being created gets its final id meanwhile, so each is looked up again.
+          const idNow = (task: Task) => {
+            const { tasks } = get()
+            return (tasks.find((t) => t.id === task.id) ?? tasks.find((t) => t.uid === task.uid && t.listId === task.listId))?.id
           }
+          const task = get().tasks.find((t) => t.id === id)
+          for (const subtask of taskDescendants(taskTree(get().tasks), id)) {
+            const subtaskId = idNow(subtask)
+            if (!subtaskId) continue
+            if (!await get().deleteTask(subtaskId, { alone: true }) || !isCurrentAccountEpoch(startedFor)) return false
+          }
+          id = (task && idNow(task)) ?? id
         }
         const shown = get().tasks.find((t) => t.id === id)
         set((state) => ({ tasks: state.tasks.filter((t) => t.id !== id) }))
@@ -731,13 +759,13 @@ export const useTaskStore = create<TaskState & TaskActions>()(
           // The next date starts with every subtask open again. The task itself moves on last.
           const finished = subtasks.filter((t) => t.completed)
           if (finished.length > 0) {
-            savingTrees.add(id)
+            const release = holdTree(id)
             try {
               const reopened = await Promise.all(finished.map((t) => get().updateTask(t.id, completionPatch(false), undefined, { alone: true })))
               // Changed meanwhile, the task has another next date: ticking it again works that out.
               if (!reopened.every(Boolean) || !isCurrentAccountEpoch(epoch) || !get().tasks.includes(task)) return
             } finally {
-              savingTrees.delete(id)
+              release()
             }
           }
           const lines = stopTaskTimer({ ...task, ...next }, new Date(), addLongStretch)

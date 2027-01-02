@@ -183,6 +183,15 @@ describe('time tracking', () => {
     await waitFor(() => expect(mock.tasks.updateTask).toHaveBeenCalledOnce())
     expect(mock.tasks.updateTask.mock.calls[0]![1]).toEqual({ title: 'Report 2' })
   })
+
+  it.each([true, false])('does not block the save of a task with more hours than the field takes (time tracking on: %s)', async (timeTracking) => {
+    page([spent('X-SILENTSUITE-TIME-SPENT:PT12000H')], { timeTracking })
+    const dialog = editor('Report')
+    fireEvent.change(dialog.getByDisplayValue('Report'), { target: { value: 'Report 2' } })
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(mock.tasks.updateTask).toHaveBeenCalledOnce())
+    expect(mock.tasks.updateTask.mock.calls[0]![1]).toEqual({ title: 'Report 2' })
+  })
 })
 
 it('changes nothing in a list shared read-only, but still shows the tree and the time', () => {
