@@ -368,6 +368,7 @@ The dashboard shows:
 - Connection status
 - All configured accounts
 - Last sync time
+- From the version after 0.6.2, the apps that synced since the Bridge started, each with its latest time. The Bridge keeps this list only in memory and sends it nowhere
 - Per-account CalDAV/CardDAV URLs with copy buttons
 - Add / Re-authenticate, Log out locally, and Remove account actions
 - Recent sync log
