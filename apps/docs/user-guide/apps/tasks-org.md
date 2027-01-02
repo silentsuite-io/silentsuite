@@ -6,8 +6,8 @@
 
 Install **Tasks.org** from one of these sources:
 
-- [Google Play](https://play.google.com/store/apps/details?id=org.tasks)
-- [F-Droid](https://f-droid.org/packages/org.tasks/)
+- [F-Droid](https://f-droid.org/packages/org.tasks/). Sync is free in this version.
+- [Google Play](https://play.google.com/store/apps/details?id=org.tasks). This version needs a paid Tasks.org subscription to sync with SilentSuite.
 
 ## Set Up
 
@@ -29,13 +29,13 @@ Use this method if you want Tasks.org to sync directly without installing the Si
 1. Open **Tasks.org**.
 2. Tap **Add account** on the welcome screen or in **App settings**.
 3. Choose **EteSync**.
-4. Enter your server URL:
+4. Turn on **Show advanced settings** and enter the **URL** of your server:
    - Hosted: `https://server.silentsuite.io`
    - Self-hosted: `https://sync.your-domain.com`
-5. Enter your **username** (email) and **password**.
+5. Enter your email as **User**, and your **password**.
 6. Tap **Sign in**.
 
-Your task lists from SilentSuite will appear in the app. Any tasks you create, complete, or edit will sync back to `server.silentsuite.io` or your self-hosted server with end-to-end encryption.
+Your task lists from SilentSuite will appear in the app. Pull down in the list to sync right away. Any tasks you create, complete, or edit will sync back to `server.silentsuite.io` or your self-hosted server with end-to-end encryption.
 
 ## Features
 

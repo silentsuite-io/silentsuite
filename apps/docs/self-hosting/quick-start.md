@@ -8,6 +8,10 @@ The fastest path from zero to a running SilentSuite server. Make sure you've met
 curl -fsSL https://raw.githubusercontent.com/silentsuite-io/silentsuite/main/self-host/install.sh | bash
 ```
 
+Run it as your normal user, without `sudo`. That user must [be allowed to use Docker](./requirements.md#verify-docker-is-installed).
+
+If the installer stops before the server has started, it can leave a `silentsuite-server/` folder behind. If you haven't used this server yet, remove that folder before you run the command again.
+
 The installer will:
 
 1. Check that Docker, Docker Compose, and the download-verification tools are installed.
@@ -26,7 +30,7 @@ The first account to sign up in the SilentSuite app is an ordinary app account. 
 To inspect a release before installing it, stage it first. Staging verifies the
 release tag, the bundle checksum, the manifest, and the archive contents, then
 writes the files out without installing, pulling an image, or starting a
-container:
+container. Replace `vX.Y.Z` with a tag from the [releases page](https://github.com/silentsuite-io/silentsuite/releases), including an ending such as `-beta`:
 
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/silentsuite-io/silentsuite/main/self-host/install.sh
@@ -101,7 +105,7 @@ cloudflared tunnel route dns silentsuite sync.example.com
 cloudflared tunnel run --url http://localhost:3735 silentsuite
 ```
 
-Use the domain you gave the installer; it must be on your Cloudflare account. `cloudflared tunnel --url` on its own gives a temporary address that does not match it.
+Use the domain you gave the installer; it must be on your Cloudflare account. `cloudflared tunnel --url` on its own gives a temporary address that does not match it. The tunnel stops when you close the terminal. To keep it running, [set it up as a service](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/local-management/as-a-service/linux/).
 
 **Nginx Proxy Manager** or other Docker-based proxies:
 
@@ -200,10 +204,9 @@ enter the installation password the installer printed. It is saved as
 `ETEBASE_OWNER_PASSWORD` in `.env`, and every sign-up needs it. Then sign in on the
 mobile app with `https://sync.example.com` as the server address. Skip the steps below.
 
-**Otherwise**, sign up from the hosted web app or the mobile app and point it at
-your server:
+**Otherwise**, sign up in the hosted web app and point it at your server:
 
-1. Open [app.silentsuite.io](https://app.silentsuite.io) or the SilentSuite mobile app.
+1. Open [app.silentsuite.io](https://app.silentsuite.io) in a browser.
 2. On the signup page, expand **Advanced Settings**.
 3. Enter the one-time signup URL printed by the installer as the server URL, for example
    `https://sync.example.com/?bootstrap_token=YOUR_TOKEN`.
@@ -211,7 +214,7 @@ your server:
    account, not a server administrator.
 
 After the first account exists the bootstrap token is no longer needed; use the
-plain domain (`https://sync.example.com`) in your other apps.
+plain domain (`https://sync.example.com`) in your other apps. On Android, tap **Own server**.
 
 Your data is end-to-end encrypted by default. [External sharing](../user-guide/external-sharing.md) is optional. The server keeps a readable copy of each collection you share with an outside app. For scheduling, it keeps combined busy times and bookings instead.
 

@@ -6,7 +6,7 @@ Sync SilentSuite with Microsoft Outlook through the [SilentSuite Bridge](./dav-b
 
 1. Classic Outlook for Windows. The new Outlook can't run this plugin.
 2. The [SilentSuite Bridge](./dav-bridge.md) running on your PC.
-3. Your **account credentials** from the bridge's web UI at `http://localhost:37358/`.
+3. From the Bridge dashboard at `http://localhost:37358/`: your DAV address, your account email and the **Bridge DAV password**. The dashboard shows that password once, right after you sign in. It is not your account password.
 
 ## Microsoft Outlook (with CalDav Synchronizer)
 
@@ -16,7 +16,7 @@ Outlook does not support CalDAV natively. The free, open-source [CalDav Synchron
 
 1. Download the latest release from [GitHub](https://github.com/aluxnimm/outlookcaldavsynchronizer/releases).
 2. Close Outlook.
-3. Run the installer (.msi file).
+3. Unzip the download and run `setup.exe`.
 4. Re-open Outlook. You should see a **CalDav Synchronizer** tab in the ribbon.
 
 ### Add a Calendar Sync Profile
@@ -30,7 +30,7 @@ Outlook does not support CalDAV natively. The free, open-source [CalDav Synchron
    - **Username**: your account email
    - **Password**: your Bridge DAV password
 6. Click **Test or discover settings**. The plugin will find your calendars.
-7. Select the Outlook folder to sync with (or create a new calendar folder).
+7. Create a new, empty Outlook calendar folder and select it. The plugin syncs both ways by default. If you pick your normal calendar, all its events go to SilentSuite, and the other way round.
 8. Click **OK** to save.
 
 ### Add a Contacts Sync Profile
@@ -40,16 +40,18 @@ Outlook does not support CalDAV natively. The free, open-source [CalDav Synchron
 3. Name it (e.g. "SilentSuite Contacts").
 4. Enter the same server settings as above.
 5. Click **Test or discover settings**.
-6. Select your Outlook Contacts folder as the target.
+6. Create a new, empty contacts folder and select it, for the same reason.
 7. Click **OK**.
 
 ### Sync
 
 Click **Synchronize now** in the CalDav Synchronizer ribbon tab, or wait for the automatic sync interval (default: 30 minutes). You can adjust the interval in each profile's settings.
 
+By default the plugin syncs events from 60 days ago to 365 days ahead. To change that, open the profile, select **Show advanced settings** and edit **Use time range filter**.
+
 ## Running the Bridge at Startup
 
-Start the bridge with `silentsuite-bridge --background` so it keeps running after you close PowerShell. A bridge started without `--background` (or by double-clicking the `.exe`) stops when you close its window, and Outlook then reports that it cannot connect to the server.
+Start the Bridge with `--background`, as shown in the [DAV bridge guide](./dav-bridge.md#windows), so it keeps running after you close PowerShell. A bridge started without `--background` (or by double-clicking the `.exe`) stops when you close its window, and Outlook then reports that it cannot connect to the server.
 
 To run the SilentSuite Bridge automatically on Windows startup, see the [DAV bridge guide](./dav-bridge.md#auto-start) for auto-start configuration.
 
@@ -59,7 +61,7 @@ To run the SilentSuite Bridge automatically on Windows startup, see the [DAV bri
 
 1. Open the **CalDav Synchronizer** tab and click **Status**.
 2. Check for error messages in the sync log.
-3. Make sure the bridge is running: open `http://localhost:37358/` in your browser. If the page can't be reached, start the bridge with `silentsuite-bridge --background`.
+3. Make sure the bridge is running: open `http://localhost:37358/` in your browser. If the page can't be reached, start the Bridge with `--background`. If you downloaded the file yourself, run `.\silentsuite-bridge-windows-x86_64.exe --background` in the folder where it is.
 4. Verify the DAV URL includes your email: `http://localhost:37358/your@email.com/`.
 
 ### Password rejected

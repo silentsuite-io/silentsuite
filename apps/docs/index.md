@@ -3,7 +3,7 @@ layout: AccessibleHome
 hero:
   name: SilentSuite
   text: Documentation
-  tagline: End-to-end encrypted calendar, contacts & tasks — guides for users, self-hosters, and developers.
+  tagline: End-to-end encrypted calendar, contacts, tasks & notes — guides for users, self-hosters, and developers.
   actions:
     - theme: brand
       text: User Guide

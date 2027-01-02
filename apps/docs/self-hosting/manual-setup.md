@@ -26,7 +26,9 @@ If what you wanted from manual setup was to see exactly what will be installed,
 stage it instead. This runs the release-metadata, tag-to-commit, checksum,
 manifest and archive checks and writes the verified files out. It does not pull
 an image or contact the registry — the live image-identity check happens only
-during a real install:
+during a real install. Replace `vX.Y.Z` with a tag from the
+[releases page](https://github.com/silentsuite-io/silentsuite/releases), including
+an ending such as `-beta`:
 
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/silentsuite-io/silentsuite/main/self-host/install.sh

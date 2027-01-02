@@ -138,7 +138,7 @@ In the web app, if the server cannot confirm the original's delete, for example 
 
 Changes save automatically 1.5 seconds after you stop typing, when you switch to another note or leave Notes, and when the browser tab is hidden, for example when you switch tabs. Each save is encrypted on your device before it is sent.
 
-A label near the title (above the title on a computer, under it on a phone) shows **Unsaved changes**, **Saving…**, **Saved**, **Saved on this device** (or **Not synced yet**) for an edit waiting to sync (see [Offline](#offline)), or **Not saved**, and **Saved as a copy** on a note that **Save as a copy** just made. **Not saved** means the last save failed, for example while offline without local storage, or was refused because the note changed somewhere else (see [When a Note Changes in Two Places](#when-a-note-changes-in-two-places)) or its notebook was deleted somewhere else (see [When a Notebook Is Deleted Somewhere Else](#when-a-notebook-is-deleted-somewhere-else)), or you can no longer edit its notebook (see [When You Can No Longer Edit a Notebook](#when-you-can-no-longer-edit-a-notebook)). When this browser's storage cannot take a save, for example because the disk is full, the save failed: the editor shows **Not saved** without saying the note changed.
+A label near the title (beside it on a computer, under it on a phone) shows **Unsaved changes**, **Saving…**, **Saved**, **Saved on this device** (or **Not synced yet**) for an edit waiting to sync (see [Offline](#offline)), or **Not saved**, and **Saved as a copy** on a note that **Save as a copy** just made. **Not saved** means the last save failed, for example while offline without local storage, or was refused because the note changed somewhere else (see [When a Note Changes in Two Places](#when-a-note-changes-in-two-places)) or its notebook was deleted somewhere else (see [When a Notebook Is Deleted Somewhere Else](#when-a-notebook-is-deleted-somewhere-else)), or you can no longer edit its notebook (see [When You Can No Longer Edit a Notebook](#when-you-can-no-longer-edit-a-notebook)). When this browser's storage cannot take a save, for example because the disk is full, the save failed: the editor shows **Not saved** without saying the note changed.
 
 If you close or reload the tab while the label says **Unsaved changes** or **Saving…**, your latest typing can be lost. Browsers on a computer ask first; Safari on iPhone and iPad does not.
 
@@ -391,10 +391,13 @@ Reloading the web app while offline opens the app ([Offline](./apps/web.md#offli
 
 With the copy on, after that reload:
 
-- **Reading:** your notes open read-only, and **New note** is turned off. You can type again once the server has answered.
+- **Reading:** the notes you already have open read-only. You can change them again once the server has answered.
+- **New notes:** you can still write one. It syncs when you reconnect.
 - **Edits that were waiting:** the note shows your text, and the edit is sent when you reconnect, unless the note changed somewhere else in the meantime or you can no longer edit its notebook.
 
 ## Sharing
+
+On the hosted service, you need Premium to share. A Free account can accept one share.
 
 Share a notebook from **Settings → Sharing**: select **+ Share**, enter the other person's username or email address, choose an access level, tick the notebooks to share, and compare fingerprints before the invitations are sent. Select a shared notebook there to change someone's access, remove them, or cancel a pending invitation. An invitation sent to you appears at the top of the page; select **Review** to compare the sender's fingerprint before you accept. An invitation for a kind of collection the app does not use shows only **Decline**. Members see the same notebook, end-to-end encrypted to the public keys you confirm. Before you share or accept, compare security fingerprints with each person over a separate channel, such as in person or on a call. The server supplies usernames and keys, so an unverified fingerprint gives no assurance about who receives access.
 

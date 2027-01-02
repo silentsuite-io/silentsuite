@@ -13,7 +13,7 @@ GNOME Calendar and GNOME Contacts support CalDAV and CardDAV through GNOME Onlin
 GNOME uses a centralized account system. Adding one account enables both calendars and contacts.
 
 1. Open **Settings** > **Online Accounts**.
-2. Click **Calendar, Contacts and Files (WebDAV)**. Older GNOME versions call this **Other** or **CalDAV / CardDAV**.
+2. Click the entry with **WebDAV** in its name. Older GNOME versions call it **Other** or **CalDAV / CardDAV**.
 3. Enter:
    - **Server Address**: `http://localhost:37358/your@email.com/`
    - **Username**: your account email

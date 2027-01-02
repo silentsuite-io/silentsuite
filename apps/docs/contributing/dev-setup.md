@@ -1,14 +1,13 @@
 # Development Setup
 
-Get a local SilentSuite development environment running. You should be able to go from `git clone` to a working dev server in under 15 minutes.
+Get a local SilentSuite development environment running.
 
 ## Prerequisites
 
 | Tool | Version | Install |
 |---|---|---|
 | **Node.js** | 22.13+ or 24+ (not 23) | [nodejs.org](https://nodejs.org/) |
-| **pnpm** | 10.34.9 | `corepack enable && corepack prepare pnpm@10.34.9 --activate` |
-| **Docker** | 24+ | [docs.docker.com](https://docs.docker.com/engine/install/) (for running services locally) |
+| **pnpm** | 10.34.9 | `npm install -g pnpm@10.34.9` |
 
 ## 1. Clone the Repository
 
@@ -31,7 +30,15 @@ This installs dependencies for all packages in the monorepo.
 pnpm dev
 ```
 
-This starts all apps in development mode using [Turborepo](https://turbo.build/).
+This starts the web app and the documentation in development mode using [Turborepo](https://turbo.build/).
+
+## 4. Connect a Sync Server
+
+To sign in, the web app needs a sync server. By default it looks for one at `http://localhost:3735`. It also expects the billing service of the hosted version, which is not part of this repository.
+
+1. Follow [Quick Start (from source)](https://github.com/silentsuite-io/silentsuite/blob/main/server/README.md#quick-start-from-source) in the server README, and use port `3735` instead of `8000`.
+2. Copy `apps/web/.env.example` to `apps/web/.env.local` and set `NEXT_PUBLIC_SELF_HOSTED=true`. This turns off billing.
+3. Start `pnpm dev` again.
 
 ## Monorepo Structure
 
@@ -47,7 +54,10 @@ silentsuite/
   packages/          # Shared packages
   server/            # Etebase sync server
   self-host/         # Self-hosting configuration (Docker Compose)
-  deploy/            # Deployment scripts and configuration
+  desktop/           # Desktop app
+  ios/               # iOS project
+  native/            # Native code for Linux, macOS and Windows
+  contracts/         # Shared API contracts
 ```
 
 ## Available Commands
@@ -64,7 +74,7 @@ silentsuite/
 
 ### `pnpm install` fails
 
-Use the pnpm version declared in the root `package.json` `packageManager` field (currently `pnpm@10.34.9`). Run `corepack enable` first.
+Use the pnpm version declared in the root `package.json` `packageManager` field (currently `pnpm@10.34.9`). Install it with `npm install -g pnpm@10.34.9`.
 
 ### Port conflicts
 

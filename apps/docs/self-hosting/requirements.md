@@ -18,10 +18,18 @@ Before you begin, make sure you have the following.
 
 ```bash
 docker --version         # Should show 24.x or higher
-docker compose version   # Should show v2.x
+docker compose version   # Should show v2.x or higher
 ```
 
 If Docker is not installed, follow the [official Docker Engine installation guide](https://docs.docker.com/engine/install/).
+
+Run the installer as your normal user, not with `sudo`. Your user must be allowed to use Docker, so add it to the `docker` group. This gives it root-level access to the server.
+
+```bash
+sudo usermod -aG docker "$USER"
+```
+
+Sign out and back in, then check that `docker ps` works without `sudo`.
 
 ## DNS Setup
 

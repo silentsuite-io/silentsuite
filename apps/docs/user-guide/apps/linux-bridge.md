@@ -18,6 +18,8 @@ curl -fsSL https://silentsuite.io/bridge/install.sh | sh
 
 Ubuntu Desktop does not include `curl`. If the command is not found, run `sudo apt install curl` first.
 
+Your browser opens a sign-in page. **After you sign in, save the DAV password.** The Bridge shows it only once, and your desktop apps need it.
+
 The installer downloads the current bridge release, verifies the checksum against the release's `.sha256` sidecar before installing, installs it at `~/.local/bin/silentsuite-bridge`, and configures a systemd user service. Checksum verification is mandatory — the installer refuses to install when the verifier, release checksum sidecar, or asset/binary is unavailable, ambiguous, malformed, or mismatched. If you require manual verification, download the binary and its `.sha256` file from GitHub Releases and compare them before running it.
 
 If your current shell cannot find the command immediately, open a new terminal or run:
@@ -53,7 +55,7 @@ Do not run a second foreground copy while the systemd service is active. Open th
 http://localhost:37358/
 ```
 
-If the browser does not open automatically, open that address yourself. Sign in with your SilentSuite account. The dashboard then shows the account-specific CalDAV and CardDAV URL to use in desktop apps, for example:
+If the browser does not open automatically, open that address yourself. Sign in with your SilentSuite account. For your own server, open **Advanced** first and enter your **Server URL**. The dashboard then shows the account-specific CalDAV and CardDAV URL to use in desktop apps, for example:
 
 ```text
 http://localhost:37358/your@email.com/
@@ -86,8 +88,8 @@ Always start the bridge and sign in before configuring a desktop app. Copy the a
 
 - **Thunderbird:** Follow the [Thunderbird guide](./thunderbird.md) for calendars, address books, and tasks.
 - **GNOME Calendar and Contacts:** Add the local DAV account through GNOME Online Accounts using the [GNOME guide](./gnome.md).
-- **Evolution:** On Debian and Ubuntu, connect through the bridge. Other distributions can also use the native Etebase integration. See the [Evolution guide](./evolution.md).
-- **KDE Kontact, KOrganizer, and KAddressBook:** The same applies to KDE. See the [KDE guide](./kde.md).
+- **Evolution:** On Debian and Ubuntu, connect through the bridge. Arch Linux, Fedora 43 and Fedora 44 can also use the native Etebase integration. See the [Evolution guide](./evolution.md).
+- **KDE Kontact, KOrganizer, and KAddressBook:** Connect through the Bridge. Arch Linux can also use the native integration. See the [KDE guide](./kde.md).
 
 ## Troubleshooting
 
@@ -97,6 +99,12 @@ First confirm that the bridge dashboard opens at `http://localhost:37358/`. If i
 silentsuite-bridge --version
 systemctl --user status silentsuite-bridge.service
 journalctl --user -u silentsuite-bridge.service --since today
+```
+
+If you lost the DAV password, create a new one and update each connected app:
+
+```bash
+silentsuite-bridge --reset-dav-password your@email.com
 ```
 
 Common checks:

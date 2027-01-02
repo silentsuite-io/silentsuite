@@ -115,7 +115,7 @@ A Scheduling share is for a booking service. It never shows your events. The rec
 To create one:
 
 1. Choose **Availability + bookings**.
-2. Under **Calendars that count as busy**, tick up to eight calendars.
+2. Under **Calendars that count as busy**, keep the calendars that count, up to eight. All of them are ticked at first; untick the others.
 3. Under **Bookings go to**, choose the calendar that receives bookings. It must be one of the ticked calendars.
 4. Enter a **Recipient label** and the **Timezone for events without a timezone**.
 5. Read the warning, tick **I confirm these calendars, recipient, access and timezone.** and select **Create share**.

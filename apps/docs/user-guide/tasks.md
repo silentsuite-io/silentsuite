@@ -13,7 +13,7 @@ Click the three dots beside the list name and choose **Rename** or **Change colo
 ## Create a Task
 
 1. Open the Tasks view.
-2. Tap or click "Add Task."
+2. Tap or click **New task**.
 3. Enter the task details: title, due date, priority (low, medium, high or urgent), and notes. Once a due date is set you can add a time, and a reminder for that time.
 4. Save. The task is encrypted on your device and synced.
 
@@ -26,13 +26,14 @@ Click the checkbox again to reopen the task.
 
 ## Edit a Task
 
-1. Open the task you want to change.
-2. Make your changes.
-3. Save. The updated task is re-encrypted and synced.
+1. Click the task. It opens in the list.
+2. Make your changes. They save by themselves and sync encrypted.
+
+For every field, such as the list or a reminder, click the pencil beside the task. The editor has its own **Save** button.
 
 ## Move a Task to Another List
 
-1. Open the task in the web app's task editor.
+1. Click the pencil beside the task to open the editor.
 2. Select another list.
 3. Save.
 
@@ -46,7 +47,7 @@ The task keeps its details, including a repeat rule or a reminder set in another
 ## Delete a Task
 
 1. Open the task.
-2. Select delete.
+2. Select delete and confirm.
 3. The deletion syncs across all your devices.
 
 ## Plan Time for a Task (Experimental)

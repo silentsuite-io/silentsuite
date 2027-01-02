@@ -29,6 +29,7 @@ There is no toggle to turn encryption on or off. Encryption is the architecture,
 The server knows:
 
 - That you have an account
+- The IP address of each device that connects
 - How much encrypted data is stored
 - How many items each collection holds, and how often each one changes
 - When data was last synced
@@ -40,11 +41,13 @@ Without connected calendars or External sharing, the server **cannot** see:
 - The contents of any event, contact, task, or note
 - The names of your calendars, address books, task lists, or notebooks
 
-Some account and sharing data is not encrypted: your username and email address, public keys, sign-up and last sign-in times, and who you share with. [What the server sees in Notes](./notes-server-sees.md) lists it in detail.
+Some account and sharing data is not encrypted: your username and email address, public keys, sign-up and last sign-in times, who you share with, and how your two-factor sign-in is set up. [What the server sees in Notes](./notes-server-sees.md) lists it in detail.
 
 ## What Happens If You Forget Your Password
 
 Since encryption keys are derived from your password and the server never has access to your keys, **there is no password reset**. If you forget your password, your data cannot be recovered.
+
+**Still signed in somewhere?** Don't log out there. First export your data under **Settings → Export**.
 
 We strongly recommend:
 
@@ -67,7 +70,7 @@ To decrypt your data, the web app needs your account's encryption key, so a sign
 
 Where the key is kept depends on how you signed in:
 
-- **"Keep me signed in on this device" off** (the default): the key stays in that browser tab only. Closing the tab removes it, although a browser's "restore tabs" feature can keep it for longer. A fresh tab asks for your password again; a duplicated tab, or one the app opens, may carry the sign-in over.
+- **"Keep me signed in on this device" off** (the default): the key stays in that browser tab only. Closing the tab removes it, although a browser's "restore tabs" feature can keep it for longer. A fresh tab shows **Unlock now** and asks for your password again; a duplicated tab, or one the app opens, may carry the sign-in over.
 - **"Keep me signed in on this device" on**, or a **self-hosted server**: the key stays in the browser's storage until you log out. A self-hosted server opened over plain HTTP is the exception (except on `localhost`): the browser cannot encrypt the stored key there, so the key stays in the open tab only and you sign in again after a reload.
 
 Some things to know:

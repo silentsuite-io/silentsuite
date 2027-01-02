@@ -11,7 +11,7 @@ Use **Manual** setup in Internet Accounts. Paste the full HTTPS address from the
    silentsuite-bridge --setup-macos-apple-accounts
    ```
 
-3. In **Keychain Access**, add the generated localhost certificate to your login keychain. Open the certificate and set **Trust > Secure Sockets Layer (SSL)** to **Always Trust**.
+3. The command opens the new certificate in **Keychain Access** and prints where it is saved. Add it to your login keychain. Open the certificate and set **Trust > Secure Sockets Layer (SSL)** to **Always Trust**.
 4. Restart the running Bridge so it picks up the HTTPS settings. If it starts at login (the installer default), run this in Terminal.
 
    ```bash
@@ -81,6 +81,14 @@ Make sure the SilentSuite Bridge is running. Open the dashboard URL shown by the
 - After SSL setup: `https://localhost:37358/`
 
 ### Certificate warning or account rejected
+
+The certificate is valid for 398 days. After that, Calendar and Contacts stop connecting. Create a new one, trust it as in step 3 of the setup and restart the Bridge:
+
+```bash
+silentsuite-bridge --setup-macos-apple-accounts --dns-san localhost --replace-existing
+```
+
+If the certificate is newer than that:
 
 1. Reopen **Keychain Access**.
 2. Find the generated localhost certificate from `silentsuite-bridge --setup-macos-apple-accounts`.
