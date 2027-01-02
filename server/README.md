@@ -356,6 +356,10 @@ Set both `ETEBASE_HOSTED_PLAN_URL` (the private Billing
 endpoint ending in `/internal/hosted-access`) and `ETEBASE_HOSTED_PLAN_TOKEN`
 (the dedicated 64-character lowercase hex bearer credential). Use HTTPS or an
 isolated local network. Missing or invalid responses block protected operations.
+A 503 whose body is exactly `{"allowed":false,"undecided":true}` means the service
+works but has no decision for this account. Shares from that account then count
+as paused for the people who receive them, as with a Free owner. Every other
+failure still blocks the request.
 
 Free storage counts current encrypted metadata and distinct linked chunks of live
 owned collections. Historical revisions stay available. Unlinked uploads have

@@ -29,6 +29,13 @@ def unavailable():
     return HttpError("hosted_unavailable", "Could not verify hosted access.", status_code=503)
 
 
+class Undecided(HttpError):
+    """Billing answered, but this account has no plan decision now. Unhandled, it is an outage like any other."""
+
+    def __init__(self):
+        super().__init__("hosted_unavailable", "Could not verify hosted access.", status_code=503)
+
+
 _pending = {}
 _guard = Lock()
 _request = ContextVar("hosted_request", default=None)
@@ -63,6 +70,14 @@ def plan(principal):
     if cache is not None:
         cache[principal] = (result, monotonic())
     return result
+
+
+def owner_plan(principal):
+    """The plan behind someone else's share. Without a decision the share is paused, as for a Free owner."""
+    try:
+        return plan(principal)
+    except Undecided:
+        return "free"
 
 
 def _coalesced(principal):
@@ -139,6 +154,9 @@ def _lookup(principal):
                 match = re.fullmatch(rb'\s*\{\s*"plan"\s*:\s*"(free|premium)"\s*}\s*', response.read(129))
                 if match and len(match[0]) <= 128:
                     return match[1].decode()
+            # Billing marks the one 503 that is no outage. A proxy or an older Billing never sends this body.
+            elif response.status == 503 and response.read(129) == b'{"allowed":false,"undecided":true}':
+                raise Undecided()
         finally:
             connection.close()
     except (HTTPException, OSError, ValueError):
@@ -226,8 +244,9 @@ def accessible(queryset, user_id, *, plans=None):
     # A backup cannot fetch another plan inside its database snapshot. Retry if a new owner appeared.
     if plans is not None and not (owners | {user_id}).issubset(plans):
         raise unavailable()
-    lookup = plan if plans is None else plans.__getitem__
-    allowed = Q(owner_id__in=[pk for pk in owners if lookup(pk) != "free"])
+    # One owner without a decision pauses only their share. An outage still fails the list.
+    owner_lookup, lookup = (owner_plan, plan) if plans is None else (plans.__getitem__, plans.__getitem__)
+    allowed = Q(owner_id__in=[pk for pk in owners if owner_lookup(pk) != "free"])
     if lookup(user_id) == "free":
         allowed &= Q(uid__in=incoming_choice(user_id))
     return queryset.filter(Q(owner_id=user_id) | allowed)
@@ -303,7 +322,9 @@ def write(user_id, uid, *, items=(), creating=False, upload=None):
             for item in items
         )
     )
-    plans = {} if deleting else {pk: plan(pk) for pk in {owner_id, user_id}}
+    plans = {} if deleting else {user_id: plan(user_id)}
+    if user_id != owner_id:
+        plans[owner_id] = owner_plan(owner_id)
     if user_id != owner_id and plans[owner_id] == "free":
         raise limited()
     free = plans.get(user_id) == "free"

@@ -104,7 +104,8 @@ def get_collection(
     collection = get_object_or_404(queryset, uid=collection_uid)
     hosted.require_active(collection.owner_id, user.pk)
     if collection.owner_id != user.pk and hosted.enabled():
-        hosted.require_sharing(collection.owner_id)
+        if hosted.owner_plan(collection.owner_id) == "free":
+            raise hosted.limited()
         if hosted.plan(user.pk) == "free" and collection.uid not in hosted.incoming_choice(user.pk):
             raise hosted.limited()
     return collection
