@@ -137,7 +137,10 @@ impl Builder {
             NotePart::Link {
                 target: Some(target),
             } => {
-                let start = format!("<a href=\"{}\">", glib::markup_escape_text(&target));
+                let target = glib::markup_escape_text(&target);
+                // The title shows where it goes. GTK reads it as markup once more.
+                let title = glib::markup_escape_text(&target);
+                let start = format!("<a href=\"{target}\" title=\"{title}\">");
                 self.start_inline(&start, "</a>");
             }
             NotePart::Link { target: None } => self.start_inline("", ""),
