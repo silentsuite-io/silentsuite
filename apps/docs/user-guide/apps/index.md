@@ -84,8 +84,8 @@ Jump to [Calendar](#calendar), [Contacts](#contacts) or [Tasks](#tasks).
 
 | App and version | Platform | Result and connection |
 |---|---|---|
-| [Tasks.org](./tasks-org.md) 15.14.2 | Android | **Works** with the Android app. Created, edited and deleted a task. |
-| [Tasks.org](./tasks-org.md) | Android | Not tested · Direct EteSync |
+| [Tasks.org](./tasks-org.md) 15.14.2 | Android | **Works** with the Android app. Created, edited and deleted a task. The Google Play version needs a paid Tasks.org subscription to sync. |
+| [Tasks.org](./tasks-org.md) 15.14.2 | Android | **Create verified** with direct EteSync. Editing and deleting were outside the test. |
 | OpenTasks | Android | Not tested · Android app |
 | jtx Board | Android | Not tested · Connection unverified |
 | DAVx⁵ 4.5.24-ose | Android | Not tested · External sharing |

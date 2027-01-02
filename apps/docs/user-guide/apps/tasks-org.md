@@ -6,8 +6,8 @@
 
 Install **Tasks.org** from one of these sources:
 
-- [Google Play](https://play.google.com/store/apps/details?id=org.tasks)
-- [F-Droid](https://f-droid.org/packages/org.tasks/)
+- [F-Droid](https://f-droid.org/packages/org.tasks/). Sync is free in this version.
+- [Google Play](https://play.google.com/store/apps/details?id=org.tasks). This version needs a paid Tasks.org subscription to sync with SilentSuite.
 
 ## Set Up
 

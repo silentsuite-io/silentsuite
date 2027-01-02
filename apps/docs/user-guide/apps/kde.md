@@ -1,6 +1,6 @@
 # KDE Kontact
 
-KDE's Kontact suite (KOrganizer, KAddressBook, KMail) has native Etebase support built into `kdepim-runtime`, allowing direct sync with `server.silentsuite.io` or your self-hosted server -- no DAV bridge required. On Debian and Ubuntu, use the [bridge](#alternative-via-dav-bridge) instead.
+KDE's Kontact suite (KOrganizer, KAddressBook, KMail) has native Etebase support built into `kdepim-runtime`, allowing direct sync with `server.silentsuite.io` or your self-hosted server -- no DAV bridge required. On Debian, Ubuntu, Fedora and CentOS, use the [bridge](#alternative-via-dav-bridge) instead.
 
 ## Install
 
@@ -13,20 +13,13 @@ The EteSync resource is part of `kdepim-runtime` but requires `libetebase`. Inst
 sudo pacman -S kdepim-runtime libetebase
 ```
 
-### Fedora / CentOS
-
-```bash
-sudo dnf copr enable daftaupe/etesync-rs
-sudo dnf install kdepim-runtime-etesync
-```
-
-### Debian / Ubuntu
+### Debian, Ubuntu, Fedora and CentOS
 
 Use the [SilentSuite Bridge](#alternative-via-dav-bridge). The Bridge works with both Free and Premium accounts. It also runs on newer releases such as Ubuntu 26.04.
 
 ### Other Distributions
 
-See the [EteSync KDE guide](https://www.etesync.com/guides/kde/) and the [developer blog](https://www.thejollyblog.tech/posts/KDE/etesync-v2-kontact) for build-from-source instructions.
+If your distribution has no EteSync resource, use the Bridge.
 
 ## Set Up
 
@@ -51,7 +44,7 @@ Your calendars, contacts, and task lists will appear in KOrganizer, KAddressBook
 
 ## Alternative: Via DAV Bridge
 
-On Debian and Ubuntu, or if the native resource is not available, use the [DAV bridge](./dav-bridge.md):
+On Debian, Ubuntu, Fedora and CentOS, or if the native resource is not available, use the [DAV bridge](./dav-bridge.md):
 
 1. Set up the [SilentSuite Bridge](./dav-bridge.md).
 2. In KOrganizer, add a **DAV groupware resource** and configure it manually.
@@ -62,7 +55,7 @@ On Debian and Ubuntu, or if the native resource is not available, use the [DAV b
 
 ### "EteSync Groupware Resource" not in the list
 
-The `kdepim-runtime-etesync` package (or equivalent) is not installed. On Debian and Ubuntu, use the [bridge](#alternative-via-dav-bridge) instead. On other distributions, install it following the instructions above and restart Kontact.
+Your `kdepim-runtime` was built without EteSync. On Debian, Ubuntu, Fedora and CentOS, use the [bridge](#alternative-via-dav-bridge) instead. On Arch Linux, install the packages above and restart Kontact.
 
 ### Sync errors
 

@@ -86,7 +86,9 @@ $expected = (Get-Content silentsuite-bridge-windows-x86_64.exe.sha256).Split()[0
 (Get-FileHash silentsuite-bridge-windows-x86_64.exe).Hash -eq $expected
 ```
 
-If this prints `False`, delete the file and download it again. You can either keep the release file name or rename it to `silentsuite-bridge.exe`, then run it from an already-open PowerShell or Windows Terminal window so any first-run errors stay visible:
+If this prints `False`, delete the file and download it again. If you don't want to keep the Bridge in Downloads, move it to a permanent folder now: the startup entry below points at the file where it is.
+
+You can either keep the release file name or rename it to `silentsuite-bridge.exe`, then run it from an already-open PowerShell or Windows Terminal window so any first-run errors stay visible:
 
 ```powershell
 cd $env:USERPROFILE\Downloads
@@ -96,9 +98,9 @@ cd $env:USERPROFILE\Downloads
 .\silentsuite-bridge-windows-x86_64.exe --background
 ```
 
-If you renamed the file, use `./silentsuite-bridge.exe` instead.
+If you renamed the file, use `.\silentsuite-bridge.exe` instead. Where this guide says `silentsuite-bridge`, use the name of your file. The short command works only after the PowerShell installer.
 
-`--login` only signs you in; it does not start the bridge. `--background` starts the bridge without a window, so it keeps running after you close PowerShell. `--install-autostart` starts it the same way each time you sign in to Windows. The startup entry points at the file where it is now, so move the file to a permanent folder first if you don't want to keep it in Downloads.
+`--login` only signs you in; it does not start the bridge. `--background` starts the bridge without a window, so it keeps running after you close PowerShell. `--install-autostart` starts it the same way each time you sign in to Windows.
 
 The bridge downloads have no tray icon. To see whether the bridge is running, open the dashboard at `http://localhost:37358/` in your browser. To stop a bridge started with `--background` or at sign-in, run:
 
@@ -133,13 +135,17 @@ All downloads are also available from the [GitHub releases](https://github.com/s
 
 ### 1. Start The Bridge And Log In
 
-After installation, run:
+The Linux and macOS installers and the Windows installer have already started the Bridge. Open the dashboard at `http://localhost:37358/`.
+
+If you downloaded the file yourself and the Bridge isn't running yet, start it:
 
 ```bash
 silentsuite-bridge
 ```
 
-This starts the local bridge and opens the dashboard at `http://localhost:37358/`. If your browser does not open automatically, open that URL yourself. Enter your account email and password in the dashboard setup form; the bridge authenticates with the server, stores your session locally, and starts syncing.
+Don't start it a second time. It then says that its port is already in use. Enter your account email and password in the dashboard setup form; the bridge authenticates with the server, stores your session locally, and starts syncing.
+
+For your own server, open **Advanced** in that form first and enter your **Server URL**.
 
 `silentsuite-bridge --login` is still available as a fallback or advanced path. Running it adds another account or re-authenticates the same account; it does not remove accounts that are already configured.
 
@@ -171,6 +177,8 @@ command, add `--reset-dav-password your@email.com` to that same file's name.
 Re-authenticating an existing account keeps its generated DAV password. After **Log out** or **Remove**, adding the account again generates a new DAV password. Update each connected app.
 
 You can always find these URLs on the dashboard at `http://localhost:37358/`.
+
+On a new install the Bridge puts a 🔒 in front of every event, task and contact name in your apps. To turn it off, untick **Show a lock (🔒) on events, tasks and contacts in your apps** on the dashboard.
 
 ### macOS Apple Internet Accounts HTTPS setup
 
@@ -499,6 +507,17 @@ If you installed the Bridge on Windows with the PowerShell installer, Docker is 
 
 To remove the local Bridge app from Windows 11, open PowerShell as your normal Windows user and run:
 
+First remove your accounts if you don't plan to use the Bridge here again. This deletes the decrypted local data. It no longer works once the program is gone:
+
+```powershell
+& "$env:LOCALAPPDATA\SilentSuite\silentsuite-bridge.exe" --list-accounts
+& "$env:LOCALAPPDATA\SilentSuite\silentsuite-bridge.exe" --remove-account your@email.com
+```
+
+If it says server sign-out will retry, keep the Bridge running and online before you uninstall it. It tries again every hour, so an hour or two is usually enough.
+
+Then remove the program:
+
 ```powershell
 # Stop the Bridge if it is running
 Get-Process silentsuite-bridge -ErrorAction SilentlyContinue | Stop-Process -Force
@@ -514,7 +533,7 @@ Remove-Item -Force "$env:LOCALAPPDATA\SilentSuite\silentsuite-bridge.exe", "$env
 Remove-Item -Recurse -Force "$env:LOCALAPPDATA\SilentSuite\silentsuite-bridge\temp" -ErrorAction SilentlyContinue
 ```
 
-This keeps your accounts, settings and the decrypted local cache in `%LOCALAPPDATA%\SilentSuite\silentsuite-bridge`, so a later install can use them again.
+If you skipped the first step, your accounts, settings and the decrypted local cache stay in `%LOCALAPPDATA%\SilentSuite\silentsuite-bridge`, so a later install can use them again.
 
 Optional: remove the Bridge install folder from your user `PATH`:
 
@@ -525,15 +544,6 @@ $newPath = ($userPath -split ";" | Where-Object { $_ -and $_ -ne "$env:LOCALAPPD
 ```
 
 Then sign out and back in, or restart Windows.
-
-If you want to remove local Bridge account data before deleting the executable, list the configured accounts and remove each one first:
-
-```powershell
-& "$env:LOCALAPPDATA\SilentSuite\silentsuite-bridge.exe" --list-accounts
-& "$env:LOCALAPPDATA\SilentSuite\silentsuite-bridge.exe" --remove-account your@email.com
-```
-
-If it says server sign-out will retry, keep the Bridge running and online before you uninstall it. It tries again every hour, so an hour or two is usually enough.
 
 Uninstalling the local Bridge only removes the desktop sync helper from this computer. It does not cancel a hosted SilentSuite subscription. To stop the renewal, open **Settings → Subscription** in the web app.
 
@@ -551,7 +561,7 @@ Uninstalling the local Bridge only removes the desktop sync helper from this com
 | `SILENTSUITE_LOG_LEVEL` | `INFO` | Log level (DEBUG, INFO, WARNING, ERROR) |
 | `SILENTSUITE_LISTENER_DETAIL` | unset | Print requested, bound and failed listener addresses even when stdout is not a terminal. By default those addresses appear only on an interactive terminal; the launchd log file, the systemd journal and redirected output receive bounded lines without addresses |
 
-For self-hosted servers:
+For self-hosted servers, you can enter the **Server URL** under **Advanced** in the dashboard's sign-in form instead. Variables only apply to a Bridge you start yourself in the same terminal, not to one that is already running:
 
 ```bash
 export SILENTSUITE_SERVER_URL=https://sync.your-domain.com
