@@ -1673,14 +1673,16 @@ def test_dashboard_hides_its_old_account_state_while_it_shows_a_new_dav_password
 const assert = require('node:assert/strict');
 const element = () => ({hidden: false, textContent: '', classList: {add: () => {}}, scrollIntoView: () => {}});
 const elements = {bridgeStatus: element(), accountList: element(), dashboardLoginPanel: element(),
-    davPasswordResult: element(), davPassword: element()};
+    davPasswordResult: element(), davPassword: element(), syncNowStatus: element()};
 elements.davPasswordResult.hidden = true;
+elements.syncNowStatus.textContent = 'Sign in to an account first.';
 global.document = {getElementById: (id) => elements[id]};
 showDavPassword('synthetic');
 assert.equal(elements.davPassword.textContent, 'synthetic');
 assert.equal(elements.davPasswordResult.hidden, false);
 assert.equal(elements.bridgeStatus.hidden, true);
 assert.equal(elements.accountList.hidden, true);
+assert.equal(elements.syncNowStatus.textContent, '');
 """
     result = subprocess.run(
         [NODE, "-e", _extract_js_function(html, "showDavPassword") + harness],

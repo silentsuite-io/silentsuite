@@ -1462,6 +1462,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                 // Rendered before the sign-in, so out of date until Done reloads the page.
                 document.getElementById('bridgeStatus').hidden = true;
                 document.getElementById('accountList').hidden = true;
+                document.getElementById('syncNowStatus').textContent = '';
                 var panel = document.getElementById('davPasswordResult');
                 document.getElementById('davPassword').textContent = password;
                 panel.hidden = false;
