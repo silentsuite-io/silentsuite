@@ -257,10 +257,11 @@ class Contact {
                     is Url -> c.urls += LabeledProperty(prop, findLabel(prop.group))
                     is Categories -> c.categories.addAll(prop.values)
 
-                    is Birthday -> c.birthDay = checkVCard3PartialDate(prop)
-                    is Anniversary -> c.anniversary = checkVCard3PartialDate(prop)
+                    // The phone has no place for a date in words or a linked person; keep those as they are.
+                    is Birthday -> if (prop.text == null) c.birthDay = checkVCard3PartialDate(prop) else remove = false
+                    is Anniversary -> if (prop.text == null) c.anniversary = checkVCard3PartialDate(prop) else remove = false
 
-                    is Related -> StringUtils.trimToNull(prop.text)?.let { c.relations += prop }
+                    is Related -> if (StringUtils.trimToNull(prop.text) != null) c.relations += prop else remove = prop.uri == null
                     is Photo -> {
                         val bytes = prop.data ?: prop.url?.let { url ->
                             if (url.startsWith("data:", ignoreCase = true))
@@ -284,7 +285,6 @@ class Contact {
                     // remove properties that don't apply anymore
                     is ProductId,
                     is Revision,
-                    is SortString,
                     is Source -> {
                         /* remove = true */
                     }
@@ -346,9 +346,7 @@ class Contact {
                 for (prop in vCard.extendedProperties) {
                     if (!prop.propertyName.equals("BDAY", true))
                         continue
-                    // ez-vcard may move VALUE=text from parameters into the raw data type.
-                    if (prop.dataType == ezvcard.VCardDataType.TEXT ||
-                        prop.getParameter("VALUE")?.split(',')?.any { it.trim().equals("text", true) } == true)
+                    if (isText(prop))
                         continue
                     val match = monthDay.matchEntire(prop.value?.trim() ?: continue) ?: continue
                     val month = match.groupValues[1].toInt()
@@ -370,20 +368,33 @@ class Contact {
             // remove properties which
             // - couldn't be parsed (and thus are treated as extended/unknown properties), and
             // - must occur once max.
-            arrayOf("ANNIVERSARY", "BDAY", "KIND", "N", "PRODID", "REV", "UID").forEach {
-                vCard.removeExtendedProperty(it)
+            // A date in words is no parsing error; vCard 3 cards only have it in this form.
+            arrayOf("ANNIVERSARY" to c.anniversary, "BDAY" to c.birthDay, "KIND" to null, "N" to null,
+                    "PRODID" to null, "REV" to null, "UID" to null).forEach { (name, known) ->
+                val unparsed = vCard.removeExtendedProperty(name)
+                if (known == null && (name == "ANNIVERSARY" || name == "BDAY"))
+                    unparsed.firstOrNull { isText(it) }?.let { vCard.addProperty(it) }
             }
+
+            // what stays needs its labels
+            val groups = vCard.properties.mapNotNull { it.group?.lowercase(Locale.ROOT) }.toSet()
+            labels.filter { it.group?.lowercase(Locale.ROOT) in groups }.forEach { vCard.addProperty(it) }
 
             // store all remaining properties into unknownProperties
             if (vCard.properties.isNotEmpty() || vCard.extendedProperties.isNotEmpty())
                 try {
-                    c.unknownProperties = vCard.write()
+                    // not strict: properties of the other vCard version stay, too
+                    c.unknownProperties = Ezvcard.write(vCard).versionStrict(false).go()
                 } catch(e: Exception) {
                     Constants.log.warning("Couldn't serialize unknown properties, dropping them")
                 }
 
             return c
         }
+
+        /** ez-vcard may move VALUE=text from parameters into the raw data type. */
+        private fun isText(prop: RawProperty) = prop.dataType == ezvcard.VCardDataType.TEXT ||
+                prop.getParameter("VALUE")?.split(',')?.any { it.trim().equals("text", true) } == true
 
         private fun uriToUID(uriString: String?): String? {
             if (uriString == null)
@@ -527,7 +538,10 @@ class Contact {
 
         fun addLabel(labeledProperty: LabeledProperty<VCardProperty>) {
             labeledProperty.label?.let {
-                val group = "group${labelIterator.incrementAndGet()}"
+                var group: String
+                do
+                    group = "group${labelIterator.incrementAndGet()}"
+                while (vCard.properties.any { kept -> kept !== labeledProperty.property && kept.group.equals(group, true) })
                 labeledProperty.property.group = group
 
                 val label = vCard.addExtendedProperty(LabeledProperty.PROPERTY_AB_LABEL, it)
@@ -609,6 +623,11 @@ class Contact {
             }
             return null
         }
+        // A date chosen on the phone replaces a retained one in words.
+        if (anniversary != null)
+            vCard.removeExtendedProperty("ANNIVERSARY")
+        if (birthDay != null)
+            vCard.removeExtendedProperty("BDAY")
         anniversary?.let { vCard.anniversary = dateOrPartialDate(it) { time -> Anniversary(time, false) } }
         birthDay?.let { vCard.birthday = dateOrPartialDate(it) { time -> Birthday(time, false) } }
 
