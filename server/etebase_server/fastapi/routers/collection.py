@@ -745,6 +745,17 @@ def item_bulk_common(
 
         data.validate_db(collection_object)
 
+        # Nobody would see an entry added to a deleted collection, yet its client would count it as saved.
+        # Checked after the dependencies, whose conflict tells current clients to read the collection again.
+        main_uid = collection_object.uid
+        if any(item.uid != main_uid and not item.content.deleted for item in data.items) and not any(
+            item.uid == main_uid and not item.content.deleted for item in data.items
+        ):
+            if models.CollectionItemRevision.objects.filter(
+                item__parent=collection_object, current=True, deleted=True
+            ).exists():
+                raise HttpError("does_not_exist", "The collection is deleted.", status_code=status.HTTP_404_NOT_FOUND)
+
         errors: t.List[HttpError] = []
         batch_chunks = None
         if len(data.items) > 1 and connection.vendor in ("postgresql", "sqlite"):
