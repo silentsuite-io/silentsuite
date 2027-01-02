@@ -125,7 +125,7 @@ describe('Header route title', () => {
     const label = en.SharedChrome.e2eEncrypted
     const lock = screen.getByRole('img', { name: label })
     expect(screen.getByRole('heading', { level: 1 }).nextElementSibling).toBe(lock)
-    expect(lock).toHaveAttribute('title', label)
+    expect(lock).toHaveAttribute('aria-label', label)
     expect(screen.queryByText(label)).toBeNull()
   })
 

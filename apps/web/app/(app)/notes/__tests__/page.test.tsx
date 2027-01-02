@@ -1486,7 +1486,7 @@ describe('NotesPage', () => {
       expect(all[0]).not.toHaveTextContent('Preview')
       fireEvent.click(all[0]!)
       expect(all[0]).toHaveAttribute('aria-pressed', 'true')
-      expect(all[0]).toHaveAttribute('title', 'Return to editor')
+      expect(all[0]).toHaveAttribute('data-hover-text', 'Return to editor')
     })
 
     /** A screen that starts below the breakpoint; the returned function crosses it. */
