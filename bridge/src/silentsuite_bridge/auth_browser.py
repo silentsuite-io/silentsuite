@@ -432,7 +432,7 @@ AUTH_PAGE_HTML = """<!DOCTYPE html>
         <div class="spinner" id="spinner">Authenticating...</div>
         <div id="davPasswordResult" hidden>
             <h1>Save your DAV password</h1>
-            <p>Use this password in your calendar and contacts apps. Save it now. The bridge only shows it when it is generated.</p>
+            <p>It is shown only once. Use it in your calendar and contacts apps.</p>
             <div class="password-row">
                 <code id="davPassword"></code>
                 <button type="button" class="copy-btn" onclick="copy(event, 'davPassword')">Copy</button>
