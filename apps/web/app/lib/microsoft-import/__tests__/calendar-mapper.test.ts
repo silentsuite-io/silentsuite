@@ -349,9 +349,46 @@ describe('Microsoft calendar mapping: single events and fields', () => {
   })
 })
 
+describe('Microsoft calendar mapping: meetings', () => {
+  const link = 'https://teams.example.com/l/meetup-join/1'
+  const meeting = (overrides: Partial<GraphEvent>) => map([master({
+    type: 'singleInstance', recurrence: undefined, onlineMeeting: { joinUrl: link }, ...overrides,
+  })]).units[0]!
+
+  it('keeps the meeting link once, and only a web link', () => {
+    expect(written(meeting({})).description).toBe(link)
+    expect(meeting({ body: { contentType: 'text', content: 'Agenda\r\n' } }).description).toBe(`Agenda\n\n${link}`)
+    expect(meeting({ body: { contentType: 'text', content: `Join: <${link}>` } }).description).toBe(`Join: <${link}>`)
+    expect(meeting({ location: { displayName: link } }).description).toBeUndefined()
+    expect(meeting({ onlineMeeting: { joinUrl: 'javascript:alert(1)' } }).description).toBeUndefined()
+    expect(meeting({ onlineMeeting: null }).description).toBeUndefined()
+  })
+
+  it('imports a declined meeting as free time without a reminder', () => {
+    const declined = meeting({ responseStatus: { response: 'declined' } })
+    expect(declined.transp).toBe('TRANSPARENT')
+    expect(declined.valarms).toBeUndefined()
+    const accepted = meeting({ responseStatus: { response: 'accepted' } })
+    expect(accepted.transp).toBeUndefined()
+    expect(accepted.valarms).toHaveLength(1)
+  })
+
+  it('applies both to a single occurrence of a series', () => {
+    const { units } = map([master({ exceptionOccurrences: [exception('2026-06-08T07:00:00Z', {
+      isReminderOn: true, reminderMinutesBeforeStart: 10, responseStatus: { response: 'declined' }, onlineMeeting: { joinUrl: link },
+    })] })])
+    expect(units[0]!.transp).toBeUndefined()
+    expect(units[0]!.valarms).toHaveLength(1)
+    const occurrence = units[0]!.overrides![0]!
+    expect(occurrence).toContain('TRANSP:TRANSPARENT')
+    expect(occurrence).toContain(`DESCRIPTION:${link}`)
+    expect(occurrence).not.toContain('BEGIN:VALARM')
+  })
+})
+
 describe('Microsoft calendar projections and zones', () => {
   it('selects the plan fields', () => {
-    const f = 'id,iCalUId,type,subject,body,location,start,end,isAllDay,originalStartTimeZone,originalEndTimeZone,showAs,isReminderOn,reminderMinutesBeforeStart,isCancelled'
+    const f = 'id,iCalUId,type,subject,body,location,start,end,isAllDay,originalStartTimeZone,originalEndTimeZone,showAs,isReminderOn,reminderMinutesBeforeStart,isCancelled,onlineMeeting,responseStatus'
     expect(EVENT_FIELDS.join(',')).toBe(f)
     expect(LIST_SELECT).toBe(`${f},recurrence`)
     expect(MASTER_SELECT).toBe(`${f},recurrence,cancelledOccurrences,exceptionOccurrences`)

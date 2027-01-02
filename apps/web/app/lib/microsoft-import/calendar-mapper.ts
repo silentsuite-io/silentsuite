@@ -44,6 +44,8 @@ export interface GraphEvent {
   isReminderOn?: boolean
   reminderMinutesBeforeStart?: number
   isCancelled?: boolean
+  onlineMeeting?: { joinUrl?: string } | null
+  responseStatus?: { response?: string }
   recurrence?: GraphRecurrence | null
   originalStart?: string
   cancelledOccurrences?: string[]
@@ -62,7 +64,7 @@ export interface GraphCalendar {
 export const EVENT_FIELDS: readonly string[] = Object.freeze([
   'id', 'iCalUId', 'type', 'subject', 'body', 'location', 'start', 'end', 'isAllDay',
   'originalStartTimeZone', 'originalEndTimeZone', 'showAs', 'isReminderOn',
-  'reminderMinutesBeforeStart', 'isCancelled',
+  'reminderMinutesBeforeStart', 'isCancelled', 'onlineMeeting', 'responseStatus',
 ])
 export const LIST_SELECT = [...EVENT_FIELDS, 'recurrence'].join(',')
 export const MASTER_SELECT = [...EVENT_FIELDS, 'recurrence', 'cancelledOccurrences', 'exceptionOccurrences'].join(',')
@@ -167,22 +169,28 @@ function allDayOf(value: GraphDateTimeTimeZone | undefined, originalZone: string
 
 // ---- fields --------------------------------------------------------------------------------
 
+const isDeclined = (event: GraphEvent) => event.responseStatus?.response === 'declined'
+
 function alarmsFor(event: GraphEvent): VAlarm[] | undefined {
+  if (isDeclined(event)) return undefined
   const m = event.reminderMinutesBeforeStart
   if (event.isReminderOn !== true || typeof m !== 'number' || !Number.isInteger(m) || m < 0) return undefined
   return [{ action: 'DISPLAY', trigger: m === 0 ? 'PT0S' : `-PT${m}M`, description: 'Reminder' }]
 }
 
 function textFields(event: GraphEvent): Partial<VEvent> {
-  const description = event.body?.content && (event.body.contentType ?? 'text').toLowerCase() === 'text'
+  const body = event.body?.content && (event.body.contentType ?? 'text').toLowerCase() === 'text'
     ? event.body.content.trimEnd()
     : ''
   const location = event.location?.displayName?.trim()
+  const link = event.onlineMeeting?.joinUrl?.trim()
+  const addLink = link && /^https:\/\/\S+$/i.test(link) && !body.includes(link) && !location?.includes(link)
+  const description = [body, addLink ? link : ''].filter(Boolean).join('\n\n')
   return {
     ...(event.subject ? { summary: event.subject } : {}),
     ...(description ? { description } : {}),
     ...(location ? { location } : {}),
-    ...(event.showAs === 'free' ? { transp: 'TRANSPARENT' } : {}),
+    ...(event.showAs === 'free' || isDeclined(event) ? { transp: 'TRANSPARENT' } : {}),
   }
 }
 
