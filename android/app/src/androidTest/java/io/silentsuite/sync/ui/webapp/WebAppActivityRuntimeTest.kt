@@ -502,6 +502,26 @@ class WebAppActivityRuntimeTest {
                     scenario.moveToState(Lifecycle.State.RESUMED)
                     awaitPage(scenario, START_TITLE)
                     assertEquals(listOf(account to CalendarContract.AUTHORITY), afterGrant.toList())
+
+                    // Manual chosen while access is missing: Android's own switch stays on, and still nothing is sent.
+                    val policy = SystemSyncPolicy(context)
+                    val interval = checkNotNull(policy.read(account, row.creationId)).interval
+                    granted.set(false)
+                    scenario.moveToState(Lifecycle.State.STARTED)
+                    scenario.moveToState(Lifecycle.State.RESUMED)
+                    assertEquals(mapOf(SystemSyncPolicy.Type.CALENDAR to false), policy.phoneAccess(account, row.creationId))
+                    policy.setInterval(account, row.creationId, AccountSettings.SYNC_INTERVAL_MANUALLY)
+                    try {
+                        assertTrue(ContentResolver.getSyncAutomatically(account, CalendarContract.AUTHORITY))
+                        scenario.moveToState(Lifecycle.State.STARTED)
+                        granted.set(true)
+                        assertEquals(emptyMap<SystemSyncPolicy.Type, Boolean>(), policy.phoneAccess(account, row.creationId))
+                        scenario.moveToState(Lifecycle.State.RESUMED)
+                        awaitPage(scenario, START_TITLE)
+                        assertEquals(listOf(account to CalendarContract.AUTHORITY), afterGrant.toList())
+                    } finally {
+                        policy.setInterval(account, row.creationId, interval)
+                    }
                 } } finally {
                     ContentResolver.setSyncAutomatically(account, CalendarContract.AUTHORITY, false)
                     ContentResolver.setIsSyncable(account, CalendarContract.AUTHORITY, 0)
