@@ -367,7 +367,7 @@ function refresh(origin: LinkSession): Promise<void> {
     while (origin.moves.length > 0 && canEditLinks()) {
       assertWritable(origin)
       const move = origin.moves[0]!
-      pairs = await transport.remapNote(move.source, move.destination)
+      pairs = await (move.domain === 'contacts' ? transport.remapContact : transport.remapNote)(move.source, move.destination)
       origin.moves.shift()
     }
     await publish(origin, pairs)

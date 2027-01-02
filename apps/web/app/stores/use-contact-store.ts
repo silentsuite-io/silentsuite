@@ -3,7 +3,7 @@
 import { create } from 'zustand'
 import type { Contact, SyncStatus } from '@silentsuite/core'
 import { unescapeVCardText } from '@silentsuite/core/utils/vcard-parser'
-import { useEtebaseStore, type ContactCreateAttempt } from '@/app/stores/use-etebase-store'
+import { useEtebaseStore, type ContactCreateAttempt, type MoveUnconfirmed } from '@/app/stores/use-etebase-store'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { AccountBoundaryChangedError, getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { requestBirthdayReconcile } from '@/app/lib/birthday-calendar/trigger'
@@ -16,6 +16,7 @@ import { serverImportSourceKeys } from '@/app/lib/google-import/reconcile'
 import { importSourceKeyOf, importSourceKeys, importSourceLine } from '@/app/lib/google-import/source-key'
 import type { ImportChoice } from '@/app/components/import/use-import-choice'
 import type { ImportFacts } from '@/app/lib/import-report'
+import { listTakesMoves } from '@/app/lib/task-move'
 import { foldForSearch } from '@/app/lib/note-search-fold'
 import { showErrorToast } from '@/app/stores/use-toast-store'
 import { useContactListStore } from '@/app/stores/use-contact-list-store'
@@ -59,6 +60,12 @@ export type CreateContactResult =
   | { kind: 'rejected' }
   | { kind: 'uncertain'; retry: () => Promise<CreateContactResult> }
 
+/**
+ * How a move to another address book ended. 'copy-unknown': the copy's answer was lost, and the
+ * original stays. 'kept-both': nothing confirmed that the original is gone.
+ */
+export type ContactMoveResult = { kind: 'moved'; id: string } | { kind: 'failed' | 'offline' | MoveUnconfirmed }
+
 /** What the selected detail shows for a contact's unsettled draft (#744 §10). */
 export type ContactSaveState = 'pending' | 'queued' | 'refused'
 
@@ -80,6 +87,7 @@ interface ContactActions {
   setContactFavorite: (id: string, value: boolean) => Promise<boolean>
   /** Removes the contact only after the server delete is accepted; resolves false otherwise. */
   deleteContact: (id: string) => Promise<boolean>
+  moveContact: (id: string, listId: string) => Promise<ContactMoveResult>
   setSearchQuery: (query: string) => void
   /**
    * Resolves the requested count only when every contact was committed and published in the
@@ -879,6 +887,67 @@ export const useContactStore = create<ContactState & ContactActions>()(
         requestBirthdayReconcile(accountEpoch)
         publishSaveState(id)
         return true
+      },
+
+      moveContact: async (id, listId) => {
+        if (!useAuthStore.getState().canWrite()) throw new Error('Your subscription has ended. Upgrade to make changes.')
+        const accountEpoch = getAccountEpoch()
+        const shown = get().contacts.find((entry) => entry.id === id)
+        const { lists } = useContactListStore.getState()
+        const { hostedPlan } = useAuthStore.getState()
+        const source = lists.find((list) => list.id === shown?.listId)
+        const target = lists.find((list) => list.id === listId)
+        if (!shown?.revision || !source || source.id === listId) return { kind: 'failed' }
+        if (!listTakesMoves(source, hostedPlan) || !listTakesMoves(target, hostedPlan)) return { kind: 'failed' }
+        // Not queued: a queued move would delete the original without checking that it is unchanged.
+        if (!navigator.onLine) return { kind: 'offline' }
+        // A draft, a photo still being read or unsaved typing is not in the record this move copies.
+        const unsaved = () => Boolean(liveLedger(id)) || hasContactFieldDraft(id) || (contactOwners.get(id)?.pendingPhotos ?? 0) > 0
+        if (unsaved()) return { kind: 'failed' }
+
+        const etebase = useEtebaseStore.getState()
+        const item = etebase.itemCache.get(id)
+        const guard = captureOfflineQueueAccountGuard(etebase)
+        if (!guard || !item || item.isDeleted || etebase.itemCollectionMap.get(id) !== source.id) return { kind: 'failed' }
+        let unconfirmed: MoveUnconfirmed | undefined
+        try {
+          const { savedRevisionOf } = await import('@silentsuite/core')
+          // The vCard travels as it is, so nothing this app does not know is lost. The copied text, the
+          // contact on screen and the revision the original is deleted at are the same record.
+          const raw = await item.getContent()
+          const content = typeof raw === 'string' ? raw : new TextDecoder().decode(raw)
+          const waiting = await readOutstanding({ collectionType: 'contacts', itemUid: id }, guard)
+          assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
+          if (waiting.length > 0 || unsaved() || savedRevisionOf(item) !== shown.revision
+            || get().contacts.find((entry) => entry.id === id)?.revision !== shown.revision
+            || useEtebaseStore.getState().itemCache.get(id) !== item) return { kind: 'failed' }
+
+          let revision: string | null = null
+          const movedId = await etebase.moveItem('contacts', id, content, listId, source.id, undefined, {
+            sourceRevision: shown.revision,
+            keepBothOnNetworkError: true,
+            suppressErrorToast: true,
+            onSaved: (etag) => { revision = etag },
+            onUnconfirmed: (state) => { unconfirmed = state },
+          })
+          if (!isCurrentAccountEpoch(accountEpoch)) return { kind: 'failed' }
+          if (!movedId) return { kind: unconfirmed ?? 'failed' }
+          const moved: StoredContact = { ...shown, id: movedId, listId, revision }
+          // Typing begun while the move ran stays on the original, as after a delete; the copy joins the list.
+          const keep = unsaved()
+          // A sync during the move may have removed the original or listed the copy already.
+          set((state) => {
+            const others = state.contacts.filter((entry) => entry.id !== movedId)
+            return { contacts: !keep && others.some((entry) => entry.id === id)
+              ? others.map((entry) => (entry.id === id ? moved : entry))
+              : [...others, moved] }
+          })
+          requestBirthdayReconcile(accountEpoch)
+          return { kind: 'moved', id: movedId }
+        } catch (err) {
+          if (isCurrentAccountEpoch(accountEpoch)) console.error('[contact-store] Failed to move contact', getSafeErrorDetails(err))
+          return { kind: unconfirmed ?? 'failed' }
+        }
       },
 
       setSearchQuery: (query: string) => set({ searchQuery: query }),

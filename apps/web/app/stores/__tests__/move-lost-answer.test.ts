@@ -226,6 +226,25 @@ describe('a move whose answer is lost keeps the copy', () => {
     return statuses
   }
 
+  /** Another device deletes `target`, which this one has not synced yet: before the move, or after the move read it. */
+  async function moveIntoDeleted(account: any, target: any, when: 'before' | 'after the read', move: () => Promise<unknown>) {
+    const remove = async () => {
+      const gone = await account.getCollectionManager().fetch(target.uid)
+      gone.delete()
+      server.replaceCollection(gone)
+    }
+    if (when === 'before') {
+      await remove()
+      return move()
+    }
+    const copy = server.holdNext(isWriteTo(target))
+    const moving = move()
+    await copy.arrived
+    await remove()
+    copy.release(false)
+    return moving
+  }
+
   async function shownNote() {
     const { account, collection, item } = await makeSavedNote(BASE_TITLE, BASE_BODY)
     server.seed(collection, [item])
@@ -1064,6 +1083,18 @@ describe('a move whose answer is lost keeps the copy', () => {
       return (await liveTexts(account, collection)).length
     }
 
+    it.each(['before', 'after the read'] as const)('keeps the event when its new calendar was deleted elsewhere (%s)', async (when) => {
+      const { account, source, target, item, content } = await shownEvent()
+
+      await moveIntoDeleted(account, target, when, () => useCalendarStore.getState().updateEvent(item.uid, { calendarId: target.uid }))
+
+      expect(await serverState(account, source, item.uid)).toBe(content)
+      expect(await liveEventCount(account, target)).toBe(0)
+      expect(useCalendarStore.getState().events.map((event) => [event.id, event.calendarId])).toEqual([[item.uid, source.uid]])
+      expect(await getAll(queueGuard())).toEqual([])
+      expect(toastMock.showErrorToast).toHaveBeenCalledWith('Failed to move event. Please try again.')
+    })
+
     it('a single event move whose source delete lands but answers 502 keeps the event in the new calendar and sends the delete at once', async () => {
       const { account, source, target, item } = await shownEvent()
       const sourceWrites = answerFirstWrite(source, 502, true)
@@ -1371,6 +1402,15 @@ describe('a move whose answer is lost keeps the copy', () => {
       expect(text).toContain('SUMMARY:Water all plants')
       for (const line of ['RRULE:FREQ=WEEKLY', 'X-OTHER-APP:kept', 'TRIGGER:-PT15M', 'UID:vtodo-move']) expect(text).toContain(line)
       expect(useTaskStore.getState().tasks[0]?.title).toBe('Water all plants')
+    })
+
+    it.each(['before', 'after the read'] as const)('keeps the task when its new list was deleted elsewhere (%s)', async (when) => {
+      const shown = await shownTask()
+
+      expect(await moveIntoDeleted(shown.account, shown.target, when, () => move(shown.item, shown.target))).toBe('failed')
+
+      await expectUnmoved(shown)
+      expect(await getAll(queueGuard())).toEqual([])
     })
 
     it('keeps the task in its list when the copy is refused', async () => {

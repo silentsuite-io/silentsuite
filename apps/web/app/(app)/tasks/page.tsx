@@ -25,7 +25,8 @@ import { useTimeFormat } from '@/app/hooks/use-time-format'
 import { usePreferencesSyncStore } from '@/app/stores/use-preferences-sync-store'
 import { formatDate, formatEventTimeInput } from '@/app/lib/date'
 import { canWriteCollection, defaultWritableListId, findItemCollection } from '@/app/lib/collection-access'
-import { hasTaskRelation } from '@/app/lib/task-move'
+import { hasTaskRelation, listTakesMoves } from '@/app/lib/task-move'
+import { ITEM_MENU_ROW, useItemMenu, type ItemAction } from '@/app/components/item-menu'
 
 import { PullToRefresh } from '@/app/components/PullToRefresh'
 import { MobileAddButton } from '@/app/components/MobileAddButton'
@@ -1388,6 +1389,47 @@ function TaskItem({ task, onEdit, now, onUndo }: { onUndo: (undo: UndoTick) => v
 
   const dueText = !expanded && task.due_date ? dueLabel(tp, task, timeFormat, closed, now) : null
 
+  const toggle = () => {
+    if (!canWrite) return
+    haptic(task.completed ? 'selection' : 'tap')
+    if (!task.completed && isRepeatingTask(task)) {
+      void toggleComplete(task.id, { confirmEnd: () => window.confirm(tp('endSeries')), onUndo })
+    } else {
+      void toggleComplete(task.id)
+    }
+  }
+
+  const moveTo = async (listId: string) => {
+    let outcome: TaskMoveOutcome = 'failed'
+    try {
+      outcome = await useTaskStore.getState().moveTask(task.id, listId)
+    } catch {
+      // Access or the session can change before the move starts.
+    }
+    // The store itself says when the task may be in both lists.
+    if (outcome !== 'moved' && outcome !== 'kept-both') showErrorToast(tp(MOVE_ERRORS[outcome]))
+  }
+
+  // Each entry is the row's own control, with its questions; a move has the editor's rules.
+  const { rowProps, menu } = useItemMenu(task.title || tp('untitled'), (): ItemAction[] => {
+    if (!canWrite) return []
+    const { lists } = useTaskListStore.getState()
+    const { hostedPlan } = useAuthStore.getState()
+    const source = findItemCollection(lists, task.listId)
+    const movable = useSyncStore.getState().isOnline && listTakesMoves(source, hostedPlan)
+      && !hasTaskRelation(task, useTaskStore.getState().tasks)
+    return [
+      { id: task.completed ? 'reopen' : 'done', onSelect: toggle },
+      { id: 'edit', onSelect: () => onEdit(task) },
+      {
+        id: 'move',
+        choices: movable ? lists.filter((list) => list.id !== source?.id && listTakesMoves(list, hostedPlan)) : [],
+        onChoose: (listId) => void moveTo(listId),
+      },
+      { id: 'delete', onSelect: () => setConfirmDelete(true) },
+    ]
+  })
+
   return (
     <div
       // As in Notes, older Safari cannot find text in skipped rows. Keep expanded editors fully laid out.
@@ -1395,20 +1437,12 @@ function TaskItem({ task, onEdit, now, onUndo }: { onUndo: (undo: UndoTick) => v
         expanded ? '' : 'supports-[anchor-name:--a]:[content-visibility:auto] [contain-intrinsic-height:auto_64px] md:[contain-intrinsic-height:auto_44px]'
       }`}
     >
-      {/* Main row */}
-      <div className="flex items-center gap-3 max-md:gap-1.5 px-3 py-2.5">
+      {/* Main row. The opened panel below is outside the menu: its fields keep the browser's own. */}
+      <div {...rowProps} className={`flex items-center gap-3 max-md:gap-1.5 rounded-lg px-3 py-2.5 ${ITEM_MENU_ROW}`}>
         {/* Checkbox */}
         <button
           type="button"
-          onClick={() => {
-            if (!canWrite) return
-            haptic(task.completed ? 'selection' : 'tap')
-            if (!task.completed && isRepeatingTask(task)) {
-              void toggleComplete(task.id, { confirmEnd: () => window.confirm(tp('endSeries')), onUndo })
-            } else {
-              void toggleComplete(task.id)
-            }
-          }}
+          onClick={toggle}
           disabled={!canWrite}
           className={`max-md:min-h-[44px] max-md:min-w-[44px] flex shrink-0 items-center justify-center ${!canWrite ? 'opacity-50 cursor-not-allowed' : ''}`}
           aria-label={task.completed ? tp('markIncomplete') : tp('markComplete')}
@@ -1580,6 +1614,8 @@ function TaskItem({ task, onEdit, now, onUndo }: { onUndo: (undo: UndoTick) => v
           </div>
         </div>
       )}
+
+      {menu}
 
       {/* Delete confirmation, in the body so it paints above the bottom nav */}
       {confirmDelete && typeof document !== 'undefined' && createPortal(

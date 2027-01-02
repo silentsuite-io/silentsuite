@@ -58,7 +58,7 @@ import { useNotebookNewNoteStore } from '@/app/stores/use-notebook-new-note-stor
 import { NoteNotCreatedError, type NoteNotCreatedReason } from '@/app/lib/note-not-created'
 import { foldForSearch, noteMatchesFoldedQuery } from '@/app/lib/note-search-fold'
 import { sortNotebooksForDisplay } from '@/app/lib/notebook-order'
-import { showErrorToast, showWarningToast } from '@/app/stores/use-toast-store'
+import { showErrorToast, showWarningToast, useToastStore } from '@/app/stores/use-toast-store'
 import { ReportFailureLink } from '@/app/components/report-failure-link'
 import { useSyncStore } from '@/app/stores/use-sync-store'
 import { useTabOnlySession } from '@/app/lib/tab-only-changes'
@@ -74,6 +74,7 @@ import { openCollectionMenu, useCollectionMenu } from '@/app/components/collecti
 import { MobileCollectionSheet } from '@/app/components/MobileCollectionSheet'
 import { NotesEmptyState } from '@/app/components/empty-state'
 import { ConfirmDialog } from '@/app/components/confirm-dialog'
+import { ITEM_MENU_ROW, useItemMenu, type ItemAction } from '@/app/components/item-menu'
 import type { RefusedInput } from './MarkdownEditor'
 import { FocusReporter, NewNoteButton } from './NewNoteButton'
 import { NotebookFilterLabel, NotebookFilterStatus } from './NotebookFilterLabel'
@@ -311,7 +312,7 @@ function formatNoteDate(date: Date, dateFormat: DateFormat, timeFormat: TimeForm
 // memo: the page re-renders on every selection, focus and editor change, and without it each of those
 // rendered all 5,000 rows again. A row draws only from these props (and the locale, which reaches it
 // through context), so the default shallow comparison is enough; the two handlers must stay stable.
-const NoteRow = memo(function NoteRow({ note, notebook, selected, dateLabel, tabStop, onSelect, onFocus }: {
+const NoteRow = memo(function NoteRow({ note, notebook, selected, dateLabel, tabStop, onSelect, onFocus, actions }: {
   note: Note
   /** Named on the row while the list spans several notebooks. */
   notebook?: Notebook
@@ -322,10 +323,15 @@ const NoteRow = memo(function NoteRow({ note, notebook, selected, dateLabel, tab
   /** Receives the row's note id and the click, whose `detail` is 0 when the keyboard opened the note. */
   onSelect: (noteId: string, event: ReactMouseEvent<HTMLButtonElement>) => void
   onFocus: (noteId: string) => void
+  /** What the row's menu offers for the note now. */
+  actions: (noteId: string) => ItemAction[]
 }) {
   const t = useTranslations('Notes')
+  const { rowProps, menu } = useItemMenu(note.title.trim() || t('untitled'), () => actions(note.id))
   return (
+    <>
     <button
+      {...rowProps}
       type="button"
       onClick={(event) => onSelect(note.id, event)}
       onFocus={() => onFocus(note.id)}
@@ -334,7 +340,7 @@ const NoteRow = memo(function NoteRow({ note, notebook, selected, dateLabel, tab
       aria-current={selected ? 'true' : undefined}
       // translate="no": a browser's page translation would send the note text to its service.
       translate="no"
-      className={`w-full rounded-lg px-3 py-2.5 text-left transition-colors focus-visible:-outline-offset-2 ${
+      className={`w-full rounded-lg px-3 py-2.5 text-left transition-colors focus-visible:-outline-offset-2 ${ITEM_MENU_ROW} ${
         selected
           ? 'bg-emerald-500/10'
           : 'bg-[rgb(var(--surface))] hover:bg-emerald-500/5'
@@ -366,6 +372,8 @@ const NoteRow = memo(function NoteRow({ note, notebook, selected, dateLabel, tab
         </div>
       </div>
     </button>
+    {menu}
+    </>
   )
 })
 
@@ -1747,7 +1755,8 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
   const [collectionSheetOpen, setCollectionSheetOpen] = useState(false)
   useCollectionMenu('notes', () => setCollectionSheetOpen(true))
   const isPhone = usePhoneLayout()
-  const [deleteTarget, setDeleteTarget] = useState<string | null>(null)
+  /** The note the delete question is about; `row` when its list row asked, so the note need not be open. */
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; row?: true } | null>(null)
   const [query, setQuery] = useState('')
   useEffect(() => { if (isPhone) setQuery('') }, [isPhone])
   // The notebooks the list is narrowed to, chosen in the sidebar or the phone picker; empty is all.
@@ -1812,9 +1821,11 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
   const noteReplacesHeading = selectedNote
     ? !(closingNoteIds?.includes(selectedNote.id) || heldTextReopen === 'running')
     : false
+  const deleteNoteShown = deleteTarget?.row ? visibleNotes.find((note) => note.id === deleteTarget.id)
+    : deleteTarget && deleteTarget.id === selectedNote?.id ? selectedNote : undefined
   useEffect(() => {
-    if (deleteTarget !== selectedNote?.id) setDeleteTarget(null)
-  }, [deleteTarget, selectedNote?.id])
+    if (deleteTarget && !deleteNoteShown) setDeleteTarget(null)
+  }, [deleteTarget, deleteNoteShown])
   const canEditSelected = selectedNote !== null && canWriteNote(selectedNote) && !editingPaused
   // A note listed while its notebook is not: deleted elsewhere or no longer shared, kept
   // because it holds text that was not saved (#744).
@@ -1839,9 +1850,10 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
   const needsConnection = !isOnline && !hasOfflineCopy
   const free = useAuthStore(s => s.hostedPlan === 'free')
   const selection = useFreeSelection()
-  const canDeleteSelected = canEditSelected || (free && canWrite && !editingPaused && !!selectedNote?.notebookId
-    && !!selection.usage?.ownedCollections.includes(selectedNote.notebookId)
-    && canWriteNotebook(notebookById.get(selectedNote.notebookId)))
+  const canDeleteNote = (note: StoredNote) => !editingPaused && (canWriteNote(note) || (free && canWrite && !!note.notebookId
+    && !!selection.usage?.ownedCollections.includes(note.notebookId)
+    && canWriteNotebook(notebookById.get(note.notebookId))))
+  const canDeleteSelected = selectedNote !== null && canDeleteNote(selectedNote)
   // The toolbar and each notebook row can target different notebooks.
   const usage = selection.epoch === getAccountEpoch() ? selection.usage : null
   const acceptsNewNote = useCallback((book: Notebook) =>
@@ -2022,12 +2034,12 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
 
   // The moved note is a new Etebase item, so the selection follows its new id,
   // unless another note, or none, was opened while the move ran.
-  const handleMove = useCallback(async (noteId: string, notebookId: string) => {
+  const handleMove = useCallback(async (noteId: string, notebookId: string, focusPicker = true) => {
     setMovingNoteIds((ids) => new Set(ids).add(noteId))
     try {
       const movedId = await moveNote(noteId, notebookId)
       if (movedId) {
-        setFocusPickerNoteId(movedId)
+        if (focusPicker) setFocusPickerNoteId(movedId)
         setSelectedId((current) => (current === noteId ? movedId : current))
       }
       return movedId !== null
@@ -2059,15 +2071,50 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
   }, [addToNarrowing])
 
   // Stable, so a re-render of the page leaves the memoized rows alone (they get this one function).
-  const handleRowSelect = useCallback((noteId: string, event: ReactMouseEvent<HTMLButtonElement>) => {
+  const openNote = useCallback((noteId: string) => {
     setNewNoteId(null)
     setCopiedNoteId(null)
     setFocusPickerNoteId(null)
+    setSelectedId(noteId)
+  }, [setSelectedId])
+  const handleRowSelect = useCallback((noteId: string, event: ReactMouseEvent<HTMLButtonElement>) => {
+    openNote(noteId)
     // A keyboard open (detail 0) moves focus to the title when the list
     // hides; a pointer open leaves focus alone, so a tap raises no keyboard.
     if (event.detail === 0) setFocusRequest({ kind: 'title-if-hidden', rowId: noteId })
-    setSelectedId(noteId)
-  }, [setSelectedId])
+  }, [openNote])
+
+  // A row's menu. Read when it opens, through a ref, so the rows keep the one function they are given.
+  const rowActionsRef = useRef<(noteId: string) => ItemAction[]>(() => [])
+  rowActionsRef.current = (noteId) => {
+    const note = visibleNotes.find((entry) => entry.id === noteId)
+    // While a move, or the save of a note just closed, runs, the note takes nothing else.
+    if (!note || movingNoteIds.has(noteId) || closingNoteIds?.includes(noteId) || heldTextReopen === 'running') return []
+    const editable = canWriteNote(note) && !editingPaused
+    return [
+      ...(editable ? [{
+        id: 'edit' as const,
+        onSelect: () => {
+          // To edit, so the title takes the cursor where the list goes away.
+          setFocusRequest({ kind: 'title-if-hidden', rowId: noteId })
+          openNote(noteId)
+        },
+      }, {
+        id: 'move' as const,
+        choices: isOnline ? orderedNotebooks.filter((notebook) => notebook.id !== note.notebookId && notebook.visible
+          && canWriteNotebook(notebook) && !(free && collectionPaused(notebook.id, usage))) : [],
+        onChoose: (notebookId: string) => void moveFromRow(noteId, notebookId),
+      }] : []),
+      ...(canDeleteNote(note) ? [{ id: 'delete' as const, onSelect: () => setDeleteTarget({ id: noteId, row: true }) }] : []),
+    ]
+  }
+  const rowActions = useCallback((noteId: string) => rowActionsRef.current(noteId), [])
+  const moveFromRow = async (noteId: string, notebookId: string) => {
+    const shown = useToastStore.getState().toasts
+    if (await handleMove(noteId, notebookId, false)) return
+    // The store says why it refused in most cases; only its silent ones need this.
+    if (!useToastStore.getState().toasts.some((toast) => !shown.includes(toast))) showErrorToast(t('moveFailed'))
+  }
 
   // The list is one Tab stop: the row last moved to, else the open note, else the first row.
   const tabStopRowId = listedNotes.some((note) => note.id === activeRowId)
@@ -2222,7 +2269,7 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
     setSelectedId(null)
   }
   usePhoneOverlayBack(isOnePane && !!selectedNote, closeNote)
-  useAndroidOverlayBack(!!selectedNote && deleteTarget === selectedNote.id, () => setDeleteTarget(null))
+  useAndroidOverlayBack(!!deleteNoteShown, () => setDeleteTarget(null))
   const backRef = useRef<HTMLButtonElement>(null)
   // The heading is hidden while a note is open on a phone, so the New note in the note's row
   // hands focus to Back, which is in the bar on the same screen, when it cannot keep it.
@@ -2491,6 +2538,7 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
                             tabStop={note.id === tabStopRowId}
                             onFocus={setActiveRowId}
                             onSelect={handleRowSelect}
+                            actions={rowActions}
                           />
                         </li>
                       ))}
@@ -2533,7 +2581,7 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
               copied={selectedNote.id === copiedNoteId}
               actionsRef={actionsRef}
               actionsFocus={actionsFocus}
-              onDelete={canDeleteSelected ? () => setDeleteTarget(selectedNote.id) : undefined}
+              onDelete={canDeleteSelected ? () => setDeleteTarget({ id: selectedNote.id }) : undefined}
               onMove={(notebookId) => handleMove(selectedNote.id, notebookId)}
               onCopied={(copyId) => handleCopied(selectedNote.id, copyId)}
               onCopyStarted={handleCopyStarted}
@@ -2547,17 +2595,18 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
       </div>
 
       {/* In the body so it paints above the bottom nav. */}
-      {selectedNote && deleteTarget === selectedNote.id && typeof document !== 'undefined' && createPortal(
+      {deleteTarget && deleteNoteShown && typeof document !== 'undefined' && createPortal(
         <ConfirmDialog
           title={t('deleteConfirmTitle')}
-          message={t('deleteConfirmMessage', { title: selectedNote.title.trim() || t('untitled') })}
+          message={t('deleteConfirmMessage', { title: deleteNoteShown.title.trim() || t('untitled') })}
           confirmLabel={t('deleteNote')}
           cancelLabel={t('cancel')}
           // The message names the note: keep it out of a browser's page translation.
           messageTranslate="no"
-          onConfirm={() => handleDelete(selectedNote)}
+          onConfirm={() => handleDelete(deleteNoteShown)}
           onCancel={() => setDeleteTarget(null)}
-          restoreFocusTo={actionsFocus}
+          // A row's question gives focus back to the row.
+          restoreFocusTo={deleteTarget.row ? undefined : actionsFocus}
         />,
         document.body,
       )}

@@ -2359,7 +2359,7 @@ function isDefiniteRefusal(err: unknown): boolean {
 }
 
 /**
- * Reads a notebook fresh before a note is written into it. The read's deleted state and revision
+ * Reads a notebook (or the target of any move) fresh before an item is written into it. The read's deleted state and revision
  * decide whether the write is sent, and its main item is the write's dependency; the write itself
  * goes through the notebook object this browser already holds. A read whose uid is not the one
  * asked sends nothing.
@@ -7659,65 +7659,65 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
 
       const core = await import('@silentsuite/core')
       assertOfflineQueueAccountGuard(offlineQueueGuard, get())
-      let created: any
-      if (type === 'notes') {
-        // The server accepts a note into a notebook another device deleted, out of view, and the
-        // move then deletes the original: the target is read fresh, and the copy depends on it.
-        const readTarget = async (): Promise<any | null> => {
-          let read: any = null
-          const readStart = notebookReadStart()
-          try {
-            read = await readNotebookFresh(core, account, targetCollection.uid)
-          } catch (err) {
-            // A target this account can no longer read (no longer shared) takes no note either.
-            if (!sdkErrorNamed(err, 'NotFoundError')) throw err
-          }
-          assertOfflineQueueAccountGuard(offlineQueueGuard, get())
-          if (read && !read.isDeleted) {
-            notebookReadLive(targetCollection.uid, readStart, accountEpoch)
-            return read
-          }
-          notebookDeletedOnServer(targetCollection.uid, accountEpoch)
-          logger.warn(`[etebase-store] Did not move ${type}/${itemUid}: the target notebook was deleted or is no longer shared`)
-          return null
+      const moveFailed = (): null => {
+        if (!options?.suppressErrorToast) showErrorToast(`Failed to move ${collectionItemNoun(type).replace(/s$/, '')}. Please try again.`)
+        return null
+      }
+      // The server accepts an item into a collection another device deleted, out of view, and the
+      // move then deletes the original: the target is read fresh, and the copy depends on it.
+      const readTarget = async (): Promise<any | null> => {
+        let read: any = null
+        const readStart = notebookReadStart()
+        try {
+          read = await readNotebookFresh(core, account, targetCollection.uid)
+        } catch (err) {
+          // A target this account can no longer read (no longer shared) takes no item either.
+          if (!sdkErrorNamed(err, 'NotFoundError')) throw err
         }
-        let target = await readTarget()
-        if (!target) return null
-        // The read decides whether the copy is sent and gives its dependency; the copy is
-        // prepared with, and sent to, the target object already held.
-        const targetManager = account.getCollectionManager().getItemManager(targetCollection)
-        created = await core.prepareItem(targetManager, content, meta)
-        // A refused send wrote nothing. When the target changed meanwhile (a rename on another
-        // device), the copy is sent once more against it as read again.
-        for (let sends = 1; ; sends++) {
-          assertOfflineQueueAccountGuard(offlineQueueGuard, get())
-          try {
+        assertOfflineQueueAccountGuard(offlineQueueGuard, get())
+        if (read && !read.isDeleted) {
+          if (type === 'notes') notebookReadLive(targetCollection.uid, readStart, accountEpoch)
+          return read
+        }
+        if (type === 'notes') notebookDeletedOnServer(targetCollection.uid, accountEpoch)
+        logger.warn(`[etebase-store] Did not move ${type}/${itemUid}: the target ${collectionDisplayName(type)} was deleted or is no longer shared`)
+        return null
+      }
+      // The notes page shows its own message for a move that did not happen.
+      const targetGone = () => type === 'notes' ? null : moveFailed()
+      let target = await readTarget()
+      if (!target) return targetGone()
+      // The read decides whether the copy is sent and gives its dependency; the copy is
+      // prepared with, and sent to, the target object already held.
+      const targetManager = account.getCollectionManager().getItemManager(targetCollection)
+      const created: any = await core.prepareItem(targetManager, content, meta)
+      // A refused send wrote nothing. When the target changed meanwhile (a rename on another
+      // device), the copy is sent once more against it as read again.
+      for (let sends = 1; ; sends++) {
+        assertOfflineQueueAccountGuard(offlineQueueGuard, get())
+        try {
+          if (type === 'notes') {
             await commitNewNotes(core, targetManager, target, [created],
               () => assertOfflineQueueAccountGuard(offlineQueueGuard, get()), () => { copyUnanswered = true })
-            copyUnanswered = false
-            break
-          } catch (err) {
-            if (sends >= 2 || !sdkErrorNamed(err, 'ConflictError')) throw err
-            copyUnanswered = false
-            const reread = await readTarget()
-            if (!reread) return null
-            if (reread.etag === target.etag) throw err
-            target = reread
+          } else {
+            copyUnanswered = true
+            await targetManager.transaction([created], [target.item])
           }
+          copyUnanswered = false
+          break
+        } catch (err) {
+          if (sends >= 2 || !sdkErrorNamed(err, 'ConflictError')) throw err
+          copyUnanswered = false
+          const reread = await readTarget()
+          if (!reread) return targetGone()
+          if (reread.etag === target.etag) throw err
+          target = reread
         }
-      } else {
-        created = await core.createItem(account, targetCollection, content, meta,
-          ...(options?.onUnconfirmed ? [() => { copyUnanswered = true }] as const : []))
-        copyUnanswered = false
       }
       assertOfflineQueueAccountGuard(offlineQueueGuard, get())
       let keepSourceUntilQueuedDelete = false
       let sendQueuedNow = false
 
-      const moveFailed = (): null => {
-        if (!options?.suppressErrorToast) showErrorToast(`Failed to move ${collectionItemNoun(type).replace(/s$/, '')}. Please try again.`)
-        return null
-      }
       // The source delete may have landed, but nothing confirmed it and it could not be queued:
       // the copy stays, since taking it back could leave the item in neither place. Also said when
       // the source stays and its copy could not be taken back.
