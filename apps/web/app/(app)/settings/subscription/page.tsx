@@ -1,6 +1,5 @@
 'use client'
 
-import { FreeTrialButton } from './free-trial'
 import { ContinueFree } from '@/app/components/continue-free'
 import { FreePlanDetails } from '@/app/components/free-plan'
 import { useEffect, useState, useCallback, useRef } from 'react'
@@ -29,7 +28,7 @@ import { useReportCardEndedNotice } from '@/app/components/read-only-overlay'
 import { useAccountErrorText } from '@/app/lib/account-error-texts'
 import { BillingResponseError } from '@/app/lib/billing-v2'
 import { getPaidBonusAccessDate } from './bonus-access'
-import { ReferralSettings } from './referral-settings'
+import { ApplyInvitation } from './apply-invitation'
 import { SubscriptionEntry } from './subscription-entry'
 import { ReportFailureLink } from '@/app/components/report-failure-link'
 
@@ -48,7 +47,6 @@ interface SubscriptionCapabilities {
 
 interface SubscriptionData {
   hostedPlan?: 'free' | 'premium'
-  canStartFreeTrial?: boolean
   freeOffer?: unknown
   plan: string | null
   planLabel: string
@@ -653,10 +651,23 @@ function HostedSubscriptionPage() {
     setModalOpener(opener instanceof HTMLElement ? opener : null)
   }
 
-  function openPaymentRecovery() {
+  const pendingCode = useRef<(() => Promise<boolean>) | null>(null)
+  const [applyingCode, setApplyingCode] = useState(false)
+  async function openPaymentRecovery() {
     // A retained page never opens a payment panel for an account other than its own.
     if (!captureOwner()) return
     captureModalOpener()
+    // Billing takes no code after the first payment, so a typed one is applied first.
+    if (pendingCode.current) {
+      setApplyingCode(true)
+      const applied = await pendingCode.current()
+      setApplyingCode(false)
+      if (!captureOwner()) return
+      if (!applied) {
+        document.getElementById('invitation-code')?.scrollIntoView?.({ block: 'center' })
+        return
+      }
+    }
     setPaymentConfirmationPending(false)
     setPaymentReturnFailure(null)
     setPaymentChoiceDismissible(false)
@@ -670,7 +681,7 @@ function HostedSubscriptionPage() {
   useEffect(() => {
     if (!checkoutRequested || loading) return
     usePremiumStore.setState({ checkoutRequested: false })
-    if (data?.hostedPlan === 'free' && getCardActions(data, paymentConfirmationPending, paymentReturnFailure).showPaidRecovery) openPaymentRecovery()
+    if (data?.hostedPlan === 'free' && getCardActions(data, paymentConfirmationPending, paymentReturnFailure).showPaidRecovery) void openPaymentRecovery()
   // One request opens the dialog at most once, with the account data already on the page.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [checkoutRequested, loading])
@@ -941,14 +952,6 @@ function HostedSubscriptionPage() {
             <FreePlanDetails preview />
           </details>
         )}
-        {free && pageOwned && data.canStartFreeTrial === true && (
-          <FreeTrialButton onStarted={() => {
-            const owner = captureOwner()
-            if (!owner) return
-            void useAuthStore.getState().fetchSubscription()
-            void fetchSubscription(owner)
-          }} />
-        )}
         {!free && !notice && trialEnded && data.trial.endsAt && Number.isFinite(trialEndsAtMs) && (
           <p className="text-sm text-[rgb(var(--muted))]">{page('trialEndedOn', { date: formatDateStr(data.trial.endsAt) })}</p>
         )}
@@ -1127,7 +1130,7 @@ function HostedSubscriptionPage() {
               </Button>
             )}
             {showPaidRecovery && (
-              <Button size="sm" className="w-full sm:w-auto min-h-11 max-md:scroll-mb-20" onClick={openPaymentRecovery}>
+              <Button size="sm" className="w-full sm:w-auto min-h-11 max-md:scroll-mb-20" disabled={applyingCode} onClick={openPaymentRecovery}>
                 {paidRecoveryLabel}
               </Button>
             )}
@@ -1143,6 +1146,12 @@ function HostedSubscriptionPage() {
               </Button>
             )}
           </div>
+        )}
+        {free && showPaidRecovery && !capabilities.canRetryPayment && (
+          <p className="text-sm text-[rgb(var(--muted))]">{t('refund')}</p>
+        )}
+        {pageOwned && principal.id && (
+          <ApplyInvitation key={principal.epoch} account={principal.id} epoch={principal.epoch} pending={pendingCode} checkoutOpen={showPlanSelection} />
         )}
       </section>
 
@@ -1166,10 +1175,6 @@ function HostedSubscriptionPage() {
             </Button>
           </div>
         </div>
-      )}
-
-      {pageOwned && principal.id && !liveUser?.isAdmin && isHostedBillingAccount() && (
-        <ReferralSettings key={principal.epoch} account={principal.id} epoch={principal.epoch} />
       )}
 
       {capabilities.canRetryPayment && !paymentConfirmationPending && !paymentReturnFailure && (

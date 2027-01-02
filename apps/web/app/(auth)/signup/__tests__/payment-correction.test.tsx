@@ -8,7 +8,7 @@ import { useAuthStore } from '@/app/stores/use-auth-store'
 
 vi.mock('@/app/lib/hosted-referrals', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/app/lib/hosted-referrals')>(),
-  referralsAvailable: vi.fn(async () => false),
+  invitationsAvailable: vi.fn(async () => false),
 }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }), usePathname: () => '/signup' }))
 vi.mock('next-themes', () => ({ useTheme: () => ({ resolvedTheme: 'dark', setTheme: vi.fn() }) }))

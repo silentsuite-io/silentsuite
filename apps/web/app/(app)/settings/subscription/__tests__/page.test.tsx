@@ -8,6 +8,7 @@ import { useAuthStore } from '@/app/stores/use-auth-store'
 import { usePremiumStore } from '@/app/stores/use-premium-store'
 import { bumpAccountEpoch, getAccountEpoch } from '@/app/lib/account-epoch'
 import SubscriptionPage from '../page'
+import { InvitationAvailability } from '../../invite/availability'
 import { renderWithIntl as render } from '@/src/__tests__/render-with-intl'
 
 vi.mock('next/dynamic', () => ({
@@ -28,6 +29,7 @@ vi.mock('@silentsuite/ui', () => ({
     onClick?: () => void
     disabled?: boolean
   }) => <button onClick={onClick} disabled={disabled} {...props}>{children}</button>,
+  Input: (props: React.ComponentProps<'input'>) => <input {...props} />,
 }))
 
 vi.mock('@/app/lib/config', () => ({ BILLING_API_URL: 'https://billing.test', ETEBASE_SERVER_URL: 'https://server.example.test' }))
@@ -150,10 +152,10 @@ describe('SubscriptionPage billing recovery CTAs', () => {
     vi.useRealTimers()
   })
 
-  it.each([true, false])('keeps Free upgrades visible with trial eligibility %s', async canStartFreeTrial => {
+  it('shows usage as rows and only Get Premium on Free', async () => {
     seedAccount(ACCOUNT_A)
     mockSubscription({
-      status: 'expired', hostedPlan: 'free', canStartFreeTrial, plan: 'free', planLabel: 'Free', renewalDate: null,
+      status: 'expired', hostedPlan: 'free', plan: 'free', planLabel: 'Free', renewalDate: null,
       capabilities: { ...baseSubscription.capabilities, canStartPaidSubscription: true },
     })
     useFreeSelection.setState({ epoch: getAccountEpoch(), usage: {
@@ -167,12 +169,72 @@ describe('SubscriptionPage billing recovery CTAs', () => {
       expect(screen.getByText('More storage')).toBeInTheDocument()
       expect(screen.getByRole('button', { name: 'Get Premium' })).toBeInTheDocument()
       expect(screen.queryByText(/Free includes/)).not.toBeInTheDocument()
-      expect(Boolean(screen.queryByRole('button', { name: 'Try Premium for 7 days' }))).toBe(canStartFreeTrial)
+      expect(screen.getByText('Collections').nextSibling).toHaveTextContent(/^\d+$/)
+      expect(screen.getByText('Not for you? Get a full refund within 14 days.')).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /7 days|Check again/ })).not.toBeInTheDocument()
       expect(screen.queryByText(/read-only|cancel subscription|trial ended|MB|MiB/i)).not.toBeInTheDocument()
     } finally {
       cleanup()
       seedAccount(null)
       useFreeSelection.setState(useFreeSelection.getInitialState())
+    }
+  })
+
+  it('applies a typed code before it opens the checkout, and a refused code holds up nothing', async () => {
+    seedAccount(ACCOUNT_A)
+    mockSubscription({
+      status: 'expired', hostedPlan: 'free', plan: 'free', planLabel: 'Free', renewalDate: null,
+      capabilities: { ...baseSubscription.capabilities, canStartPaidSubscription: true },
+    })
+    const other = vi.mocked(fetch).getMockImplementation()!
+    const answers = [() => Promise.reject(new TypeError('offline')), async () => new Response(null, { status: 409 }), async () => Response.json({ months: 3 })]
+    const applied: unknown[] = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/referrals/affiliate-availability')) return Response.json({ enabled: true })
+      if (url.endsWith('/subscription/referrals')) return Response.json({ canApply: true })
+      if (url.endsWith('/referrals/check')) return Response.json({ months: 3 })
+      if (url.endsWith('/subscription/invitation')) {
+        applied.push(JSON.parse(String(init?.body)))
+        return answers[applied.length - 1]!()
+      }
+      return other(url, init)
+    }))
+    try {
+      render(<InvitationAvailability><SubscriptionPage /></InvitationAvailability>)
+      fireEvent.click(await screen.findByText('Have a code?'))
+      const field = screen.getByLabelText('Invitation code (optional)')
+      fireEvent.change(field, { target: { value: 'abcdefghij' } })
+      const buy = screen.getByRole('button', { name: 'Get Premium' })
+      fireEvent.click(buy)
+      expect(buy).toBeDisabled()
+      fireEvent.click(buy)
+      expect(await screen.findByText('Couldn’t check the code. Try again.')).toBeVisible()
+      expect(applied).toEqual([{ code: 'ABCDEFGHIJ' }])
+      expect(buy).toBeEnabled()
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+      fireEvent.click(buy)
+      expect(await screen.findByText('You can’t use this code on this account.')).toBeVisible()
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      fireEvent.click(buy)
+      expect(screen.getByRole('dialog', { name: 'Get Premium' })).toBeInTheDocument()
+      expect(applied).toHaveLength(2)
+      fireEvent.click(await within(screen.getByRole('dialog')).findByRole('button', { name: 'Cancel' }))
+
+      fireEvent.change(field, { target: { value: 'bcdefghijk' } })
+      fireEvent.click(buy)
+      expect(await screen.findByRole('dialog', { name: 'Get Premium' })).toBeInTheDocument()
+      expect(applied[2]).toEqual({ code: 'BCDEFGHIJK' })
+      expect(screen.getByText(/Code applied\./)).toBeInTheDocument()
+      // The code is on the account now, so leaving the checkout asks nothing more.
+      const reads = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith('/subscription/referrals')).length
+      const before = reads()
+      fireEvent.click(await within(screen.getByRole('dialog')).findByRole('button', { name: 'Cancel' }))
+      expect(screen.getByText(/Code applied\./)).toBeVisible()
+      expect(reads()).toBe(before)
+    } finally {
+      cleanup()
+      seedAccount(null)
     }
   })
 
@@ -235,7 +297,7 @@ describe('SubscriptionPage billing recovery CTAs', () => {
     try {
       render(<SubscriptionPage />)
       fireEvent.click(await screen.findByRole('button', { name: 'Continue on Free' }))
-      expect(await screen.findByRole('button', { name: 'Check storage and collections' })).toBeInTheDocument()
+      expect(await screen.findByRole('button', { name: 'Check again' })).toBeInTheDocument()
       expect(screen.queryByRole('button', { name: 'Continue on Free' })).not.toBeInTheDocument()
     } finally {
       cleanup()

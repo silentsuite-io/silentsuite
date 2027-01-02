@@ -32,6 +32,7 @@ import PendingPaymentPage from './pending-payment/payment-recovery'
 import { PaymentBackModal } from './components/payment-back-modal'
 import { PaymentProblemsLink } from './components/payment-problems-link'
 import { useSignupNavigation } from './use-signup-navigation'
+import { InvitationField } from '@/app/lib/invitation-field'
 import { useSignupReferral } from './use-signup-referral'
 import { isReferralCode } from '@/app/lib/hosted-referrals'
 import { SignupRecoveryWarning } from './components/signup-recovery-warning'
@@ -571,7 +572,6 @@ function StepCreateAccount({
     emailEdited.current = true
     clearReferralIfChanged(event.target.value)
   } })
-  const invalidCode = referral.enabled && !!referral.code && !isReferralCode(referral.code)
 
   return (
     <div className="space-y-4 sm:space-y-6">
@@ -583,7 +583,7 @@ function StepCreateAccount({
       </div>
 
       <form onSubmit={handleSubmit(async (data) => {
-        if (submittingRef.current || invalidCode || referral.waitingForInvite) return
+        if (submittingRef.current || referral.waitingForInvite) return
         submittingRef.current = true
         setSubmitError(null)
         setIsSubmitting(true)
@@ -738,19 +738,10 @@ function StepCreateAccount({
           <p>{t('inviteError')}</p>
           <div className="flex flex-wrap gap-3">
             <button type="button" className="underline" onClick={referral.retry}>{t('inviteRetry')}</button>
-            <button type="button" className="underline" onClick={() => referral.setCode('')}>{t('inviteSkip')}</button>
+            <button type="button" className="underline" onClick={() => referral.edit('')}>{t('inviteSkip')}</button>
           </div>
         </div>}
-        {referral.enabled && !needsPassword && <div className="space-y-2">
-          <label htmlFor="signup-invite" className="text-sm">{t('invite')}</label>
-          <Input id="signup-invite" autoComplete="off" autoCapitalize="characters" spellCheck={false}
-            value={referral.code} onChange={(event) => referral.setCode(event.target.value.trim().toUpperCase())}
-            aria-invalid={invalidCode} aria-describedby="signup-invite-help" />
-          <p id="signup-invite-help" className="text-xs text-[rgb(var(--muted))]">
-            {invalidCode ? t('inviteInvalid')
-              : t('inviteHint')}
-          </p>
-        </div>}
+        {referral.enabled && !needsPassword && <InvitationField code={referral.code} setCode={referral.edit} check={referral.check} />}
 
         {/* Advanced Settings */}
         <details className="group">
@@ -781,7 +772,7 @@ function StepCreateAccount({
           </div>
         )}
 
-        <Button type="submit" disabled={!isValid || isSubmitting || invalidCode || referral.waitingForInvite || (OWNER_REGISTRATION_ENABLED && !ownerPassword)} className="w-full">
+        <Button type="submit" disabled={!isValid || isSubmitting || referral.waitingForInvite || (OWNER_REGISTRATION_ENABLED && !ownerPassword)} className="w-full">
           {isSubmitting ? (
             <span className="flex items-center justify-center gap-2">
               <span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
@@ -1915,16 +1906,21 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
   })
   // Kept in memory only, and sent only with the hosted signup's first confirmation-email request.
   const [signupSource] = useState(() => typeof window === 'undefined' ? 'unknown' : signupLabelFrom(window.location.search))
-  const [affiliateCode] = useState(() => typeof window === 'undefined' ? undefined : affiliateCodeFrom(window.location.search))
+  const [linkedCreator] = useState(() => typeof window === 'undefined' ? undefined : affiliateCodeFrom(window.location.search))
   const referral = useSignupReferral(step === 'account' && !initialPaymentRecovery && !navigation.recovery
     && !paymentNeedsVerification && !signupNeedsVerification && !paymentRecoveryRequested
-    && (!verificationEntry || emailProofUnavailable) && !isSelfHosted && !isCustomServer(serverUrl))
+    && (!verificationEntry || emailProofUnavailable) && !isSelfHosted && !isCustomServer(serverUrl), linkedCreator)
+  // A rejected optional code must never block signup or fall back to a replaced link.
+  const acceptedCode = referral.enabled && !referral.check.invalid ? referral.code : ''
+  // A creator's name can look like a friend's code. Billing's answer decides.
+  const referralCode = isReferralCode(acceptedCode) && !referral.check.creator ? acceptedCode : undefined
+  const affiliateCode = referral.enabled ? (referralCode ? undefined : acceptedCode.toLowerCase() || undefined) : referral.linked
   const { setCode: setReferralCode } = referral
 
   useEffect(() => {
-    const currentCode = referral.enabled && isReferralCode(referral.code) ? referral.code : affiliateCode
+    const currentCode = referralCode ?? affiliateCode
     if (unconfirmedInvite.current?.code !== currentCode) unconfirmedInvite.current = null
-  }, [affiliateCode, referral.code, referral.enabled])
+  }, [affiliateCode, referralCode])
 
   useEffect(() => {
     mountedRef.current = true
@@ -2222,7 +2218,6 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
     setProvisionError(null)
     setPlanView('cards')
     setUsingSelfHostedServer(false)
-    const referralCode = referral.enabled && isReferralCode(referral.code) ? referral.code : undefined
     const code = referralCode ?? affiliateCode
     const previous = unconfirmedInvite.current
     const requestId = previous && previous.email === identifier && previous.code === code ? previous.requestId : crypto.randomUUID()
@@ -2261,7 +2256,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
     } finally {
       if (mountedRef.current && sentRequestRef.current === requestId) setSendingEmail(false)
     }
-  }, [affiliateCode, signupSource, setReferralCode, createEtebaseAccount, prepareSignupDraft, referral.code, referral.enabled, rememberDevice, returnTo, serverUrl, startResendCooldown, trackIssuedLink])
+  }, [affiliateCode, signupSource, setReferralCode, createEtebaseAccount, prepareSignupDraft, referralCode, rememberDevice, returnTo, serverUrl, startResendCooldown, trackIssuedLink])
 
   const handleSelfHostChoice = useCallback(async () => {
     try {

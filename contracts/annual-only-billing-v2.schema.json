@@ -52,7 +52,7 @@
     "EmailProofRequest": {
       "type": "object", "additionalProperties": false,
       "required": ["contractVersion", "email", "requestId"],
-      "properties": { "referralCode": { "type": "string", "pattern": "^[A-Z2-7]{16}$", "maxLength": 16 }, "contractVersion": { "const": 2 }, "email": { "$ref": "#/$defs/Email" }, "requestId": { "$ref": "#/$defs/Uuid" } }
+      "properties": { "referralCode": { "type": "string", "pattern": "^([A-Z2-7]{10}|[A-Z2-7]{16})$", "maxLength": 16 }, "contractVersion": { "const": 2 }, "email": { "$ref": "#/$defs/Email" }, "requestId": { "$ref": "#/$defs/Uuid" } }
     },
     "EmailProofConsume": {
       "type": "object", "additionalProperties": false,

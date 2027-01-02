@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { runInNewContext } from 'node:vm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { GET } from '../../invite/route'
-import { fetchReferralSummary, referralsAvailable, takeSignupInvite } from '../hosted-referrals'
+import { fetchCanApplyInvitation, invitationsAvailable, takeSignupInvite } from '../hosted-referrals'
 import { createTranslator } from 'next-intl'
 import messages from '@/messages/en.json'
 import { annualOfferText } from '../annual-offer-presentation'
@@ -49,26 +49,24 @@ describe('hosted customer invitations', () => {
     const fetcher = vi.fn(async () => Response.json({ enabled: true }))
     vi.stubGlobal('fetch', fetcher)
     try {
-      expect(await referralsAvailable()).toBe(true)
-      expect(fetcher).toHaveBeenCalledWith(expect.stringMatching(/\/referrals\/availability$/),
+      expect(await invitationsAvailable()).toBe(true)
+      expect(fetcher).toHaveBeenCalledWith(expect.stringMatching(/\/referrals\/affiliate-availability$/),
         expect.objectContaining({ cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' }))
       fetcher.mockResolvedValueOnce(Response.json({ enabled: 'true' }))
-      expect(await referralsAvailable()).toBe(false)
+      expect(await invitationsAvailable()).toBe(false)
       fetcher.mockResolvedValueOnce(new Response(null, { status: 404 }))
-      expect(await referralsAvailable()).toBe(false)
+      expect(await invitationsAvailable()).toBe(false)
     } finally { vi.unstubAllGlobals() }
   })
 
-  it('rejects invalid eligibility, codes and counts before display', async () => {
-    const summary = { eligible: true, code, pendingCount: 2, earnedCount: 1 }
-    for (const change of [{ eligible: false }, { code: 'invalid' }, { pendingCount: -1 }, { earnedCount: 0.1 }]) {
-      expect(await fetchReferralSummary(async () => Response.json({ ...summary, ...change }), false)).toBeNull()
-    }
-    const fetcher = vi.fn(async () => Response.json(summary))
-    expect(await fetchReferralSummary(fetcher, true)).toEqual(summary)
-    expect(fetcher).toHaveBeenCalledWith(expect.stringMatching(/\/subscription\/referrals\/code$/),
-      expect.objectContaining({ method: 'POST', credentials: 'include', cache: 'no-store' }))
-    expect(await fetchReferralSummary(async () => Response.json({ ...summary, cap: 6 }), false)).toEqual(summary)
+  it('offers a code only when Billing says the account may still use one', async () => {
+    const fetcher = vi.fn(async () => Response.json({ canApply: true }))
+    expect(await fetchCanApplyInvitation(fetcher)).toBe(true)
+    expect(fetcher).toHaveBeenCalledWith(expect.stringMatching(/\/subscription\/referrals$/),
+      expect.objectContaining({ method: 'GET', credentials: 'include', cache: 'no-store' }))
+    expect(await fetchCanApplyInvitation(async () => Response.json({ eligible: true }))).toBe(false)
+    expect(await fetchCanApplyInvitation(async () => Response.json({ canApply: false, cancelFirst: 'javascript:alert(1)' }))).toBe(false)
+    expect(await fetchCanApplyInvitation(async () => new Response(null, { status: 404 }))).toBe(false)
   })
 
   it('shows only the referral and paid-through date supplied by Billing', () => {
