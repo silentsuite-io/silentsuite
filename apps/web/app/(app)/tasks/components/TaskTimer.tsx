@@ -81,7 +81,7 @@ export function TaskTimer({ task, opened, disabled }: { task: Task; opened: bool
         running ? 'text-[rgb(var(--primary-text))]' : 'text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))]'
       }`}
     >
-      <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+      <Icon className={running ? 'h-3 w-3 fill-current' : 'h-3.5 w-3.5'} aria-hidden="true" />
       <span className={opened ? '' : 'max-md:hidden'}>{time}</span>
     </button>
   )
