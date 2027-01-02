@@ -360,6 +360,56 @@ describe('a move whose answer is lost keeps the copy', () => {
       expect(offlineToasts).toEqual([{ type: 'delete', collectionType: 'notes', itemUid: item.uid }])
     })
 
+    it.each(['network', 502] as const)('a note copy whose answer is lost (%s) says the note may be in both notebooks', async (status) => {
+      const { account, collection, item, target } = await shownNote()
+      const copies = answerFirstWrite(target, status, true)
+
+      const moved = await useNoteStore.getState().moveNote(item.uid, target.uid)
+      answerNormally()
+
+      expect(copies).toEqual(['applied 200'])
+      expect(moved).toBeNull()
+      expect(await liveTexts(account, target)).toEqual([BASE_BODY])
+      expect(await serverState(account, collection, item.uid)).toBe(BASE_BODY)
+      expect(await getAll(queueGuard())).toEqual([])
+      // Not "Please try again": a second move would leave a second copy.
+      expect(toastMock.showErrorToast.mock.calls).toEqual([[NOTE_MOVE_UNCONFIRMED, { stay: true }]])
+    })
+
+    it('a note copy the server refused is a plain failed move', async () => {
+      const { account, item, target } = await shownNote()
+      answerFirstWrite(target, 403, false)
+
+      expect(await useNoteStore.getState().moveNote(item.uid, target.uid)).toBeNull()
+      answerNormally()
+
+      expect(await liveTexts(account, target)).toEqual([])
+      expect(toastMock.showErrorToast.mock.calls).toEqual([[NOTE_MOVE_FAILED]])
+    })
+
+    it('a connection lost before the note copy is sent is a plain failed move', async () => {
+      const { item, target } = await shownNote()
+      const { hostedPlan } = useAuthStore.getState()
+      useAuthStore.setState({ hostedPlan: 'free' } as any)
+      useFreeSelection.setState({ epoch: getAccountEpoch(), notes: null, usage: {
+        revision: 1, storagePercent: 0, editableCollections: [target.uid], ownedCollections: [target.uid], incomingCollections: [],
+      } })
+      onTestFinished(() => {
+        useAuthStore.setState({ hostedPlan } as any)
+        useFreeSelection.setState({ epoch: -1, usage: null, notes: null })
+      })
+      const writes = recordWrites(target)
+      // The listing that counts the notes of a Free account comes before the copy is sent.
+      const listing = server.holdNext((method, path) => method === 'get' && path.includes(target.uid) && path.endsWith('/item'))
+      const moving = useNoteStore.getState().moveNote(item.uid, target.uid)
+      await listing.arrived
+      listing.release(true)
+
+      expect(await moving).toBeNull()
+      expect(writes).toEqual([])
+      expect(toastMock.showErrorToast.mock.calls).toEqual([[NOTE_MOVE_FAILED]])
+    })
+
     // A 409 (a source changed after the move was authorized) is web744-destructive.test.ts's own test.
     it.each([403, 404])('takes the copy back when the source delete is refused with %i', async (status) => {
       const { account, collection, item, target } = await shownNote()
