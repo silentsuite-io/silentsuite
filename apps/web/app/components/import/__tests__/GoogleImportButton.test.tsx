@@ -19,6 +19,7 @@ import { GoogleImportSetting } from '@/app/(app)/settings/experimental/google-im
 import { writeGoogleImportExperiment } from '@/app/lib/google-import/experiment'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import GoogleImportButton from '../GoogleImportButton'
+import browserPaths from '@/app/lib/desktop-browser-paths.json'
 
 describe('Import from Google button', () => {
   const popup = { sessionStorage: { clear: vi.fn() }, close: vi.fn(), closed: false }
@@ -69,6 +70,8 @@ describe('Import from Google button', () => {
     expect(screen.getByText(/After the import, SilentSuite keeps no access to your Google account\./)).toBeInTheDocument()
     const link = screen.getByRole('link', { name: 'third-party connections' })
     expect(link).toHaveAttribute('href', 'https://myaccount.google.com/connections')
+    // The desktop app opens only listed addresses.
+    expect(browserPaths.downloadUrls).toContain((link as HTMLAnchorElement).href)
     expect(link).toHaveAttribute('rel', 'noopener noreferrer')
   })
 

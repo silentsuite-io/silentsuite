@@ -113,7 +113,13 @@ async function checkShell({ app, page }, handlerLog, bundle) {
   const zapstore = 'https://zapstore.dev/apps/io.silentsuite.android'
   const terms = 'https://silentsuite.io/terms'
   const reportPrivacy = 'https://silentsuite.io/privacy#problem-reports'
-  const downloads = [bridgeDownload, latestRelease, play, fdroid, zapstore, terms, reportPrivacy, releaseNotes]
+  const googleExport = 'https://calendar.google.com/calendar/u/0/r/settings/export?pli=1'
+  const googleConnections = 'https://myaccount.google.com/connections'
+  const microsoftConsent = 'https://account.live.com/consent/Manage'
+  // The app links to this one without the slash, which the browser adds.
+  const microsoftApps = 'https://myapps.microsoft.com/'
+  const downloads = [bridgeDownload, latestRelease, play, fdroid, zapstore, terms, reportPrivacy, releaseNotes,
+    googleExport, googleConnections, microsoftConsent, microsoftApps]
   const denied = [origin + '/calendar/', origin + '/settings/account/child/', origin + '/signup/%2Foutside',
     'https://app.silentsuite.io.test/signup/', 'https://docs.silentsuite.io.test/', 'http://app.silentsuite.io/signup/',
     'https://user@app.silentsuite.io/signup/', 'file:///tmp/fixture', 'mailto:fixture@example.test', APP_ORIGIN + '/login/']
@@ -124,7 +130,10 @@ async function checkShell({ app, page }, handlerLog, bundle) {
     bridgeDownload.replace('silentsuite.io', 'silentsuite.io.test'), bridgeDownload.replace('silentsuite.io', 'silentsuite.io@test.example'),
     play + '.other', play + '&referrer=fixture', 'https://play.google.com/store/apps/details', fdroid + '/', fdroid + '?q=1',
     fdroid.replace('f-droid.org', 'f-droid.org.test'), zapstore + '/', zapstore.replace('zapstore.dev', 'zapstore.dev@test.example'),
-    terms + '/', terms + '?q=1', 'https://silentsuite.io/privacy', reportPrivacy + '-other', releaseNotes + '-other']
+    terms + '/', terms + '?q=1', 'https://silentsuite.io/privacy', reportPrivacy + '-other', releaseNotes + '-other',
+    googleExport + '&q=1', googleExport.replace('?pli=1', ''), 'https://calendar.google.com/', googleConnections + '/other',
+    googleConnections.replace('google.com', 'google.com.test'), microsoftConsent + '?q=1', microsoftConsent.replace('/Manage', ''),
+    microsoftApps + 'other', microsoftApps.replace('microsoft.com', 'microsoft.com@test.example')]
   await captureExternal(app)
   await page.evaluate(async url => {
     await fetch(url, { method: 'POST', credentials: 'include', headers: { 'X-Requested-With': 'XMLHttpRequest' } }).catch(() => {})
@@ -132,7 +141,7 @@ async function checkShell({ app, page }, handlerLog, bundle) {
   await page.evaluate(targets => {
     for (const target of targets) window.open(target, '_blank', 'noopener')
   }, [...allowed, ...denied].map(target => target + '?fixtureEmail=synthetic%40example.test#synthetic-token')
-    .concat(downloads, deniedDownloads))
+    .concat(downloads.map(target => target === microsoftApps ? target.slice(0, -1) : target), deniedDownloads))
   assert.deepEqual(await externalOpens(app), [...allowed, ...downloads])
   assert.equal(app.windows().length, 1)
   assert([...denied, ...deniedDownloads].every(target => browserDestination(target, manifest.browserDestinations) === null))

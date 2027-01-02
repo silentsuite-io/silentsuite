@@ -17,6 +17,7 @@ vi.mock('@/app/lib/microsoft-import/importer', () => {
 })
 
 import MicrosoftImportButton from '../MicrosoftImportButton'
+import browserPaths from '@/app/lib/desktop-browser-paths.json'
 
 describe('Import from Microsoft button (#48)', () => {
   const popup = { sessionStorage: { clear: vi.fn() }, close: vi.fn(), closed: false }
@@ -42,7 +43,11 @@ describe('Import from Microsoft button (#48)', () => {
     expect(screen.getByText(/SilentSuite keeps no access to your Microsoft account/)).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'app permissions' })).toHaveAttribute('href', 'https://account.live.com/consent/Manage')
     expect(screen.getByRole('link', { name: 'My Apps' })).toHaveAttribute('href', 'https://myapps.microsoft.com')
-    for (const link of screen.getAllByRole('link')) expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+    for (const link of screen.getAllByRole<HTMLAnchorElement>('link')) {
+      expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+      // The desktop app opens only listed addresses.
+      expect(browserPaths.downloadUrls).toContain(link.href)
+    }
   })
 
   it('loads the importer only when clicked, opening the popup inside the click', async () => {

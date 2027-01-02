@@ -12,6 +12,7 @@ import { useCalendarListStore } from '@/app/stores/use-calendar-list-store'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { _setEncryptedQueuePersistenceAvailableForTests } from '@/app/lib/offline-queue'
+import browserPaths from '@/app/lib/desktop-browser-paths.json'
 
 // C3a-R7/R8 (PLAN U1, U2, U4, U5). The real calendar, calendar-list and bridge stores run here.
 // The pinned SDK cannot load in jsdom, so the account is controlled at its collection and item
@@ -448,6 +449,12 @@ describe('C3a CalendarImport reports only acknowledged events and retries only t
     await screen.findByText(/^1 events? imported$/)
     expect(updateItem.mock.calls[0]![2]).toContain('TRIGGER:-PT30M')
     expect(account.batchCalls).toHaveLength(1)
+  })
+
+  it('links to the Google Calendar export page, which the desktop app opens', () => {
+    renderWithIntl(<CalendarImport />)
+    fireEvent.click(screen.getByRole('button', { name: /Google Calendar/ }))
+    expect(browserPaths.downloadUrls).toContain(screen.getByRole<HTMLAnchorElement>('link').href)
   })
 
   // Browsers number a download whose name is taken. Each row: the first import, later exports.
