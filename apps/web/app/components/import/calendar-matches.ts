@@ -204,19 +204,16 @@ export function stripIcsExtension(fileName: string, fallback: string): string {
  * name is taken: "Calendar (1)", "Calendar(1)", "Calendar-1" or "Calendar 2". People also number
  * files that way, so "Semester 2" can stand for "Semester", but never for "Semester 1".
  */
-function earlierNames([file, calendar]: FileName): FileName[] {
+function earlierNames([file, calendar]: FileName, calledLikeFile: boolean): FileName[] {
   const [, stem = '', extension = ''] = /^(.*?)(\.[^.]+)?$/.exec(file) ?? []
   const base = stem.replace(/(?: ?\(\d{1,3}\))+$/, '')
   const numbered = /^(.*\D)[- ][1-9]\d?$/.exec(stem)?.[1]
   const stems = new Set([base, ...(numbered ? [numbered] : [])])
   for (let n = 1; n <= 20; n++) stems.add(`${base} (${n})`).add(`${base}(${n})`)
   stems.delete(stem)
-  // A calendar without a name of its own is called like its file, so its name changes as well.
-  const unnamed = calendar === stripIcsExtension(file, '')
-  return [...stems].filter(Boolean).flatMap((stem): FileName[] => [
-    [stem + extension, calendar],
-    ...(unnamed ? [[stem + extension, stripIcsExtension(stem + extension, calendar)] as const] : []),
-  ])
+  // A browser never changes the name a calendar states in its file: "Work 2" is not "Work".
+  return [...stems].filter(Boolean).map(stem =>
+    [stem + extension, calledLikeFile ? stripIcsExtension(stem + extension, calendar) : calendar])
 }
 
 const sourceOf = ([file, calendar]: FileName, key: string) => sha256Hex(JSON.stringify([file, calendar, key]))
@@ -271,9 +268,9 @@ async function renamedSources(events: FileEvent[], marked: { marker: string; fam
   return renamed
 }
 
-export async function qualifyCalendarFile(events: VEvent[], file: string, name: string) {
+export async function qualifyCalendarFile(events: VEvent[], file: string, name: string, calledLikeFile = false) {
   const own: FileName = [file, name]
-  const names = [own, ...earlierNames(own)]
+  const names = [own, ...earlierNames(own, calledLikeFile)]
   const result: FileEvent[] = []
   for (const event of events) {
     if (event.importError) {

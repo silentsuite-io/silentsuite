@@ -146,11 +146,10 @@ function unescapeICalText(value: string): string {
     .trim()
 }
 
-function inferCalendarName(fileName: string, text: string, fallback: string): string {
+/** The name the calendar states in the file, or '' without one. */
+function statedCalendarName(text: string): string {
   const unfolded = text.replace(/\r?\n[ \t]/g, '')
-  const match = unfolded.match(/^X-WR-CALNAME(?:;[^:]*)?:(.+)$/im)
-  const name = match?.[1] ? unescapeICalText(match[1]) : stripIcsExtension(fileName, fallback)
-  return name || stripIcsExtension(fileName, fallback)
+  return unescapeICalText(unfolded.match(/^X-WR-CALNAME(?:;[^:]*)?:(.+)$/im)?.[1] ?? '')
 }
 
 export default function CalendarImport({ guided = false, ...props }: CalendarImportProps) {
@@ -310,13 +309,14 @@ function ImportForm({ source, onImportComplete, onDestination, heading, guided, 
           ?? DEFAULT_CALENDAR_COLORS[(calendars.length + index) % DEFAULT_CALENDAR_COLORS.length]
           ?? '#10b981'
         usedColors.add(color)
-        const name = inferCalendarName(file.name, text, f('importedCalendar'))
+        const stated = statedCalendarName(text)
+        const name = stated || stripIcsExtension(file.name, f('importedCalendar'))
         parsedGroups.push({
           id: `${file.name}-${file.lastModified}-${index}`,
           fileName: file.name,
           name,
           color,
-          events: guided ? await qualifyCalendarFile(parsed, file.name, name) : parsed,
+          events: guided ? await qualifyCalendarFile(parsed, file.name, name, !stated) : parsed,
         })
       }
 
