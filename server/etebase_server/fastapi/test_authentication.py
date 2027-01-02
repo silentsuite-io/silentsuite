@@ -172,6 +172,20 @@ class TestLogin:
         monkeypatch.setattr(authentication, "get_login_user", original)
         assert perform_login(auth_client, username=user.username, signing_key=replacement).status_code == 200
 
+    @pytest.mark.parametrize("age, status", [(240, 200), (330, 400)], ids=["slow-browser", "expired"])
+    def test_login_challenge_allows_a_slow_key_calculation(self, auth_client, user_factory, signing_key, user_salt, age, status):
+        user = user_factory(username="test_user_slow_browser")
+        box = nacl.secret.SecretBox(authentication.get_encryption_key(user_salt))
+        challenge = msgpack_encode({"timestamp": int(time_module.time()) - age, "userId": user.pk})
+        proof = build_signed_response(username=user.username, challenge_bytes=bytes(box.encrypt(challenge)),
+                                      signing_key=signing_key)
+
+        reply = msgpack_post(auth_client, f"{AUTH_PREFIX}/login/", proof)
+
+        assert reply.status_code == status
+        if status == 400:
+            assert decode_response(reply)["code"] == "challenge_expired"
+
     def test_bad_login_proof_does_not_take_password_row_lock(self, auth_client, user_factory, monkeypatch):
         from etebase_server.django.models import UserInfo
 

@@ -83,7 +83,8 @@ class AppSettings:
 
     @cached_property
     def CHALLENGE_VALID_SECONDS(self):  # noqa: N802
-        return self._setting("CHALLENGE_VALID_SECONDS", 60)
+        # Browsers that turn off JIT need about a minute to calculate the key between challenge and answer.
+        return self._setting("CHALLENGE_VALID_SECONDS", 300)
 
 
 app_settings = AppSettings("ETEBASE_")
