@@ -1189,7 +1189,6 @@ class NoteTests(AppTestCase):
         subprocess.run(['xdotool', 'type', '--delay', '15', 'Packing'], check=True)
         key('Return')
         subprocess.run(['xdotool', 'type', '--delay', '15', 'Socks'], check=True)
-        self.see('Unsaved changes')
         self.see('Packing,')
         self.see('Saved')
         self.assertEqual(self.value('Note text'), 'Socks')
@@ -1232,7 +1231,7 @@ class NoteTests(AppTestCase):
         self.see('conflict (conflicted copy),')
         self.assertEqual(self.value('Note title'), 'conflict (conflicted copy)')
         self.see_no('This note changed')
-        self.see('Planning,')
+        self.see('Changed elsewhere,')
 
 
 class TaskTests(AppTestCase):

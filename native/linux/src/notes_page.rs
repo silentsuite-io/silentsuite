@@ -116,7 +116,6 @@ impl NotesPage {
                 .hexpand(true)
                 .ellipsize(pango::EllipsizeMode::End)
                 .css_classes(["cal-note"])
-                .accessible_role(gtk::AccessibleRole::Status)
                 .build(),
             delete: gtk::Button::builder()
                 .child(&icon("trash-2", 16))
@@ -418,9 +417,6 @@ impl NotesPage {
 
     fn say_state(&self, state: &str) {
         self.state.set_label(state);
-        // GTK takes the name of a status from nowhere else.
-        self.state
-            .update_property(&[accessible::Property::Label(state)]);
     }
 
     fn say_problem(&self, text: &str) {
