@@ -201,6 +201,8 @@
     <string name="change_password_progress_title">Passwort wird geändert</string>
     <string name="change_password_progress_content">Das kann einen Moment dauern…</string>
     <string name="change_password_failed">Passwort konnte nicht geändert werden</string>
+    <string name="change_password_unconfirmed_title">Änderung nicht bestätigt</string>
+    <string name="change_password_unconfirmed">Der Server hat nicht geantwortet. Dein neues Passwort gilt vielleicht schon. Probiere es zuerst aus.</string>
     <string name="change_encryption_password_success_title">Passwort geändert</string>
     <string name="change_encryption_password_success_body">Verwende dein neues Passwort, wenn du dich das nächste Mal auf einem Gerät anmeldest.</string>
     <string name="import_dialog_title">Importieren</string>
