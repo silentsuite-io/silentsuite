@@ -1,13 +1,69 @@
 //! Days and clock times. The core counts in wall clock times without a zone, so they are kept here
 //! as if they were in UTC, which has no skipped or repeated hours.
 
+use std::cell::RefCell;
 use std::sync::OnceLock;
 
 use gtk::prelude::*;
 use gtk::{gio, glib};
-use silentsuite_core::{CivilDate, CivilDateTime};
+use silentsuite_core::{device_zone, CivilDate, CivilDateTime, KeptSettings};
 
 pub const DAY: i64 = 86_400;
+
+thread_local! {
+    static CHOSEN: RefCell<Chosen> = RefCell::default();
+}
+
+/// What the user chose for the account, on any device. The system decides the rest.
+#[derive(Default, PartialEq)]
+struct Chosen {
+    twelve_hours: Option<bool>,
+    first_weekday: Option<i32>,
+    zone: Option<String>,
+    date_format: Option<&'static str>,
+    day_hours: Option<(i32, i32)>,
+}
+
+/// Without a choice, as in the web app.
+const DAY_HOURS: (i32, i32) = (7, 23);
+
+/// Says whether something is different now. Without an account the system decides everything.
+pub fn follow(kept: Option<&KeptSettings>) -> bool {
+    let chosen = kept.map(chosen).unwrap_or_default();
+    CHOSEN.with(|old| old.replace(chosen) != *old.borrow())
+}
+
+fn chosen(kept: &KeptSettings) -> Chosen {
+    let now = &kept.settings;
+    let is_chosen = |key: &str| kept.chosen.iter().any(|other| other == key);
+    let is_sunday = now.first_day_of_week == "sunday";
+    let hours = Some((now.day_start_hour as i32, now.day_end_hour as i32));
+    let zone = Some(&now.default_timezone).filter(|zone| *zone != "system");
+    Chosen {
+        twelve_hours: is_chosen("timeFormat").then(|| now.time_format == "12h"),
+        first_weekday: is_chosen("firstDayOfWeek").then_some(if is_sunday { 7 } else { 1 }),
+        zone: zone.cloned(),
+        date_format: match now.date_format.as_str() {
+            "DD/MM/YYYY" => Some("%d/%m/%Y"),
+            "MM/DD/YYYY" => Some("%m/%d/%Y"),
+            "DD.MM.YYYY" => Some("%d.%m.%Y"),
+            "YYYY/MM/DD" => Some("%Y/%m/%d"),
+            "YYYY-MM-DD" => Some("%F"),
+            _ => None,
+        },
+        day_hours: hours.filter(|hours| *hours != DAY_HOURS),
+    }
+}
+
+/// The hours of a day that are shown even without events.
+pub fn day_hours() -> (i32, i32) {
+    CHOSEN.with_borrow(|chosen| chosen.day_hours.unwrap_or(DAY_HOURS))
+}
+
+/// The one that times are shown in.
+pub fn shown_zone() -> String {
+    CHOSEN.with_borrow(|chosen| chosen.zone.clone().unwrap_or_else(device_zone))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -97,15 +153,24 @@ pub fn stop_demo_clock() {
 }
 
 pub fn now() -> CivilDateTime {
-    DEMO_NOW.get().copied().unwrap_or_else(|| {
-        let now = glib::DateTime::now_local().expect("the clock is set");
-        CivilDateTime {
-            date: civil(&now),
-            hour: now.hour(),
-            minute: now.minute(),
-            second: now.second(),
-        }
-    })
+    let chosen = CHOSEN.with_borrow(|chosen| chosen.zone.clone());
+    let chosen = chosen.map(|zone| glib::TimeZone::new(Some(&zone)));
+    if let (Some(now), None) = (DEMO_NOW.get(), &chosen) {
+        return *now;
+    }
+    let mut now = match DEMO_NOW.get() {
+        None => glib::DateTime::now_local().expect("the clock is set"),
+        Some(now) => in_zone(&glib::TimeZone::local(), *now).expect("the time is in range"),
+    };
+    if let Some(zone) = chosen {
+        now = now.to_timezone(&zone).expect("the time is in range");
+    }
+    CivilDateTime {
+        date: civil(&now),
+        hour: now.hour(),
+        minute: now.minute(),
+        second: now.second(),
+    }
 }
 
 pub fn today() -> CivilDate {
@@ -143,12 +208,19 @@ fn long_text(date: CivilDate) -> String {
 
 /// Dec 24, 2026
 pub fn short_text(date: CivilDate) -> String {
-    text(date, "%b %-d, %Y")
+    text(date, date_format().unwrap_or("%b %-d, %Y"))
 }
 
 /// Thu, Dec 24, 2026
 pub fn day_text(date: CivilDate) -> String {
-    text(date, "%a, %b %-d, %Y")
+    match date_format() {
+        Some(_) => format!("{}, {}", text(date, "%a"), short_text(date)),
+        None => text(date, "%a, %b %-d, %Y"),
+    }
+}
+
+fn date_format() -> Option<&'static str> {
+    CHOSEN.with_borrow(|chosen| chosen.date_format)
 }
 
 /// 2026-12-24
@@ -178,7 +250,7 @@ pub fn near_text(date: CivilDate, today: CivilDate) -> String {
         -1 => "Yesterday".to_owned(),
         0 => "Today".to_owned(),
         1 => "Tomorrow".to_owned(),
-        _ => text(date, "%-d %b %Y"),
+        _ => text(date, date_format().unwrap_or("%-d %b %Y")),
     }
 }
 
@@ -219,8 +291,13 @@ pub fn clock(seconds: i64) -> CivilDateTime {
     }
 }
 
-/// Whether the system's settings ask for a clock with twelve hours.
+/// Whether the user wants a clock with twelve hours.
 pub fn twelve_hours() -> bool {
+    let chosen = CHOSEN.with_borrow(|chosen| chosen.twelve_hours);
+    chosen.unwrap_or_else(system_twelve_hours)
+}
+
+fn system_twelve_hours() -> bool {
     static TWELVE_HOURS: OnceLock<bool> = OnceLock::new();
     *TWELVE_HOURS.get_or_init(|| {
         const SCHEMA: &str = "org.gnome.desktop.interface";
@@ -232,7 +309,7 @@ pub fn twelve_hours() -> bool {
     })
 }
 
-/// The clock time in the format chosen in the system's settings.
+/// The clock time in the format the user wants.
 pub fn time_text(hour: i32, minute: i32) -> String {
     if twelve_hours() {
         // Not from the locale: many have no word for the halves of the day.
@@ -310,18 +387,21 @@ pub fn zone_text(zone: &str, at: CivilDateTime) -> String {
     format!("{name} ({})", offset_text(zone, at))
 }
 
-/// GMT+1 or GMT+5:30, as it is in that zone at that time.
-pub fn offset_text(zone: &str, at: CivilDateTime) -> String {
-    let zone = glib::TimeZone::new(Some(zone));
-    let time = glib::DateTime::new(
-        &zone,
+fn in_zone(zone: &glib::TimeZone, at: CivilDateTime) -> Result<glib::DateTime, glib::BoolError> {
+    glib::DateTime::new(
+        zone,
         at.date.year,
         at.date.month,
         at.date.day,
         at.hour,
         at.minute,
-        0.0,
-    );
+        f64::from(at.second),
+    )
+}
+
+/// GMT+1 or GMT+5:30, as it is in that zone at that time.
+pub fn offset_text(zone: &str, at: CivilDateTime) -> String {
+    let time = in_zone(&glib::TimeZone::new(Some(zone)), at);
     let minutes = time.map_or(0, |time| time.utc_offset().as_minutes());
     let sign = if minutes < 0 { '-' } else { '+' };
     let (hours, rest) = (minutes.abs() / 60, minutes.abs() % 60);
@@ -332,10 +412,16 @@ pub fn offset_text(zone: &str, at: CivilDateTime) -> String {
     }
 }
 
+/// 1 is Monday, 7 is Sunday.
+pub fn first_weekday() -> i32 {
+    let chosen = CHOSEN.with_borrow(|chosen| chosen.first_weekday);
+    chosen.unwrap_or_else(region_weekday)
+}
+
 /// The first day of the week in the user's region: 1 is Monday, 7 is Sunday. GTK reads it the same
 /// way for its own calendar but does not hand it out.
 #[cfg(target_env = "gnu")]
-pub fn first_weekday() -> i32 {
+fn region_weekday() -> i32 {
     use std::ffi::{c_char, c_int};
 
     // From langinfo.h.
@@ -360,7 +446,7 @@ pub fn first_weekday() -> i32 {
 }
 
 #[cfg(not(target_env = "gnu"))]
-pub fn first_weekday() -> i32 {
+fn region_weekday() -> i32 {
     1
 }
 
@@ -480,6 +566,39 @@ mod tests {
         assert_eq!(near_text(today, today), "Today");
         assert_eq!(near_text(day(2027, 1, 1), today), "Tomorrow");
         assert!(near_text(day(2027, 1, 2), today).contains("2027"));
+    }
+
+    #[test]
+    fn the_account_decides_what_the_user_chose() {
+        let mut kept = KeptSettings {
+            settings: silentsuite_core::DesktopSettings {
+                time_format: "12h".to_owned(),
+                first_day_of_week: "sunday".to_owned(),
+                default_reminder: "15".to_owned(),
+                default_timezone: "Asia/Tokyo".to_owned(),
+                date_format: "DD.MM.YYYY".to_owned(),
+                day_start_hour: 9,
+                day_end_hour: 17,
+                tasks_completed_expanded: false,
+                tasks_cancelled_expanded: false,
+                unsent: false,
+                loaded: false,
+            },
+            chosen: vec!["timeFormat".to_owned(), "firstDayOfWeek".to_owned()],
+        };
+        assert!(follow(Some(&kept)));
+        assert!(!follow(Some(&kept)));
+        assert_eq!(time_text(19, 0), "7:00 PM");
+        assert_eq!((first_weekday(), day_hours()), (7, (9, 17)));
+        assert_eq!(shown_zone(), "Asia/Tokyo");
+        assert_eq!(short_text(day(2026, 12, 24)), "24.12.2026");
+        // The web app's defaults are not a choice.
+        kept.chosen.clear();
+        assert!(follow(Some(&kept)));
+        assert_eq!(twelve_hours(), system_twelve_hours());
+        assert_eq!(first_weekday(), region_weekday());
+        assert!(follow(None));
+        assert_eq!((shown_zone(), day_hours()), (device_zone(), (7, 23)));
     }
 
     #[test]

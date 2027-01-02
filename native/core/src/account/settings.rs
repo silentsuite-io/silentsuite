@@ -1,7 +1,7 @@
 //! Preferences use the web schema. Keep local edits until a confirmed save.
 use super::*;
 use crate::labels::index::Index;
-use crate::{preferences, FakeAccount};
+use crate::{preferences, FakeAccount, KeptSettings};
 use serde_json::Value;
 
 pub(super) const KIND: &str = "silentsuite.preferences";
@@ -71,6 +71,21 @@ impl Local {
             loaded,
         }
     }
+
+    fn kept(&self) -> KeptSettings {
+        let fields = self.record["fields"].as_object();
+        let fields = fields.into_iter().flatten();
+        let chosen = fields.filter(|(_, field)| field["updatedAt"].as_f64() > Some(0.0));
+        let mut settings = self.show(false);
+        // Another device can know zones that this one does not.
+        if TimeZone::get(&settings.default_timezone).is_err() {
+            settings.default_timezone = "system".to_owned();
+        }
+        KeptSettings {
+            settings,
+            chosen: chosen.map(|(key, _)| key.clone()).collect(),
+        }
+    }
 }
 
 impl FakeAccount {
@@ -87,6 +102,10 @@ impl FakeAccount {
         local.change(key, value)?;
         self.device()?.insert(LOCAL.into(), local.text()?);
         Ok(local.show(true))
+    }
+
+    pub(crate) fn kept_settings(&mut self) -> Result<KeptSettings> {
+        Ok(self.local_settings()?.kept())
     }
 
     pub(crate) fn send_settings(&mut self) -> Result<ListStatus> {
@@ -136,6 +155,10 @@ impl RealAccount {
 
     fn local_settings(&self) -> Result<Local> {
         Local::read(self.device_value(LOCAL)?.as_deref())
+    }
+
+    pub(crate) fn kept_settings(&self) -> Result<KeptSettings> {
+        Ok(self.local_settings()?.kept())
     }
 
     pub(crate) fn settings(&mut self) -> Result<DesktopSettings> {

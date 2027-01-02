@@ -8,10 +8,12 @@ use std::time::Duration;
 use gtk::prelude::*;
 use gtk::{accessible, gdk, glib};
 use silentsuite_core::{
-    device_zone, Calendar, CivilDate, CivilDateTime, CoreClient, CoreError, EventSpan, Occurrence,
+    Calendar, CivilDate, CivilDateTime, CoreClient, CoreError, EventSpan, Occurrence,
 };
 
-use crate::dates::{add_days, now, seconds, short_text, time_text, week_number, zone_text, Mode};
+use crate::dates::{
+    add_days, now, seconds, short_text, shown_zone, time_text, week_number, zone_text, Mode,
+};
 use crate::event::{title_label, Day};
 use crate::look::fill;
 use crate::month::MonthView;
@@ -199,7 +201,7 @@ impl CalendarPage {
         self.week_badge.set_visible(mode == Mode::Week);
         let number = week_number(mode.days(date, first_weekday)[0]);
         self.week_badge.set_label(&format!("Week {number}"));
-        let zone = zone_text(&device_zone(), CivilDateTime { date, ..now });
+        let zone = zone_text(&shown_zone(), CivilDateTime { date, ..now });
         let zone = format!("Times in {zone}");
         self.zone.set_label(&zone);
         self.zone.set_tooltip_text(Some(&zone));
@@ -370,7 +372,7 @@ async fn read_events(client: &CoreClient) -> Result<Vec<Occurrence>, CoreError> 
     let today = now().date;
     let mut events: Vec<Occurrence> = Vec::new();
     for first in [add_days(today, -SEARCHED_DAYS), today] {
-        let days = client.days(first, SEARCHED_DAYS, device_zone()).await?;
+        let days = client.days(first, SEARCHED_DAYS, shown_zone()).await?;
         for day in days {
             // It is in the list from its first day on that was read.
             let is_first_day = day.date == first;

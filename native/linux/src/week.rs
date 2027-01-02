@@ -8,7 +8,7 @@ use gtk::prelude::*;
 use gtk::{accessible, gdk, glib, gsk};
 use silentsuite_core::{CivilDate, CivilDateTime, EventSpan};
 
-use crate::dates::{clock, seconds, text, time_range, time_text, twelve_hours};
+use crate::dates::{clock, day_hours, seconds, text, time_range, time_text, twelve_hours};
 use crate::event::{Day, DayEvent};
 use crate::layout::{columns, lines, Hours};
 use crate::paint::{self, color, font, line, rect, Font, Painted, Stage};
@@ -121,7 +121,7 @@ impl WeekView {
         let head = Stage::new(Painted::new(0, 0, move |head, snapshot| {
             draw_head_lines(head, snapshot, height.get());
         }));
-        let hours = Rc::new(Cell::new(Hours::new(None, 0)));
+        let hours = Rc::new(Cell::new(Hours::new(day_hours(), None, 0)));
         let drawn = hours.clone();
         let grid = Stage::new(Painted::new(0, 0, move |grid, snapshot| {
             draw_hours(grid, snapshot, drawn.get());
@@ -234,7 +234,7 @@ impl WeekView {
         });
         let events = events.reduce(|all, one| (all.0.min(one.0), all.1.max(one.1)));
         let space = self.scroller.vadjustment().page_size() + self.head_height.get();
-        Hours::new(events, space as i32)
+        Hours::new(day_hours(), events, space as i32)
     }
 
     fn fill(&self) {

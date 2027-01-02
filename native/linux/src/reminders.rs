@@ -8,10 +8,10 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::{gio, glib};
-use silentsuite_core::{device_zone, CivilDate, Reminder, ReminderTarget, SessionState, TaskDate};
+use silentsuite_core::{CivilDate, Reminder, ReminderTarget, SessionState, TaskDate};
 
 use crate::app::NAME;
-use crate::dates::{near_text, time_text, today};
+use crate::dates::{near_text, shown_zone, time_text, today};
 use crate::model::Model;
 use crate::tasks::due_text;
 
@@ -134,7 +134,7 @@ impl Reminders {
         }
         // What was due before is not shown.
         let client = &self.model.client;
-        let _ = client.take_due_reminders(device_zone()).await;
+        let _ = client.take_due_reminders(shown_zone()).await;
         true
     }
 
@@ -166,7 +166,7 @@ impl Reminders {
         if !self.are_shown() {
             return;
         }
-        let due = self.model.client.take_due_reminders(device_zone()).await;
+        let due = self.model.client.take_due_reminders(shown_zone()).await;
         // They may have been turned off meanwhile.
         if self.are_on() {
             for reminder in due.unwrap_or_default() {

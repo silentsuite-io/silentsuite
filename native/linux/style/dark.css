@@ -1315,6 +1315,127 @@ entry.note-title {
 }
 
 
+.settings-page {
+  padding: 40px 24px;
+}
+
+.settings-group {
+  color: #a3b3c9;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  padding: 0 12px 4px;
+  font-size: 12px; line-height: 15.98px;
+  text-transform: uppercase;
+}
+
+.settings-link {
+  all: unset;
+  border-left: 2px solid transparent;
+  border-radius: 6px;
+  color: #a3b3c9;
+  min-height: 44px;
+  padding: 0 12px;
+}
+
+.settings-link:hover {
+  background: #111b27;
+  color: #d9dfe8;
+}
+
+.settings-link:checked {
+  background: rgba(52,211,153,0.1);
+  border-color: #34d399;
+  color: #d9dfe8;
+  font-weight: 500;
+}
+
+.settings-link:focus:focus-visible,
+.settings-choice:focus:focus-visible,
+.settings-sync:focus:focus-visible {
+  outline: 2px solid #34d399;
+}
+
+.settings-card {
+  border: 1px solid #253549;
+  border-radius: 8px;
+  padding: 16px;
+}
+
+.settings-heading {
+  font-weight: 600;
+}
+
+.settings-card.large > .settings-heading {
+  font-size: 16px; line-height: 24px;
+}
+
+.settings-label {
+  color: #a3b3c9;
+  font-size: 12px; line-height: 15.98px;
+}
+
+.settings-strong {
+  font-weight: 500;
+  font-size: 12px; line-height: 15.98px;
+}
+
+.settings-example {
+  opacity: 0.9;
+  font-size: 12px; line-height: 15.98px;
+}
+
+.settings-choice {
+  all: unset;
+  background: #111b27;
+  border: 1px solid #253549;
+  border-radius: 6px;
+  font-weight: 500;
+  min-height: 20px;
+  padding: 8px 12px;
+}
+
+.settings-choice:hover {
+  border-color: #a3b3c9;
+}
+
+.settings-choice:checked {
+  background: #047857;
+  border-color: #047857;
+  color: #ffffff;
+}
+
+dropdown.settings-field > button row:hover,
+dropdown.settings-field > button row:selected {
+  background: none;
+}
+
+dropdown.settings-field > button {
+  background: #111b27;
+  border: 1px solid #253549;
+  border-radius: 6px;
+  font-weight: 400;
+  min-height: 20px;
+  padding: 8px 12px;
+}
+
+.settings-inner {
+  background: #111b27;
+  border: 1px solid #253549;
+  border-radius: 6px;
+  padding: 12px;
+}
+
+button.settings-sync {
+  background: transparent;
+  border: 1px solid rgba(52,211,153,0.6);
+  border-radius: 6px;
+  color: #34d399;
+  font-weight: 500;
+  min-height: 20px;
+  padding: 8px 12px;
+}
+
+
 .cal-page {
   padding: 16px;
 }

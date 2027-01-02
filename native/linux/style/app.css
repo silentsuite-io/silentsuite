@@ -1336,3 +1336,126 @@ entry.note-title {
   border-color: $accent-600;
   color: #ffffff;
 }
+
+/* The settings */
+
+.settings-page {
+  padding: 40px 24px;
+}
+
+.settings-group {
+  color: $muted;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  padding: 0 12px 4px;
+  $text-xs;
+  text-transform: uppercase;
+}
+
+.settings-link {
+  all: unset;
+  border-left: 2px solid transparent;
+  border-radius: $radius-md;
+  color: $muted;
+  min-height: 44px;
+  padding: 0 12px;
+}
+
+.settings-link:hover {
+  background: $surface;
+  color: $foreground;
+}
+
+.settings-link:checked {
+  background: $primary/10;
+  border-color: $primary-text;
+  color: $foreground;
+  font-weight: 500;
+}
+
+.settings-link:focus:focus-visible,
+.settings-choice:focus:focus-visible,
+.settings-sync:focus:focus-visible {
+  outline: 2px solid $primary-text;
+}
+
+.settings-card {
+  border: 1px solid $border;
+  border-radius: $radius-lg;
+  padding: 16px;
+}
+
+.settings-heading {
+  font-weight: 600;
+}
+
+.settings-card.large > .settings-heading {
+  $text-base;
+}
+
+.settings-label {
+  color: $muted;
+  $text-xs;
+}
+
+.settings-strong {
+  font-weight: 500;
+  $text-xs;
+}
+
+.settings-example {
+  opacity: 0.9;
+  $text-xs;
+}
+
+.settings-choice {
+  all: unset;
+  background: $surface;
+  border: 1px solid $border;
+  border-radius: $radius-md;
+  font-weight: 500;
+  min-height: 20px;
+  padding: 8px 12px;
+}
+
+.settings-choice:hover {
+  border-color: $muted;
+}
+
+.settings-choice:checked {
+  background: $primary-strong;
+  border-color: $primary-strong;
+  color: #ffffff;
+}
+
+/* The value that is shown is a row of the list as well. */
+dropdown.settings-field > button row:hover,
+dropdown.settings-field > button row:selected {
+  background: none;
+}
+
+dropdown.settings-field > button {
+  background: $surface;
+  border: 1px solid $border;
+  border-radius: $radius-md;
+  font-weight: 400;
+  min-height: 20px;
+  padding: 8px 12px;
+}
+
+.settings-inner {
+  background: $surface;
+  border: 1px solid $border;
+  border-radius: $radius-md;
+  padding: 12px;
+}
+
+button.settings-sync {
+  background: transparent;
+  border: 1px solid $primary/60;
+  border-radius: $radius-md;
+  color: $primary-text;
+  font-weight: 500;
+  min-height: 20px;
+  padding: 8px 12px;
+}

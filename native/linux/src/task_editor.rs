@@ -7,11 +7,11 @@ use std::sync::Arc;
 use adw::prelude::*;
 use gtk::glib;
 use silentsuite_core::{
-    device_zone, CivilDate, CoreClient, CoreError, ItemList, TaskDate, TaskDetails, TaskDraft,
-    TaskPriority, TaskProgress, TaskReminder, WaitingChange, WaitingContent,
+    CivilDate, CoreClient, CoreError, ItemList, TaskDate, TaskDetails, TaskDraft, TaskPriority,
+    TaskProgress, TaskReminder, WaitingChange, WaitingContent,
 };
 
-use crate::dates::{time_text, today};
+use crate::dates::{shown_zone, time_text, today};
 use crate::frame::{Fields, Frame, Target};
 use crate::labels::Labels;
 use crate::moment_row::DayRow;
@@ -367,7 +367,7 @@ impl TaskEditor {
             return;
         };
         let client = &self.frame.client;
-        let tasks = client.tasks(String::new(), today(), device_zone()).await;
+        let tasks = client.tasks(String::new(), today(), shown_zone()).await;
         for task in tasks.unwrap_or_default() {
             if task.list_id != saved.list_id || task.title != saved.title {
                 continue;
@@ -507,7 +507,7 @@ fn clock_text(date: &TaskDate) -> Option<String> {
     };
     let time = time_text(at.hour, at.minute);
     Some(match zone {
-        Some(zone) if *zone != device_zone() => format!("{time} {zone}"),
+        Some(own) if *own != shown_zone() => format!("{time} {own}"),
         _ => time,
     })
 }

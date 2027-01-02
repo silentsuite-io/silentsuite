@@ -1003,7 +1003,7 @@ pub struct ListOutcome {
     pub status: ListStatus,
 }
 
-#[derive(Clone, Debug, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct DesktopSettings {
     pub time_format: String,
     pub first_day_of_week: String,

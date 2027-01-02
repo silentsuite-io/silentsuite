@@ -7,13 +7,13 @@ use std::sync::Arc;
 use adw::prelude::*;
 use gtk::glib;
 use silentsuite_core::{
-    device_zone, Calendar, CoreClient, CoreError, EditScope, EventDetails, EventDraft, EventSpan,
+    Calendar, CoreClient, CoreError, EditScope, EventDetails, EventDraft, EventSpan,
     RepeatFrequency, RepeatRule, WaitingChange, WaitingContent,
 };
 
 use crate::dates::{
-    add_days, clock, day_text, iso_text, offset_text, parse_date, parse_time, time_range,
-    time_text, twelve_hours, utc, zones, DAY,
+    add_days, clock, day_text, iso_text, offset_text, parse_date, parse_time, shown_zone,
+    time_range, time_text, twelve_hours, utc, zones, DAY,
 };
 use crate::event_fields::{EventFields, OTHER_REPEAT, REPEATS};
 use crate::form::{Ending, EventForm, Repeat};
@@ -313,7 +313,7 @@ impl Editor {
         fields.repeat.set_selected(selected as u32);
 
         let mut known: Vec<_> = zones().into_iter().map(Some).collect();
-        for zone in [&form.zone, &Some(device_zone())] {
+        for zone in [&form.zone, &Some(shown_zone())] {
             if !known.contains(zone) {
                 known.insert(0, zone.clone());
             }
@@ -431,7 +431,7 @@ impl Editor {
             fields.last_day.set_text("");
         }
 
-        let (own, shown) = (form.zone.clone(), device_zone());
+        let (own, shown) = (form.zone.clone(), shown_zone());
         fields.zone_box.set_visible(!form.all_day);
         fields.zone_note.set_visible(own.as_ref() != Some(&shown));
         let start = clock(form.start);
@@ -491,7 +491,7 @@ impl Editor {
     }
 
     fn open_event(self: &Rc<Self>, details: EventDetails) {
-        let form = EventForm::from_draft(&details.draft, device_zone());
+        let form = EventForm::from_draft(&details.draft, shown_zone());
         self.set_details(details);
         self.fill(form);
         // It is about the draft that was here before.
@@ -562,7 +562,7 @@ impl Editor {
             }
             Err(error) => return Err(error),
         }
-        self.fill(EventForm::from_draft(&draft, device_zone()));
+        self.fill(EventForm::from_draft(&draft, shown_zone()));
         if schedule_replaced {
             let text = "Date and repeat were reset. Check them before you save.";
             self.fields.note.set_label(text);
@@ -582,7 +582,7 @@ impl Editor {
         };
         // In this device's time zone it can be on the day before or after.
         let client = &self.frame.client;
-        let days = client.days(add_days(first, -1), 3, device_zone()).await;
+        let days = client.days(add_days(first, -1), 3, shown_zone()).await;
         let events = days.unwrap_or_default().into_iter();
         for event in events.flat_map(|day| day.occurrences) {
             if event.calendar_id != saved.calendar_id || event.title != saved.title {
@@ -591,7 +591,7 @@ impl Editor {
             let Ok(details) = client.event_details(event.id).await else {
                 continue;
             };
-            let now = EventForm::from_draft(&details.draft, device_zone()).draft();
+            let now = EventForm::from_draft(&details.draft, shown_zone()).draft();
             if details.can_write && now == saved {
                 self.set_details(details);
                 self.frame.set_settled();

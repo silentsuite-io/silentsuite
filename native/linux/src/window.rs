@@ -7,9 +7,9 @@ use std::time::Duration;
 use adw::prelude::*;
 use gtk::{accessible, gdk, gio, glib};
 use silentsuite_core::{
-    device_zone, AccountAccess, CivilDate, CivilDateTime, CoreClient, CoreError, EditScope,
-    EventSpan, ItemList, Occurrence, SaveResult, SessionState, SyncPhase, SyncStatus,
-    WaitingChange, WaitingContent, WaitingState,
+    AccountAccess, CivilDate, CivilDateTime, CoreClient, CoreError, EditScope, EventSpan, ItemList,
+    Occurrence, SaveResult, SessionState, SyncPhase, SyncStatus, WaitingChange, WaitingContent,
+    WaitingState,
 };
 
 use crate::app::{self, NAME};
@@ -17,7 +17,8 @@ use crate::calendar_page::CalendarPage;
 use crate::contact_editor::ContactEditor;
 use crate::contacts::ContactsView;
 use crate::dates::{
-    add_months, clock, first_of_month, first_weekday, now, seconds, six_weeks, today, Mode,
+    add_months, clock, first_of_month, first_weekday, now, seconds, shown_zone, six_weeks, today,
+    Mode,
 };
 use crate::editor::Editor;
 use crate::event::{arrange, DayEvent};
@@ -31,6 +32,7 @@ use crate::preferences;
 use crate::question::{self, Kind};
 use crate::reminders::Reminders;
 use crate::series_question;
+use crate::settings_page::SettingsPage;
 use crate::shell::{Dot, Entry, Shell, Words};
 use crate::sign_in::SignIn;
 use crate::task_editor::TaskEditor;
@@ -155,6 +157,7 @@ pub struct MainWindow {
     contacts: Rc<ContactsView>,
     notes: Rc<NotesPage>,
     first_notebook: Rc<FirstNotebook>,
+    settings: Rc<SettingsPage>,
     new: gio::SimpleAction,
     new_button: gtk::Button,
     new_event: gtk::Button,
@@ -232,6 +235,7 @@ impl MainWindow {
             contacts: ContactsView::new(client.clone()),
             notes: NotesPage::new(client),
             first_notebook: FirstNotebook::new(model.clone()),
+            settings: SettingsPage::new(model.clone()),
             reminders: Reminders::new(app, model.clone()),
             model,
             window: adw::ApplicationWindow::builder()
@@ -331,12 +335,24 @@ impl MainWindow {
                 watcher.come_up();
             }
             Changed::Reminders => watcher.show_reminders(),
+            Changed::Settings => watcher.settings.draw(),
+            Changed::Dates => watcher.follow_dates(),
         });
         let watcher = main.clone();
         main.reminders.connect_blocked(move || {
             watcher.come_up();
             watcher.show_reminders();
         });
+    }
+
+    /// Everything with a date or a time can be different now.
+    fn follow_dates(&self) {
+        if self.date.get() == self.today.replace(today()) {
+            self.date.set(self.today.get());
+        }
+        self.model.show(&self.shown_days());
+        let model = self.model.clone();
+        glib::spawn_future_local(async move { model.read_tasks().await });
     }
 
     fn show_reminders(&self) {
@@ -775,18 +791,10 @@ impl MainWindow {
             .build();
         self.views
             .add_named(&look::with_tile(locked), Some("locked"));
-        for area in [Area::Admin, Area::Settings] {
-            let page = not_yet_page(area.entry());
-            if area == Area::Settings {
-                let preferences = gtk::Button::builder()
-                    .label("Preferences")
-                    .halign(gtk::Align::Center)
-                    .action_name("win.preferences")
-                    .build();
-                page.set_child(Some(&preferences));
-            }
-            self.views.add_named(&page, Some(area.name()));
-        }
+        let admin = not_yet_page(Area::Admin.entry().icon);
+        self.views.add_named(&admin, Some(Area::Admin.name()));
+        let settings = Area::Settings.name();
+        self.views.add_named(&self.settings.root, Some(settings));
         self.add_tools();
         let page = &self.shell.page;
         page.append(&self.access);
@@ -967,7 +975,7 @@ impl MainWindow {
         self.edit(Target::NewEvent(EventSpan::Timed {
             start,
             end,
-            zone: Some(device_zone()),
+            zone: Some(shown_zone()),
         }));
     }
 
@@ -1061,7 +1069,7 @@ impl MainWindow {
     ) -> Result<SaveResult, CoreError> {
         let client = &self.model.client;
         // An ID can have the day in it, so it can be another one now.
-        let days = client.days(start.date, 1, device_zone()).await?;
+        let days = client.days(start.date, 1, shown_zone()).await?;
         let events = days.into_iter().flat_map(|day| day.occurrences);
         let there = events.filter(|now| {
             let is_there = matches!(&now.span, EventSpan::Timed { start: at, .. } if *at == start);
@@ -1202,6 +1210,7 @@ impl MainWindow {
             _ => ("", false),
         };
         self.shell.set_account(account.0, account.1);
+        self.settings.draw();
         self.draw_app_menu();
     }
 
@@ -1310,6 +1319,7 @@ impl MainWindow {
             self.contacts.search.entry.set_text("");
             self.notes.forget();
             self.first_notebook.forget();
+            self.settings.forget();
         }
         let area = self.area.get();
         self.new.set_enabled(self.can_create(area));
@@ -1752,9 +1762,9 @@ fn problem_page(title: &str) -> adw::StatusPage {
     look::with_tile(page)
 }
 
-fn not_yet_page(entry: Entry) -> adw::StatusPage {
+pub fn not_yet_page(icon: &str) -> adw::StatusPage {
     let page = adw::StatusPage::builder()
-        .icon_name(format!("lucide-{}-symbolic", entry.icon))
+        .icon_name(format!("lucide-{icon}-symbolic"))
         .title(NOT_YET[0])
         .description(NOT_YET[1])
         .build();

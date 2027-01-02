@@ -304,6 +304,9 @@ class AppTestCase(unittest.TestCase):
             try:
                 if any(has(node, Atspi.StateType.FOCUSED) for node in nodes):
                     return
+                # A list that was drawn anew has other rows. The old ones have no state at all.
+                if not all(has(node, Atspi.StateType.SENSITIVE) for node in nodes):
+                    nodes = self.wait(usable, f'{what} cannot be used')
             except GLib.Error:
                 nodes = self.wait(usable, f'{what} cannot be used')
             key('Tab')
@@ -531,12 +534,15 @@ class DemoTests(AppTestCase):
         self.press(f'{today:%A, %B} {today.day}, {today.year}')
         self.see('Hide Familie')
         self.press('Settings')
+        self.see('Connected server')
+        self.press('Security')
         self.see('Not available yet')
-        self.press('Preferences')
+        self.press('Account')
+        self.press('Reminders and offline copy')
         self.see('Start at Login')
         key('Escape')
         self.see_no('Start at Login')
-        self.press('Calendar')
+        key('alt+1')
         self.press('Add calendar')
         self.see('Not available yet')
         self.press('OK')
@@ -1069,6 +1075,33 @@ class DemoTests(AppTestCase):
         self.open('Zahnarzt Müller')
         self.is_opened('Zahnarzt Müller')
         self.assertFalse(can_choose('Work'))
+
+    def test_settings(self):
+        self.launch_demo()
+        self.press('Settings')
+        self.see('demo@example.com')
+        self.press('Language and time')
+        self.assertTrue(has(self.controls('24-hour')[0], Atspi.StateType.PRESSED))
+        self.press('12-hour')
+        self.press('Sync account preferences')
+        self.see('Preferences synced.')
+        self.screenshot('settings-region')
+        # The sidebar has one too, before it.
+        self.focus(lambda: self.controls('Calendar')[-1:], 'the settings of the calendar')
+        key('space')
+        self.press('Sunday')
+        self.choose('Default reminder for new events,', -2)
+        self.screenshot('settings-calendar')
+
+        key('alt+1')
+        self.press('New event')
+        self.see('Reminder 1, 1 hour before')
+        self.assertRegex(self.value('Start time'), r'^[0-9]+:[0-9]{2} [AP]M$')
+        key('Escape')
+        self.editor_closes()
+        self.screenshot('settings-week')
+        self.press('Settings')
+        self.assertTrue(has(self.controls('Sunday')[0], Atspi.StateType.PRESSED))
 
     def test_labels_and_reminders(self):
         self.launch_demo()

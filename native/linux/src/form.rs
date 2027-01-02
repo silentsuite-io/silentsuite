@@ -1,11 +1,11 @@
 //! The editor's fields. A draft that goes in comes out unchanged unless the user changed it.
 
 use silentsuite_core::{
-    device_zone, switch_reminder, CivilDate, EventDraft, EventSpan, ReminderRow, RepeatEnd,
-    RepeatFrequency, RepeatRule, Weekday,
+    switch_reminder, CivilDate, EventDraft, EventSpan, ReminderRow, RepeatEnd, RepeatFrequency,
+    RepeatRule, Weekday,
 };
 
-use crate::dates::{clock, seconds, utc, DAY};
+use crate::dates::{clock, seconds, shown_zone, utc, DAY};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Repeat {
@@ -65,7 +65,7 @@ impl EventForm {
             labels: None,
             reminders: None,
         };
-        Self::from_draft(&draft, device_zone())
+        Self::from_draft(&draft, shown_zone())
     }
 
     /// `zone` is for an all-day event that gets times.

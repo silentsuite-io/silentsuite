@@ -1,7 +1,5 @@
 //! Where events go, by the rules of Schedule-X 4.3.1, which draws the calendar of the web app.
 
-/// The hours of a week that are shown even without events.
-const DAY_HOURS: (i32, i32) = (7, 23);
 const FEWEST_HOURS: i32 = 12;
 const LOWEST_HOUR: f64 = 48.0;
 const HIGHEST_HOUR: f64 = 72.0;
@@ -16,12 +14,11 @@ pub struct Hours {
 }
 
 impl Hours {
-    /// `events` are the first and the last hour with an event. The space that is there decides how
-    /// high an hour is, and whether more of them are shown.
-    pub fn new(events: Option<(i32, i32)>, space: i32) -> Self {
-        let (first, last) = events.map_or(DAY_HOURS, |(first, last)| {
-            (first.min(DAY_HOURS.0), last.max(DAY_HOURS.1))
-        });
+    /// `day` is shown even without events. `events` are the first and the last hour with one. The
+    /// space that is there decides how high an hour is, and whether more of them are shown.
+    pub fn new(day: (i32, i32), events: Option<(i32, i32)>, space: i32) -> Self {
+        let (first, last) = events.unwrap_or(day);
+        let (first, last) = (first.min(day.0), last.max(day.1));
         let space = f64::from(space);
         let wanted = (last - first)
             .max(FEWEST_HOURS)
@@ -137,6 +134,8 @@ pub fn share_height(lowest: &[f64], height: f64) -> Vec<f64> {
 mod tests {
     use super::*;
 
+    const DAY: (i32, i32) = (7, 23);
+
     #[test]
     fn overlapping_events_share_the_width() {
         assert_eq!(columns(&[]), []);
@@ -165,21 +164,21 @@ mod tests {
 
     #[test]
     fn the_week_shows_the_day_and_every_event() {
-        let hours = Hours::new(None, 622);
+        let hours = Hours::new(DAY, None, 622);
         assert_eq!((hours.first, hours.last), (7, 23));
         assert!((hours.height - 48.0).abs() < 0.01);
-        let hours = Hours::new(Some((0, 2)), 622);
+        let hours = Hours::new(DAY, Some((0, 2)), 622);
         assert_eq!((hours.first, hours.last), (0, 23));
         // On a high screen an hour is higher, and then there are more of them.
-        let hours = Hours::new(None, 960);
+        let hours = Hours::new(DAY, None, 960);
         assert!((hours.height - 60.0).abs() < 0.01);
-        let hours = Hours::new(None, 1440);
+        let hours = Hours::new(DAY, None, 1440);
         assert_eq!((hours.first, hours.last), (4, 24));
     }
 
     #[test]
     fn a_click_finds_the_nearest_half_hour() {
-        let hours = Hours::new(None, 622);
+        let hours = Hours::new(DAY, None, 622);
         assert_eq!(hours.half_hour_at(0.0), 7 * 60);
         assert_eq!(hours.half_hour_at(hours.top(9 * 60 + 14)), 9 * 60);
         assert_eq!(hours.half_hour_at(hours.top(9 * 60 + 16)), 9 * 60 + 30);

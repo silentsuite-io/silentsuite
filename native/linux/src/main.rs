@@ -30,6 +30,7 @@ mod reminders;
 mod search;
 mod secrets;
 mod series_question;
+mod settings_page;
 mod shell;
 mod sign_in;
 mod small_calendar;

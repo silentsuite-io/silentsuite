@@ -9,12 +9,12 @@ use std::sync::Arc;
 
 use gtk::glib;
 use silentsuite_core::{
-    device_zone, Calendar, ChangeListener, CivilDate, ContactEntry, CoreChange, CoreClient,
-    CoreError, DayEvents, ItemList, NoteEntry, OfflineCopy, RefusalReason, SessionState,
+    Calendar, ChangeListener, CivilDate, ContactEntry, CoreChange, CoreClient, CoreError,
+    DayEvents, ItemList, KeptSettings, NoteEntry, OfflineCopy, RefusalReason, SessionState,
     SyncStatus, TaskEntry, WaitingChange,
 };
 
-use crate::dates::today;
+use crate::dates::{follow, shown_zone, today};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Changed {
@@ -26,6 +26,10 @@ pub enum Changed {
     Notes,
     /// Something is due.
     Reminders,
+    /// The preferences of the account.
+    Settings,
+    /// How dates and times are shown.
+    Dates,
 }
 
 pub struct Model {
@@ -53,6 +57,7 @@ pub struct Model {
     task_search: RefCell<String>,
     contact_search: RefCell<String>,
     note_search: RefCell<String>,
+    settings: RefCell<Option<KeptSettings>>,
     latest_tasks: Cell<u32>,
     latest_contacts: Cell<u32>,
     latest_notes: Cell<u32>,
@@ -84,6 +89,7 @@ impl Model {
             task_search: RefCell::default(),
             contact_search: RefCell::default(),
             note_search: RefCell::default(),
+            settings: RefCell::default(),
             latest_tasks: Cell::default(),
             latest_contacts: Cell::default(),
             latest_notes: Cell::default(),
@@ -174,6 +180,10 @@ impl Model {
         self.notes_failed.get()
     }
 
+    pub fn settings(&self) -> Option<KeptSettings> {
+        self.settings.borrow().clone()
+    }
+
     /// Reads for the first time and then whenever the core says so. `watcher` is called when
     /// something is different.
     pub fn listen(self: &Rc<Self>, watcher: impl Fn(Changed) + 'static) {
@@ -210,6 +220,7 @@ impl Model {
             return;
         };
         self.session.replace(Some(session));
+        self.keep_settings().await;
         // First, because it says whether the account's access is still being asked for.
         self.read_sync().await;
         self.tell(Changed::Session);
@@ -217,6 +228,27 @@ impl Model {
         self.read_tasks().await;
         self.read_contacts().await;
         self.read_notes().await;
+        // Another device may have changed them. This asks the server, so nothing waits for it.
+        let is_signed_in = matches!(self.session(), Some(SessionState::SignedIn { .. }));
+        if is_signed_in && self.client.settings().await.is_ok() {
+            self.keep_settings().await;
+        }
+    }
+
+    /// Reads what is on this device. The dates and times are shown that way from now on.
+    pub async fn keep_settings(&self) {
+        let kept = match self.username() {
+            None => None,
+            Some(_) => self.client.kept_settings().await.ok(),
+        };
+        let is_followed = follow(kept.as_ref());
+        let old = self.settings.replace(kept.clone());
+        if old != kept {
+            self.tell(Changed::Settings);
+        }
+        if is_followed {
+            self.tell(Changed::Dates);
+        }
     }
 
     pub async fn read_sync(&self) {
@@ -284,7 +316,7 @@ impl Model {
         search: String,
     ) -> Result<(Vec<ItemList>, Vec<TaskEntry>), CoreError> {
         let lists = self.client.task_lists().await?;
-        let tasks = self.client.tasks(search, today(), device_zone()).await?;
+        let tasks = self.client.tasks(search, today(), shown_zone()).await?;
         Ok((lists, tasks))
     }
 
@@ -365,7 +397,7 @@ impl Model {
         count: i32,
     ) -> Result<(Vec<Calendar>, Vec<DayEvents>), CoreError> {
         let calendars = self.client.calendars().await?;
-        let days = self.client.days(first, count, device_zone()).await?;
+        let days = self.client.days(first, count, shown_zone()).await?;
         Ok((calendars, days))
     }
 

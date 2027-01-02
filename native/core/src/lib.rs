@@ -1781,6 +1781,27 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// What is on this device of the preferences.
+#[derive(Clone, Debug, PartialEq)]
+pub struct KeptSettings {
+    pub settings: DesktopSettings,
+    /// The ones somebody chose, by their names in `change_setting`. The others are the web app's
+    /// defaults, and an app can follow the system there.
+    pub chosen: Vec<String>,
+}
+
+/// Only for apps in Rust.
+impl CoreClient {
+    /// Does not ask the server, which `settings` does.
+    pub async fn kept_settings(&self) -> Result<KeptSettings> {
+        self.save(|account| match account {
+            Account::Fake(account) => account.kept_settings(),
+            Account::Real(account) => account.kept_settings(),
+        })
+        .await
+    }
+}
+
 /// The IANA name of this device's time zone now, or `UTC` if it has none.
 #[uniffi::export]
 pub fn device_zone() -> String {
