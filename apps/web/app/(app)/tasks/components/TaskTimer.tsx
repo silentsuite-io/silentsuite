@@ -28,12 +28,9 @@ export function useAskLongStretch(): (task: Task) => boolean {
   }
 }
 
-/** The time in a closed row, with Stop while the timer runs; in an opened row also Start. */
-export function TaskTimer({ task, opened, disabled }: { task: Task; opened: boolean; disabled: boolean }) {
-  const t = useTranslations('TasksPage')
+/** The recorded time, counting on while the timer runs. */
+function useTaskTime(task: Task): { running: boolean; total: number; time: string } {
   const locale = useLocale()
-  const changeTimer = useTaskStore((s) => s.changeTimer)
-  const addLongStretch = useAskLongStretch()
   const running = !task.completed && taskTimeRecord(task).since !== undefined
   const [now, setNow] = useState(() => new Date())
   useEffect(() => {
@@ -42,17 +39,33 @@ export function TaskTimer({ task, opened, disabled }: { task: Task; opened: bool
     const timer = setInterval(() => setNow(new Date()), 10_000)
     return () => clearInterval(timer)
   }, [running])
-
   const total = taskTimeTotal(task, now)
-  const time = formatTimeSpent(total, locale)
-  if (!running && (!opened || task.completed || disabled)) {
-    return total < 60 ? null : (
-      <span className="inline-flex shrink-0 items-center gap-1 text-xs text-[rgb(var(--muted))]">
-        <Timer className="h-3.5 w-3.5" role="img" aria-label={t('timeSpent')} />
-        {time}
-      </span>
-    )
-  }
+  return { running, total, time: formatTimeSpent(total, locale) }
+}
+
+/** The time as text; nothing for a task without one. */
+export function TaskTimeSpent({ task, className = '' }: { task: Task; className?: string }) {
+  const t = useTranslations('TasksPage')
+  const { running, total, time } = useTaskTime(task)
+  if (!running && total < 60) return null
+  return (
+    <span className={`inline-flex shrink-0 items-center gap-1 text-xs ${running ? 'text-[rgb(var(--primary-text))]' : 'text-[rgb(var(--muted))]'} ${className}`}>
+      <Timer className="h-3.5 w-3.5" role="img" aria-label={t('timeSpent')} />
+      {time}
+    </span>
+  )
+}
+
+/**
+ * Start and Stop. A closed row only has Stop, while the timer runs; on phones its time stands under
+ * the title instead, which leaves the width to the title.
+ */
+export function TaskTimer({ task, opened, disabled }: { task: Task; opened: boolean; disabled: boolean }) {
+  const t = useTranslations('TasksPage')
+  const changeTimer = useTaskStore((s) => s.changeTimer)
+  const addLongStretch = useAskLongStretch()
+  const { running, time } = useTaskTime(task)
+  if (!running && (!opened || task.completed || disabled)) return <TaskTimeSpent task={task} className={opened ? '' : 'max-md:hidden'} />
   const Icon = running ? Square : Play
   return (
     <button
@@ -69,7 +82,7 @@ export function TaskTimer({ task, opened, disabled }: { task: Task; opened: bool
       }`}
     >
       <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-      {time}
+      <span className={opened ? '' : 'max-md:hidden'}>{time}</span>
     </button>
   )
 }

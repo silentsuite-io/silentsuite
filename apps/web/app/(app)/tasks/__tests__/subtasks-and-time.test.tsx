@@ -123,7 +123,8 @@ describe('time tracking', () => {
 
   it('shows the time in a closed row and starts from the opened one', () => {
     page([spent('X-SILENTSUITE-TIME-SPENT:PT1H25M')], { timeTracking: true })
-    expect(screen.getByText('1 hr 25 min')).toBeVisible()
+    // Under the title on phones, beside it on wider screens; the styles show one of them.
+    expect(screen.getAllByText('1 hr 25 min').map((time) => time.parentElement!.className.includes('md:hidden') || time.className.includes('max-md:hidden'))).toEqual([true, true])
     expect(screen.queryByRole('button', { name: /^Start timer/ })).toBeNull()
     fireEvent.click(screen.getByText('Report'))
     fireEvent.click(screen.getByRole('button', { name: 'Start timer, 1 hr 25 min' }))

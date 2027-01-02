@@ -43,7 +43,7 @@ import { useAndroidOverlayBack } from '@/app/lib/use-android-overlay-back'
 import { foldForSearch } from '@/app/lib/note-search-fold'
 import { ReportFailureLink } from '@/app/components/report-failure-link'
 import { TaskDateInput } from './components/TaskDateInput'
-import { TaskTimer, useAskLongStretch } from './components/TaskTimer'
+import { TaskTimer, TaskTimeSpent, useAskLongStretch } from './components/TaskTimer'
 import { groupTaskTrees, readFoldedTasks, saveFoldedTasks, type TaskRow } from './lib/task-rows'
 import { TimeInput } from '@/app/components/time-input'
 import { NotificationPrompt } from '@/app/components/notification-prompt'
@@ -1411,6 +1411,8 @@ function TaskItem({ task, onEdit, now, onUndo, row, folded = false, onFold }: {
 }) {
   const { subtasks: subtasksEnabled, timeTracking } = useTaskFeatures()
   const addLongStretch = useAskLongStretch()
+  const timeRecord = taskTimeRecord(task)
+  const timed = timeTracking && (timeRecord.spent >= 60 || timeRecord.since !== undefined)
   // Below the fourth level the indent stays, so a narrow screen keeps room for the title.
   const indent = Math.min(row?.depth ?? 0, 4)
   const closed = isClosedTask(task)
@@ -1642,8 +1644,8 @@ function TaskItem({ task, onEdit, now, onUndo, row, folded = false, onFold }: {
               {isRepeatingTask(task) && <Repeat2 role="img" aria-label={tp('repeats')} className="ml-1 inline h-4 w-4 text-[rgb(var(--muted))]" />}
             </span>
           )}
-          {/* Below md the due date and priority sit under the title, leaving the row width to the title. */}
-          {!expanded && (task.due_date || task.priority) && (
+          {/* Below md the due date, priority and time sit under the title, leaving the row width to the title. */}
+          {!expanded && (task.due_date || task.priority || timed) && (
             <div className="mt-0.5 flex items-center gap-2 md:hidden">
               {task.due_date && (
                 <span className={`text-xs ${dueDateColor(task.due_date, closed, now)}`}>
@@ -1655,6 +1657,7 @@ function TaskItem({ task, onEdit, now, onUndo, row, folded = false, onFold }: {
                   {tp(PRIORITY_LABELS[task.priority])}
                 </span>
               )}
+              {timed && <TaskTimeSpent task={task} />}
             </div>
           )}
           {!expanded && <LabelChips labels={task.categories} className="mt-1" />}
