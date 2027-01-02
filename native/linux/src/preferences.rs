@@ -107,10 +107,7 @@ fn offline_copy(model: &Rc<Model>) -> adw::SwitchRow {
             ..
         })
     );
-    let can_change = matches!(
-        state(model),
-        Some(OfflineCopy::Kept | OfflineCopy::NotKept)
-    );
+    let can_change = matches!(state(model), Some(OfflineCopy::Kept | OfflineCopy::NotKept));
     let row = adw::SwitchRow::builder()
         .title("Keep an offline copy on this device")
         .subtitle("Encrypted. Signing out removes it.")

@@ -1995,12 +1995,14 @@ class RealTests(AppTestCase):
         password = self.new_account('linux-future@example.test')
         # From the first day that the month shows, so that all ten are on screen.
         first = datetime.datetime.now(datetime.timezone.utc).replace(day=1)
-        first -= datetime.timedelta(days=first.weekday())
+        first -= datetime.timedelta(days=(first.weekday() + 1) % 7)
         series = self.event('Practice', 15).replace('UID:Practice', 'UID:Practice\r\nRRULE:FREQ=DAILY;COUNT=10')
         today = datetime.datetime.now(datetime.timezone.utc)
         self.other_client('add', text=series.replace(f'{today:%Y%m%d}T', f'{first:%Y%m%d}T'))
         self.launch(has_lists=True)
         self.sign_in(password)
+        self.see('Times in ', timeout=30)
+        key('ctrl+1')
         self.wait(lambda: self.count('Practice') == 10, 'not the whole series', 30)
 
         def open_one(title, number):
@@ -2040,8 +2042,9 @@ class RealTests(AppTestCase):
                           if f'SUMMARY:{title}\r\n' in content)
         self.wait(lambda: stored() == ['Concert', 'Practice'], 'the server has something else', 30)
         self.start_again()
-        self.see('Concert,', timeout=30)
-        self.assertEqual((self.count('Practice'), self.count('Concert')), (4, 2))
+        self.see('Times in ', timeout=30)
+        key('ctrl+1')
+        self.wait(lambda: (self.count('Practice'), self.count('Concert')) == (4, 2), 'not what was stored', 30)
 
     @unittest.skipUnless('SS_FIXTURE_SERVER' in os.environ, 'run.mjs starts the server')
     def test_server_with_tasks_and_contacts(self):
