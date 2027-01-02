@@ -1222,7 +1222,9 @@ class NoteTests(AppTestCase):
         self.press('Preview')
         self.see('Agenda')
         self.see_text('office closed')
-        self.assertFalse(self.nodes('## Agenda'))
+        # The list still has the text as it was typed.
+        self.assertFalse([node for node in self.nodes('## Agenda') if 'Offer' not in node.get_name()])
+        self.assertIsNone(self.field('Note text'))
         self.screenshot('notes-preview')
         self.press('Preview')
         self.wait(lambda: self.field('Note text'), 'the text does not come back')
