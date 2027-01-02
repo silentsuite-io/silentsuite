@@ -215,11 +215,11 @@ describe('seven-day trial status near Settings', () => {
       let offerIndex = 0
       vi.mocked(fetch).mockImplementation((async (url: string) => {
         if (url === 'https://billing.test/subscription') return subscriptions[Math.min(subscriptionIndex++, subscriptions.length - 1)]()
-        if (url === 'https://billing.test/subscription/offers/v2?preview=1&partnerBonus=1') return offers[Math.min(offerIndex++, offers.length - 1)]()
+        if (url === 'https://billing.test/subscription/offers/v2?preview=1&friendMonths=1&partnerBonus=1') return offers[Math.min(offerIndex++, offers.length - 1)]()
         if (url === 'https://billing.test/auth/refresh') return refresh()
         return { ok: false, status: 404, json: async () => ({}) }
       }) as unknown as typeof fetch)
-      return { offerReads: () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url) === 'https://billing.test/subscription/offers/v2?preview=1&partnerBonus=1').length }
+      return { offerReads: () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url) === 'https://billing.test/subscription/offers/v2?preview=1&friendMonths=1&partnerBonus=1').length }
     }
 
     function renderWithPage() {

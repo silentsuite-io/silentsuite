@@ -50,13 +50,13 @@ function route(subscription: Record<string, unknown> | Reply, offerReply: Reply 
     if (url === 'https://billing.test/subscription' && !init?.method) {
       return typeof subscription === 'function' ? subscription() : { ok: true, json: async () => ({ ...base, ...subscription }) }
     }
-    if (url === 'https://billing.test/subscription/offers/v2?preview=1&partnerBonus=1') return offerReply()
+    if (url === 'https://billing.test/subscription/offers/v2?preview=1&friendMonths=1&partnerBonus=1') return offerReply()
     if (url.startsWith('https://billing.test/subscription/payment-flows/current')) return { ok: true, json: async () => ({ flow: null }) }
     return { ok: false, status: 404, json: async () => ({}) }
   })
   vi.stubGlobal('fetch', fetchMock)
   return {
-    offerReads: () => fetchMock.mock.calls.filter(([url]) => url === 'https://billing.test/subscription/offers/v2?preview=1&partnerBonus=1').length,
+    offerReads: () => fetchMock.mock.calls.filter(([url]) => url === 'https://billing.test/subscription/offers/v2?preview=1&friendMonths=1&partnerBonus=1').length,
     subscriptionReads: () => fetchMock.mock.calls.filter(([url]) => url === 'https://billing.test/subscription').length,
   }
 }
