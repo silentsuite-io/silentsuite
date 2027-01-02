@@ -1938,6 +1938,16 @@ describe('Duplicate event', () => {
     expect(mocks.updateEvent).not.toHaveBeenCalled()
   })
 
+  it('keeps a floating original floating', async () => {
+    const original = makeEvent({ floating: true, timezone: undefined })
+    renderWithIntl(<EventDialog mode="create" duplicateOf={original} onClose={mocks.onClose} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+    await waitFor(() => expect(mocks.createEvent).toHaveBeenCalledWith(expect.objectContaining({
+      floating: true,
+      timezone: undefined,
+    })))
+  })
+
   it('offers Duplicate while editing and asks before dropping unsaved edits', async () => {
     const onDuplicate = vi.fn()
     renderWithIntl(<EventDialog mode="edit" event={makeEvent()} onDuplicate={onDuplicate} onClose={mocks.onClose} />)

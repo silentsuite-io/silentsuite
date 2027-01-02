@@ -1017,6 +1017,18 @@ export function EventDialog({
           setSaveError(ti('organizerNeeded'))
           return
         }
+        if (needsTimeZone) {
+          setSaveError(ti('chooseTimeZone'))
+          return
+        }
+        // A duplicate keeps the original's time form: a floating event stays floating until
+        // its zone is chosen, and a DST-gap start keeps its wall clock, as in the edit form.
+        const keepFloating = !!duplicateOf?.floating && !allDay && !zoneChosen
+          && timezone === (duplicateOf.timezone ?? defaultTimezone)
+        const duplicateStartWallClock = duplicateOf && !allDay && !keepFloating
+          && timezone === (duplicateOf.timezone ?? defaultTimezone)
+          ? gapWallClock(timezone, `${typed.startDate.replace(/-/g, '')}T${typed.startTime.replace(':', '')}00`)
+          : undefined
         const revision = invitingNew ? nextRevision(NO_INVITATION, organizer!, guests, false) : null
         let created: StoredCalendarEvent
         try {
@@ -1029,7 +1041,9 @@ export function EventDialog({
             allDay,
             recurrenceRule,
             categories,
-            timezone,
+            timezone: keepFloating ? undefined : timezone,
+            ...(keepFloating ? { floating: true as const } : {}),
+            ...(duplicateStartWallClock ? { startWallClock: duplicateStartWallClock } : {}),
             calendarId: selectedCalendarId,
             alarms: hostedCreate ? [] : alarms
               .map((row) => rowAlarm(row, title, allDay))
@@ -1093,6 +1107,7 @@ export function EventDialog({
     ownForm,
     instanceDate,
     formEvent,
+    duplicateOf,
     initialInputs,
     initialFormTz,
     startFromInputs,
