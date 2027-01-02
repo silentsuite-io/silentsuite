@@ -147,6 +147,17 @@ def test_every_item_type_keeps_the_line(component, line):
     assert line in _round_trip(_calendar(line, component=component))
 
 
+@pytest.mark.parametrize("line", [
+    "RELATED-TO:parent\\, one",
+    "RELATED-TO;RELTYPE=PARENT:parent",
+    "RELATED-TO;RELTYPE=SIBLING:other",
+    "X-SILENTSUITE-TIME-SPENT:PT1H25M10S",
+    "X-SILENTSUITE-TIMER-START:20270102T090000Z",
+])
+def test_a_task_keeps_its_parent_and_time(line):
+    assert line in _round_trip(_calendar(line, component="VTODO"))
+
+
 def test_alarm_and_calendar_lines_are_kept():
     alarm = [
         "ATTACH;ENCODING=BASE64;VALUE=BINARY:QUJD", "SUMMARY:a\\, b", "X-TEST:a,b;c",
