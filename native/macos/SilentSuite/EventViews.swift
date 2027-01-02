@@ -76,12 +76,22 @@ struct GridEventStyle: FocusButtonStyle {
     // Schedule-X renders Week's all-day bars as date-grid-event, separate from timed and Month chips.
     enum Kind { case timed, month, allDay, continuation }
     var kind = Kind.timed
+
+    func face(_ configuration: ButtonStyleConfiguration, isEnabled: Bool) -> some View {
+        GridEventFace(label: configuration.label, event: event, kind: kind)
+    }
+}
+
+private struct GridEventFace: View {
+    let label: ButtonStyleConfiguration.Label
+    let event: DayEvent
+    let kind: GridEventStyle.Kind
     private var weekBar: Bool { kind == .allDay || kind == .continuation }
     @Environment(\.colorScheme) private var scheme
     @State private var hovered = false
 
-    func face(_ configuration: ButtonStyleConfiguration) -> some View {
-        configuration.label
+    var body: some View {
+        label
             .foregroundStyle(Look.foreground)
             .lineLimit(1)
             .clipped()

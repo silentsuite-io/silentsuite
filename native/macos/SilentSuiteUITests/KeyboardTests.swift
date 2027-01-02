@@ -270,6 +270,44 @@ final class KeyboardTests: AppTestCase {
         XCTAssertFalse(event("Still editing", in: app).exists)
     }
 
+    /// From the list that has the focus. Each Tab has to lead to a control, and not to an empty place beside one.
+    private func checkEveryTab(to last: String, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        var way: [String] = []
+        for _ in 0..<tabLimit(controls()) {
+            app.typeKey(.tab, modifierFlags: [])
+            let deadline = Date().addingTimeInterval(3)
+            var focused: [String] = []
+            repeat {
+                // All rows of a list say that they have it, also when the focus is elsewhere.
+                focused = responders().map { $0.trimmingCharacters(in: .whitespaces) }
+                    .filter { !$0.hasPrefix("Cell, ") && !$0.hasPrefix("Outline, ") }
+            } while focused.isEmpty && Date() < deadline
+            guard !focused.isEmpty else {
+                return XCTFail("A Tab led to no control. The way was \(way)", file: file, line: line)
+            }
+            if focused.contains(where: { $0.contains(last) }) { return }
+            way += focused
+        }
+        XCTFail("\(last) was not reached. The way was \(way)", file: file, line: line)
+    }
+
+    func testEveryTabLeadsToAControl() {
+        let app = launchDemo(readyFor: "Contacts")
+        app.typeKey("3", modifierFlags: [.command, .option])
+        let contact = text("Ada Lovelace", in: app)
+        XCTAssertTrue(contact.waitForExistence(timeout: 5))
+        contact.click()
+        XCTAssertTrue(app.buttons["Edit"].waitForExistence(timeout: 5))
+        checkEveryTab(to: "Previous month", in: app)
+
+        app.typeKey("2", modifierFlags: [.command, .option])
+        let task = text("Tax return", in: app)
+        XCTAssertTrue(task.waitForExistence(timeout: 5))
+        task.click()
+        XCTAssertTrue(app.textViews["task-description"].waitForExistence(timeout: 5))
+        checkEveryTab(to: "task-label", in: app)
+    }
+
     func testTabLeavesTheTaskList() {
         let app = launchDemo()
         app.typeKey("2", modifierFlags: [.command, .option])

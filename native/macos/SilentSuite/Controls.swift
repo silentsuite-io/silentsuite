@@ -30,6 +30,11 @@ extension View {
         modifier(FocusMark(focused: focused, gap: gap, color: color))
     }
 
+    /// For a button that the keyboard does not need. `focusable(true)` would put an empty stop beside it.
+    @ViewBuilder func skippedByTab(_ isSkipped: Bool) -> some View {
+        if isSkipped { focusable(false) } else { self }
+    }
+
     /// Gives a control of a sheet or popover the focus once it is there. macOS 27 ignores a request made while
     /// the view still appears, and `defaultFocus`, and then the first button of the sheet has the focus.
     func focusWhenShown(_ isFocused: FocusState<Bool>.Binding) -> some View {
@@ -48,7 +53,8 @@ extension EnvironmentValues {
 /// both. These styles ask the button itself and pass it on, for `focusMark`.
 protocol FocusButtonStyle: PrimitiveButtonStyle {
     associatedtype Drawn: View
-    @ViewBuilder func face(_ configuration: ButtonStyleConfiguration) -> Drawn
+    /// A style that reads the environment or has a state itself would not follow them here.
+    @ViewBuilder func face(_ configuration: ButtonStyleConfiguration, isEnabled: Bool) -> Drawn
 }
 
 extension FocusButtonStyle {
@@ -72,8 +78,9 @@ private struct FocusButton<Style: FocusButtonStyle>: View {
 
 private struct FaceStyle<Style: FocusButtonStyle>: ButtonStyle {
     let style: Style
+    @Environment(\.isEnabled) private var isEnabled
 
-    func makeBody(configuration: Configuration) -> some View { style.face(configuration) }
+    func makeBody(configuration: Configuration) -> some View { style.face(configuration, isEnabled: isEnabled) }
 }
 
 /// What a button looks like while the pointer is on it, or it has the focus.
@@ -98,9 +105,8 @@ struct WebButton: FocusButtonStyle {
     var radius = Look.Radius.lg
     var calendar = false
     var large = false
-    @Environment(\.isEnabled) private var isEnabled
 
-    func face(_ configuration: ButtonStyleConfiguration) -> some View {
+    func face(_ configuration: ButtonStyleConfiguration, isEnabled: Bool) -> some View {
         Face { isHovered, isMarked in
             configuration.label
                 .line(large ? .base : .sm, .medium)
@@ -151,7 +157,7 @@ struct IconButton: View {
 struct IconFace: FocusButtonStyle {
     let kind: IconButton.Kind
 
-    func face(_ configuration: ButtonStyleConfiguration) -> some View {
+    func face(_ configuration: ButtonStyleConfiguration, isEnabled: Bool) -> some View {
         Face { isHovered, isMarked in
             configuration.label
                 .foregroundStyle(kind == .bar || isHovered ? Look.foreground : Look.muted)
@@ -198,7 +204,7 @@ private struct SegmentFace: FocusButtonStyle {
     let isActive: Bool
     let calendar: Bool
 
-    func face(_ configuration: ButtonStyleConfiguration) -> some View {
+    func face(_ configuration: ButtonStyleConfiguration, isEnabled: Bool) -> some View {
         Face { isHovered, _ in
             configuration.label
                 .line(.sm, .medium)
@@ -319,8 +325,9 @@ struct WebCheckbox: ToggleStyle {
 
 /// Nothing of its own, also not while it is pressed or off.
 struct Bare: FocusButtonStyle {
-    @Environment(\.isEnabled) private var isEnabled
-    func face(_ configuration: ButtonStyleConfiguration) -> some View { configuration.label.opacity(isEnabled ? 1 : 0.5) }
+    func face(_ configuration: ButtonStyleConfiguration, isEnabled: Bool) -> some View {
+        configuration.label.opacity(isEnabled ? 1 : 0.5)
+    }
 }
 
 /// `Bare` for a `Menu` of macOS, which draws its own button when it gets a `FocusButtonStyle`.
@@ -386,9 +393,7 @@ struct Banner<Content: View>: View {
 }
 
 private struct BannerButton: FocusButtonStyle {
-    @Environment(\.isEnabled) private var isEnabled
-
-    func face(_ configuration: ButtonStyleConfiguration) -> some View {
+    func face(_ configuration: ButtonStyleConfiguration, isEnabled: Bool) -> some View {
         Face { isHovered, isMarked in
             configuration.label
                 .line(.xs, .medium)
