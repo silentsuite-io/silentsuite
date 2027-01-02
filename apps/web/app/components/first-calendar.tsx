@@ -18,7 +18,7 @@ const EventDialog = lazy(() => import('@/app/(app)/calendar/components/EventDial
 const sources = ['google', 'apple', 'outlook', 'other', 'ics'] as const
 type Source = typeof sources[number]
 type Step = 'device' | 'phone' | 'sources' | 'create' | 'ready' | Source
-const logos = { google: 'google.svg', apple: 'apple-calendar.png', outlook: 'outlook.svg' }
+const logos = { google: 'google.svg', apple: 'apple.svg', outlook: 'outlook.svg' }
 const row = 'flex min-h-12 w-full items-center gap-3 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--background))] px-4 py-3 text-left font-medium hover:border-[rgb(var(--primary-text))]'
 export const primary = 'flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[rgb(var(--primary-strong))] px-3 py-3 font-semibold text-white'
 const android = 'https://docs.silentsuite.io/user-guide/apps/android'
@@ -30,8 +30,8 @@ export function CalendarSources({ choose, create }: { choose: (source: Source) =
     <div className="space-y-2">{sources.map(source =>
       <button key={source} type="button" className={row} onClick={() => choose(source)}>
         {source === 'ics' ? <FileUp size={22} aria-hidden /> : source === 'other' ? <CalendarDays size={22} aria-hidden /> :
-          <span aria-hidden className="size-6 shrink-0 rounded-md bg-white bg-[length:20px] bg-center bg-no-repeat"
-            style={{ backgroundImage: 'url(/calendar-sources/' + logos[source] + ')' }} />}
+          <span aria-hidden className="size-6 shrink-0 bg-current"
+            style={{ mask: 'url(/calendar-sources/' + logos[source] + ') center / contain no-repeat' }} />}
         {source === 'other' || source === 'ics' ? t(source) : guide(source)}
         <ChevronRight className="ml-auto" size={17} aria-hidden />
       </button>)}</div>

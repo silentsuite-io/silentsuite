@@ -419,7 +419,7 @@
     "apps": "Le tue app",
     "copy": "È una copia unica. Gli originali rimangono dove sono.",
     "calendarHelp": {
-      "google": "In Google Calendar, apri Impostazioni → Importazione ed esportazione → Esporta. Estrai i file .ics dallo ZIP e selezionali qui sotto.",
+      "google": "Sul computer, apri Google Calendar e vai a Impostazioni → Importazione ed esportazione → Esporta. Estrai i file .ics dallo ZIP e selezionali qui sotto.",
       "apple": "Sul Mac, seleziona un calendario in Calendario, scegli File → Esporta → Esporta e seleziona il file .ics qui sotto.",
       "outlook": "Salva il calendario di Outlook come file .ics e selezionalo qui sotto.",
       "file": "Seleziona i file .ics della tua vecchia app di calendario."

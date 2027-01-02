@@ -419,7 +419,7 @@
     "apps": "Your apps",
     "copy": "This is a one-time copy. Your originals stay where they are.",
     "calendarHelp": {
-      "google": "In Google Calendar, open Settings → Import & export → Export. Unzip the download and select the .ics files below.",
+      "google": "On a computer, open Google Calendar and go to Settings → Import & export → Export. Unzip the download and select the .ics files below.",
       "apple": "On your Mac, select a calendar in Calendar, choose File → Export → Export and select the .ics file below.",
       "outlook": "Save your Outlook calendar as an .ics file and choose it below.",
       "file": "Select the .ics files from your old calendar app."
