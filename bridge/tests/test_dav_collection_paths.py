@@ -143,6 +143,16 @@ def test_contacts_file_becomes_an_address_book(dav_world):
     assert b"Second Person" in dav_world.request("GET", path + "second.vcf").body
 
 
+def test_contacts_file_with_one_uid_twice_is_refused_and_leaves_nothing(dav_world):
+    path = f"/{USERNAME}/people/"
+    cards = _vcard("same", "First Person") + _vcard("same", "Second Person")
+
+    assert dav_world.request("PUT", path, cards, content_type="text/vcard").status == 400
+
+    assert models.CollectionEntity.select().count() == models.ItemEntity.select().count() == 0
+    assert dav_world.request("PUT", path, _vcard("same", "First Person"), content_type="text/vcard").status == 201
+
+
 @pytest.mark.parametrize("fails", ["mixed-kinds", "while-saving"])
 def test_refused_file_leaves_no_calendar_behind(dav_world, fails):
     path = f"/{USERNAME}/imported/"
