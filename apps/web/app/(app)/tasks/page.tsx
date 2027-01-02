@@ -1886,7 +1886,7 @@ export default function TasksPage() {
   const searching = taskQuery.trim() !== ''
   const taskGroups = useMemo(() => subtasksEnabled
     ? groupTaskTrees(sortedTasks, TASK_GROUPS, (task) => taskGroupKey(task, now), isClosedTask, searching ? new Set() : folded)
-    : groupTasksByDue(sortedTasks, now).map(({ key, tasks }) => ({ key, count: tasks.length, rows: tasks.map((task) => ({ task })) })),
+    : groupTasksByDue(sortedTasks, now).map(({ key, tasks }) => ({ key, count: tasks.length, rows: tasks.map((task) => ({ task, depth: 0, total: 0, done: 0 })) })),
   [sortedTasks, now, subtasksEnabled, folded, searching])
   const completedExpanded = usePreferencesStore((s) => s.tasksCompletedExpanded)
   const cancelledExpanded = usePreferencesStore((s) => s.tasksCancelledExpanded)
@@ -1964,7 +1964,7 @@ export default function TasksPage() {
               const headingClass = `px-1 pb-0.5 text-xs font-medium text-[rgb(var(--muted))] ${index > 0 ? 'pt-3' : ''}`
               const rows = group.rows.map((row) => (
                 <TaskItem onUndo={undo => setUndoTick(() => undo)} key={row.task.id} task={row.task} onEdit={setEditTask} now={now}
-                  {...('depth' in row ? { row, folded: !searching && folded.has(row.task.id), onFold: searching ? undefined : toggleFold } : {})} />
+                  {...(subtasksEnabled ? { row, folded: !searching && folded.has(row.task.id), onFold: searching ? undefined : toggleFold } : {})} />
               ))
               if (group.key !== 'completed' && group.key !== 'cancelled') {
                 return [
