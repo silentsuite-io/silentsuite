@@ -1646,7 +1646,7 @@ function TaskItem({ task, onEdit, now, onUndo, row, folded = false, onFold }: {
           )}
           {/* Below md the due date, priority and time sit under the title, leaving the row width to the title. */}
           {!expanded && (task.due_date || task.priority || timed) && (
-            <div className="mt-0.5 flex items-center gap-2 md:hidden">
+            <div className={`mt-0.5 flex items-center gap-2 md:hidden ${timed ? 'flex-wrap gap-y-0.5 whitespace-nowrap' : ''}`}>
               {task.due_date && (
                 <span className={`text-xs ${dueDateColor(task.due_date, closed, now)}`}>
                   {dueText}
