@@ -34,6 +34,10 @@ android {
 
     buildTypes {
         debug {
+            // Test builds install beside the published app. Every identifier Android
+            // keeps unique per device is replaced in src/debug/res.
+            applicationIdSuffix '.sidebyside'
+            versionNameSuffix '-test'
             buildConfigField 'boolean', 'ALLOW_BUNDLED_WEB_HOME', 'true'
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.txt', 'proguard-debug-test-rules.pro'

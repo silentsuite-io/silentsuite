@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">SilentSuite Test</string>
+    <string name="account_type" translatable="false">io.silentsuite.android.sidebyside</string>
+    <string name="account_type_address_book" translatable="false">io.silentsuite.android.sidebyside.address_book</string>
+    <string name="address_books_authority" translatable="false">io.silentsuite.android.sidebyside.addressbooks</string>
+    <string name="authority_log_provider" translatable="false">io.silentsuite.android.sidebyside.log</string>
+</resources>
