@@ -107,7 +107,7 @@ describe('the hover text', () => {
   })
 
   it('stays with a focused button that scrolls, and hides while it is out of its list', () => {
-    const button = show(<div data-testid="list"><button data-testid="target" aria-label="Close"><svg /></button></div>)
+    const button = show(<div data-testid="list"><button data-testid="target" aria-label="Close"><svg /></button><button aria-label="Under the mouse"><svg /></button></div>)
     const list = screen.getByTestId('list')
     const at = (top: number) => new DOMRect(0, top, 100, 20)
     vi.spyOn(list, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 100, 120))
@@ -120,11 +120,20 @@ describe('the hover text', () => {
     expect(screen.getByTestId('hover-text')).not.toHaveStyle({ visibility: 'hidden' })
     // The same scroll brings something else under a resting mouse.
     fireEvent(document.body, new MouseEvent('pointermove', { bubbles: true }))
-    over(screen.getByText('Elsewhere'))
+    over(screen.getByRole('button', { name: 'Under the mouse' }))
+    wait(400)
     expect(text()).toBe('Close')
     rect.mockReturnValue(at(150))
     fireEvent.scroll(list)
     expect(screen.getByTestId('hover-text')).toHaveStyle({ visibility: 'hidden' })
+    // That can happen before the text is there.
+    rect.mockReturnValue(at(90))
+    act(() => button.blur())
+    fireEvent.keyDown(document.body, { key: 'Tab' })
+    act(() => button.focus())
+    over(screen.getByRole('button', { name: 'Under the mouse' }))
+    wait(400)
+    expect(text()).toBe('Close')
     // Under a mouse the list moves away below the pointer.
     fireEvent.keyDown(button, { key: 'Escape' })
     over(button)

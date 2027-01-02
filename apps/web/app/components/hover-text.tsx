@@ -64,18 +64,20 @@ type Shown = { element: Element; text: string; focused: boolean; away?: boolean 
 export function HoverText() {
   const [shown, setShown] = useState<Shown | null>(null)
   const bubble = useRef<HTMLDivElement>(null)
-  const last = useRef({ visible: false, focused: false, hiddenAt: -Infinity })
+  const last = useRef({ visible: false, hiddenAt: -Infinity })
   const [place, setPlace] = useState<{ left: number; top: number } | null>(null)
 
   useEffect(() => {
     let over: Element | null = null
     let timer: ReturnType<typeof setTimeout> | undefined
+    // The text, shown or about to be, belongs to the keyboard.
     let forFocus = false
     let focusMoves = false
     let mouse = ''
 
     const hide = () => {
       clearTimeout(timer)
+      forFocus = false
       setShown(null)
     }
     const show = (element: Element, delay: number, focused = false) => {
@@ -94,7 +96,7 @@ export function HoverText() {
     const onOver = (event: PointerEvent) => {
       if (event.pointerType === 'touch' || event.buttons) return
       // The list scrolled under a resting mouse: the keyboard's text stays.
-      if (last.current.focused && position(event) === mouse) return
+      if (forFocus && position(event) === mouse) return
       const element = closest(event.target)
       if (element === over) return
       over = element
@@ -122,7 +124,7 @@ export function HoverText() {
       // Only for focus the person moved with the keyboard, not for a dialog that focuses its first button.
       if (focusMoves && element && (element === event.target || element.matches('label'))) show(element, 0, true)
     }
-    const onBlur = () => setShown((now) => now?.focused ? null : now)
+    const onBlur = () => { if (forFocus) hide() }
     // Moving the focus can itself scroll its button into view.
     const onScroll = (event: Event) => {
       if (!forFocus) return hide()
@@ -161,8 +163,8 @@ export function HoverText() {
   useEffect(() => {
     if (!shown) return
     const state = last.current
-    Object.assign(state, { visible: true, focused: shown.focused })
-    return () => { Object.assign(state, { visible: false, focused: false, hiddenAt: Date.now() }) }
+    state.visible = true
+    return () => { Object.assign(state, { visible: false, hiddenAt: Date.now() }) }
   }, [shown])
 
   // The button can change or go away under a resting pointer, as when a list finishes loading.
