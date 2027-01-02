@@ -142,6 +142,14 @@ class ResourceDownloaderTest {
     }
 
     @Test
+    fun fileImportParsesContactsWithoutADownloader() {
+        val reads = File("src/main/java/io/silentsuite/sync/ui/importlocal/FileImport.kt")
+            .readLines().filter { "Contact.fromReader" in it }
+        assertTrue(reads.isNotEmpty())
+        reads.forEach { assertTrue(it, it.contains("(importReader, null, ")) }
+    }
+
+    @Test
     fun photoDownloadsAlwaysCheckAddressesAndDoNotLogTheUrl() {
         val downloader = File("src/main/java/io/silentsuite/sync/syncadapter/ContactsSyncManager.kt").readText()
         // Only tests turn the check off.

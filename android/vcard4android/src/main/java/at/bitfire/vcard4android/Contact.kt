@@ -67,6 +67,8 @@ class Contact {
 
     var anniversary: Anniversary? = null
     var birthDay: Birthday? = null
+    /** dates other than birthday and anniversary, [PROPERTY_AB_DATE] in the vCard */
+    val otherDates = LinkedList<OtherDate>()
 
     var photo: ByteArray? = null
 
@@ -76,6 +78,9 @@ class Contact {
 
     /** unknown properties in text VCARD format */
     var unknownProperties: String? = null
+
+    /** @param date as the phone stores it: `yyyy-MM-dd`, or `--MM-dd` without a year */
+    data class OtherDate(val date: String, val label: String?)
 
 
     companion object {
@@ -90,6 +95,8 @@ class Contact {
         const val PROPERTY_PHONETIC_MIDDLE_NAME = "X-PHONETIC-MIDDLE-NAME"
         const val PROPERTY_PHONETIC_LAST_NAME = "X-PHONETIC-LAST-NAME"
         const val PROPERTY_SIP = "X-SIP"
+        /** Apple's property for a labelled date, also written by the web app. */
+        const val PROPERTY_AB_DATE = "X-ABDATE"
 
         /** SilentSuite-owned favorite flag. Canonical wire form is exactly
          *  `X-SILENTSUITE-FAVORITE:1`; any other or absent value is false. */
@@ -250,10 +257,11 @@ class Contact {
                     is Url -> c.urls += LabeledProperty(prop, findLabel(prop.group))
                     is Categories -> c.categories.addAll(prop.values)
 
-                    is Birthday -> c.birthDay = checkVCard3PartialDate(prop)
-                    is Anniversary -> c.anniversary = checkVCard3PartialDate(prop)
+                    // The phone has no place for a date in words or a linked person; keep those as they are.
+                    is Birthday -> if (prop.text == null) c.birthDay = checkVCard3PartialDate(prop) else remove = false
+                    is Anniversary -> if (prop.text == null) c.anniversary = checkVCard3PartialDate(prop) else remove = false
 
-                    is Related -> StringUtils.trimToNull(prop.text)?.let { c.relations += prop }
+                    is Related -> if (StringUtils.trimToNull(prop.text) != null) c.relations += prop else remove = prop.uri == null
                     is Photo -> {
                         val bytes = prop.data ?: prop.url?.let { url ->
                             if (url.startsWith("data:", ignoreCase = true))
@@ -277,7 +285,6 @@ class Contact {
                     // remove properties that don't apply anymore
                     is ProductId,
                     is Revision,
-                    is SortString,
                     is Source -> {
                         /* remove = true */
                     }
@@ -292,6 +299,15 @@ class Contact {
 
             // ez-vcard removes all case variants. Only an exact "1" on any of them wins.
             c.favorite = vCard.removeExtendedProperty(PROPERTY_FAVORITE).any { it.value == PROPERTY_FAVORITE_VALUE }
+
+            for (prop in vCard.removeExtendedProperty(PROPERTY_AB_DATE)) {
+                val value = StringUtils.trimToNull(prop.value) ?: continue
+                val omitYear = prop.getParameter(DATE_PARAMETER_OMIT_YEAR)
+                val date = if (omitYear != null && value.startsWith("$omitYear-")) "-" + value.removePrefix(omitYear) else value
+                // Apple wraps its own labels: _$!<Other>!$_
+                val label = findLabel(prop.group)?.removePrefix("_\$!<")?.removeSuffix(">!\$_")
+                c.otherDates += OtherDate(date, StringUtils.trimToNull(label))
+            }
 
             // process extended properties
             val extToRemove = LinkedList<RawProperty>()
@@ -330,9 +346,7 @@ class Contact {
                 for (prop in vCard.extendedProperties) {
                     if (!prop.propertyName.equals("BDAY", true))
                         continue
-                    // ez-vcard may move VALUE=text from parameters into the raw data type.
-                    if (prop.dataType == ezvcard.VCardDataType.TEXT ||
-                        prop.getParameter("VALUE")?.split(',')?.any { it.trim().equals("text", true) } == true)
+                    if (isText(prop))
                         continue
                     val match = monthDay.matchEntire(prop.value?.trim() ?: continue) ?: continue
                     val month = match.groupValues[1].toInt()
@@ -354,20 +368,33 @@ class Contact {
             // remove properties which
             // - couldn't be parsed (and thus are treated as extended/unknown properties), and
             // - must occur once max.
-            arrayOf("ANNIVERSARY", "BDAY", "KIND", "N", "PRODID", "REV", "UID").forEach {
-                vCard.removeExtendedProperty(it)
+            // A date in words is no parsing error; vCard 3 cards only have it in this form.
+            arrayOf("ANNIVERSARY" to c.anniversary, "BDAY" to c.birthDay, "KIND" to null, "N" to null,
+                    "PRODID" to null, "REV" to null, "UID" to null).forEach { (name, known) ->
+                val unparsed = vCard.removeExtendedProperty(name)
+                if (known == null && (name == "ANNIVERSARY" || name == "BDAY"))
+                    unparsed.firstOrNull { isText(it) }?.let { vCard.addProperty(it) }
             }
+
+            // what stays needs its labels
+            val groups = vCard.properties.mapNotNull { it.group?.lowercase(Locale.ROOT) }.toSet()
+            labels.filter { it.group?.lowercase(Locale.ROOT) in groups }.forEach { vCard.addProperty(it) }
 
             // store all remaining properties into unknownProperties
             if (vCard.properties.isNotEmpty() || vCard.extendedProperties.isNotEmpty())
                 try {
-                    c.unknownProperties = vCard.write()
+                    // not strict: properties of the other vCard version stay, too
+                    c.unknownProperties = Ezvcard.write(vCard).versionStrict(false).go()
                 } catch(e: Exception) {
                     Constants.log.warning("Couldn't serialize unknown properties, dropping them")
                 }
 
             return c
         }
+
+        /** ez-vcard may move VALUE=text from parameters into the raw data type. */
+        private fun isText(prop: RawProperty) = prop.dataType == ezvcard.VCardDataType.TEXT ||
+                prop.getParameter("VALUE")?.split(',')?.any { it.trim().equals("text", true) } == true
 
         private fun uriToUID(uriString: String?): String? {
             if (uriString == null)
@@ -511,7 +538,10 @@ class Contact {
 
         fun addLabel(labeledProperty: LabeledProperty<VCardProperty>) {
             labeledProperty.label?.let {
-                val group = "group${labelIterator.incrementAndGet()}"
+                var group: String
+                do
+                    group = "group${labelIterator.incrementAndGet()}"
+                while (vCard.properties.any { kept -> kept !== labeledProperty.property && kept.group.equals(group, true) })
                 labeledProperty.property.group = group
 
                 val label = vCard.addExtendedProperty(LabeledProperty.PROPERTY_AB_LABEL, it)
@@ -593,8 +623,23 @@ class Contact {
             }
             return null
         }
+        // A date chosen on the phone replaces a retained one in words.
+        if (anniversary != null)
+            vCard.removeExtendedProperty("ANNIVERSARY")
+        if (birthDay != null)
+            vCard.removeExtendedProperty("BDAY")
         anniversary?.let { vCard.anniversary = dateOrPartialDate(it) { time -> Anniversary(time, false) } }
         birthDay?.let { vCard.birthday = dateOrPartialDate(it) { time -> Birthday(time, false) } }
+
+        // X-ABDATE
+        for (other in otherDates) {
+            val yearless = other.date.startsWith("--")
+            val date = vCard.addExtendedProperty(PROPERTY_AB_DATE,
+                if (yearless) "$DATE_PARAMETER_OMIT_YEAR_DEFAULT-" + other.date.removePrefix("--") else other.date)
+            if (yearless)
+                date.addParameter(DATE_PARAMETER_OMIT_YEAR, DATE_PARAMETER_OMIT_YEAR_DEFAULT.toString())
+            addLabel(LabeledProperty(date, other.label))
+        }
 
         // RELATED
         relations.forEach { vCard.addRelated(it) }
@@ -637,7 +682,7 @@ class Contact {
         organization, jobTitle, jobDescription,
         phoneNumbers, emails, impps, addresses,
         /* categories, */ urls, relations,
-        note, anniversary, birthDay,
+        note, anniversary, birthDay, otherDates,
         photo,
         favorite
         /* unknownProperties */

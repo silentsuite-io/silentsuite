@@ -2190,6 +2190,39 @@ class AndroidEventTest {
     }
 
     @Test
+    fun testChangedDatesWithoutTheirSeries() {
+        fun changed(day: String) = listOf("BEGIN:VEVENT", "UID:changed-dates", "RECURRENCE-ID;TZID=Europe/Vienna:202701${day}T090000",
+            "DTSTART;TZID=Europe/Vienna:202701${day}T100000", "DTEND;TZID=Europe/Vienna:202701${day}T110000",
+            "SUMMARY:Changed $day", "END:VEVENT")
+        val ics = (listOf("BEGIN:VCALENDAR", "VERSION:2.0") + changed("05") + changed("12") + "END:VCALENDAR").joinToString("\r\n")
+        // CalendarProvider only expands instances of synced calendars.
+        calendar.update(ContentValues().apply { put(CalendarContract.Calendars.SYNC_EVENTS, 1) })
+        val uri = TestEvent(calendar, Event.eventsFromReader(java.io.StringReader(ics)).first()).add()
+        try {
+            // Both show in the calendar, each at its changed time.
+            val shown = mutableSetOf<String>()
+            val from = DateTime("20270101T000000Z").time
+            val until = DateTime("20270201T000000Z").time
+            val range = CalendarContract.Instances.CONTENT_URI.buildUpon().appendPath(from.toString()).appendPath(until.toString()).build()
+            provider.query(range, arrayOf(CalendarContract.Instances.TITLE),
+                "${CalendarContract.Instances.CALENDAR_ID}=?", arrayOf(calendar.id.toString()), null)!!.use {
+                while (it.moveToNext()) shown += it.getString(0)
+            }
+            assertEquals(setOf("Changed 05", "Changed 12"), shown)
+
+            // An edit on the phone uploads both, still as dates of their series.
+            val stored = calendar.findById(ContentUris.parseId(uri))
+            stored.event!!.summary = "Edited"
+            val written = java.io.ByteArrayOutputStream().also { stored.event!!.write(it) }.toString()
+            for (line in listOf("SUMMARY:Edited", "SUMMARY:Changed 12",
+                "RECURRENCE-ID;TZID=Europe/Vienna:20270105T090000", "RECURRENCE-ID;TZID=Europe/Vienna:20270112T090000"))
+                assertEquals(line + " in\n" + written, 1, written.lines().count { it.trimEnd() == line })
+        } finally {
+            calendar.findById(ContentUris.parseId(uri)).delete()
+        }
+    }
+
+    @Test
     fun testUpdateEvent_UpdateStatusFromNull() {
         val event = Event()
         event.uid = "sample1@testAddEvent"

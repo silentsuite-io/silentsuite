@@ -10,7 +10,6 @@ import at.bitfire.vcard4android.Contact
 import at.bitfire.vcard4android.ContactsStorageException
 import ezvcard.io.CannotParseException
 import io.silentsuite.sync.resource.*
-import io.silentsuite.sync.syncadapter.ContactsSyncManager
 import io.silentsuite.sync.ui.webapp.WebTransfers
 import io.silentsuite.sync.utils.TaskProviderHandling
 import java.io.IOException
@@ -20,21 +19,21 @@ import io.silentsuite.sync.Constants.ETEBASE_TYPE_TASKS
 import io.silentsuite.sync.log.Logger
 import io.silentsuite.sync.ui.etebase.CollectionLifecycleIdentity
 import java.io.FileNotFoundException
-import java.io.InputStreamReader
 import java.io.InputStream
+import java.io.Reader
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.Type
 import okio.Buffer
 import okio.source
 
 /** Read at most one byte past the limit before handing anything to a parser. */
-internal fun InputStream.guideReader(type: Type, checkActive: () -> Unit): InputStreamReader {
+internal fun InputStream.guideReader(type: Type, checkActive: () -> Unit): Reader {
     val limit = (if (type == Type.CONTACTS) 50L else 10L) * 1024 * 1024
     val buffer = Buffer()
     val input = source()
     while (buffer.size <= limit) {
         checkActive()
         if (input.read(buffer, minOf(8192L, limit + 1 - buffer.size)) == -1L)
-            return buffer.inputStream().reader(Charsets.UTF_8)
+            return ImportFileText(buffer)
     }
     throw IOException("Import file too large")
 }
@@ -50,7 +49,7 @@ internal suspend fun importFileEntries(
     context: Context,
     identity: CollectionLifecycleIdentity,
     profile: String?,
-    importReader: InputStreamReader,
+    importReader: Reader,
     result: ImportResult,
     chooseDuplicates: suspend () -> DuplicateChoice,
     progress: (Int, Int) -> Unit,
@@ -68,7 +67,8 @@ internal suspend fun importFileEntries(
             DeviceImport.fileUid(identity.creationId, uid, identity.collectionType, entry)
         }
         if (identity.collectionType == ETEBASE_TYPE_CALENDAR) {
-            val events = Event.eventsFromReader(importReader, missingUid = missingUid)
+            // A changed date without its series must not be offered as an update of the whole series.
+            val events = Event.eventsFromReader(importReader, missingUid = missingUid).filterNot { it.isDetachedDate }
 
             if (events.isEmpty()) {
                 Logger.log.warning("No calendar events found in selected file.")
@@ -160,8 +160,8 @@ internal suspend fun importFileEntries(
             }
         } else if (identity.collectionType == ETEBASE_TYPE_ADDRESS_BOOK) {
             val uidToLocalId = HashMap<String?, Long>()
-            val downloader = ContactsSyncManager.ResourceDownloader(context)
-            val parseResult = Contact.fromReaderLenient(importReader, downloader, missingUid)
+            // No downloader, as in sync: a photo link stays a link, so its host never learns who imports.
+            val parseResult = Contact.fromReaderLenient(importReader, null, missingUid)
             val contacts = parseResult.contacts
             result.failed = parseResult.failed.toLong()
 

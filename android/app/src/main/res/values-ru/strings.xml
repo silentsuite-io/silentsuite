@@ -202,6 +202,8 @@
     <string name="change_password_progress_title">Изменение пароля</string>
     <string name="change_password_progress_content">Это может занять некоторое время…</string>
     <string name="change_password_failed">Не удалось изменить пароль</string>
+    <string name="change_password_unconfirmed_title">Изменение не подтверждено</string>
+    <string name="change_password_unconfirmed">Сервер не ответил. Возможно, новый пароль уже действует. Сначала попробуйте его.</string>
     <string name="change_encryption_password_success_title">Пароль изменён</string>
     <string name="change_encryption_password_success_body">При следующем входе на любом устройстве используйте новый пароль.</string>
     <string name="import_dialog_title">Импорт</string>

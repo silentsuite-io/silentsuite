@@ -146,9 +146,10 @@ class Task: ICalendar() {
                     t.due = Due(DateTime(due.value, dtStart.timeZone))
                 }
 
-
-                if (due.date <= dtStart.date) {
-                    Ical4Android.log.warning("Found invalid DUE <= DTSTART; dropping DTSTART")
+                // Compare the rewritten values: a date alone counts from midnight UTC, not in the task's zone.
+                // A task that starts and is due on the same day is usual and stays as it is.
+                if (t.due!!.date < t.dtStart!!.date) {
+                    Ical4Android.log.warning("Found invalid DUE < DTSTART; dropping DTSTART")
                     t.dtStart = null
                 }
             }

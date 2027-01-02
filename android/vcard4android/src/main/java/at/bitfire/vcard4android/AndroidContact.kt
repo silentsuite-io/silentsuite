@@ -482,7 +482,14 @@ open class AndroidContact(
     }
 
     protected open fun populateEvent(row: ContentValues) {
-        val dateStr = row.getAsString(Event.START_DATE)
+        val dateStr = row.getAsString(Event.START_DATE) ?: return
+        val type = row.getAsInteger(Event.TYPE)
+        if (type != Event.TYPE_ANNIVERSARY && type != Event.TYPE_BIRTHDAY) {
+            val label = if (type == Event.TYPE_CUSTOM) row.getAsString(Event.LABEL) else null
+            contact!!.otherDates += Contact.OtherDate(dateStr, label)
+            return
+        }
+
         var full: Date? = null
         var partial: PartialDate? = null
         val fullFormat = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT)
@@ -497,7 +504,7 @@ open class AndroidContact(
         }
 
         if (full != null || partial != null)
-            when (row.getAsInteger(Event.TYPE)) {
+            when (type) {
                 Event.TYPE_ANNIVERSARY ->
                     contact!!.anniversary = if (full != null) Anniversary(full) else Anniversary(partial)
                 Event.TYPE_BIRTHDAY ->
@@ -685,6 +692,12 @@ open class AndroidContact(
 
         contact.anniversary?.let { insertEvent(batch, Event.TYPE_ANNIVERSARY, it) }
         contact.birthDay?.let { insertEvent(batch, Event.TYPE_BIRTHDAY, it) }
+        for (other in contact.otherDates)
+            batch.enqueue(insertDataBuilder(Event.RAW_CONTACT_ID)
+                    .withValue(Event.MIMETYPE, Event.CONTENT_ITEM_TYPE)
+                    .withValue(Event.TYPE, if (other.label != null) Event.TYPE_CUSTOM else Event.TYPE_OTHER)
+                    .withValue(Event.LABEL, other.label)
+                    .withValue(Event.START_DATE, other.date))
     }
 
     protected open fun insertStructuredName(batch: BatchOperation) {

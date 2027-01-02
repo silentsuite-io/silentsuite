@@ -633,13 +633,13 @@ class RustContactSyncRuntimeTest {
 
     @Test fun aReadOnlyAddressBookGetsTheServersContactsBack() {
         val (kotlin, rust) = pair(card("Changed", "CATEGORIES:Home"), card("Removed"), group("Team", "Changed"))
+        for (side in listOf(kotlin, rust)) fake.setAccessLevel(side.remote.uid, 0L)
         val before = both(kotlin, rust)
         for (side in listOf(kotlin, rust)) {
             side.edit("Changed") { note = "Only on the phone"; categories += "Mine" }
             side.remove("Removed")
             side.insert("New")
             side.renameGroup("Team", "Renamed")
-            fake.setAccessLevel(side.remote.uid, 0L)
         }
         val after = both(kotlin, rust)
         assertEquals(SyncManager.ProviderOutcome.SUCCESS, after.outcome)
@@ -664,6 +664,37 @@ class RustContactSyncRuntimeTest {
             assertTrue(repaired.rows.any { "NOTE:Owner" in it.text })
             assertTrue(repaired.rows.none { it.pending || it.deleted })
         }
+    }
+
+    /** Unlike the ones above, these edits were made while the phone could still write. */
+    @Test fun editsMadeBeforeAnAddressBookBecameReadOnlyStayOnThePhone() {
+        val (kotlin, rust) = pair(card("Ada"), card("Grace"), card("Removed"), group("Team", "Ada"))
+        val before = both(kotlin, rust)
+        for (side in listOf(kotlin, rust)) {
+            side.edit("Ada") { note = "Phone" }
+            side.remove("Removed")
+            side.insert("New")
+            fake.setAccessLevel(side.remote.uid, 0L)
+        }
+        fun contacts(result: Result) = result.rows.filterNot { "KIND:group" in it.text }
+        val kept = both(kotlin, rust)
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, kept.outcome)
+        assertTrue(kept.sent.isEmpty())
+        assertEquals(0, kept.failed)
+        assertTrue("the server's contacts are back", contacts(kept).containsAll(contacts(before)))
+        val copies = contacts(kept) - contacts(before).toSet()
+        assertEquals(setOf("Ada (conflict copy)", "New"), copies.map { name(it.text) }.toSet())
+        assertTrue(copies.all { it.pending && !it.deleted })
+        assertTrue(copies.any { "NOTE:Phone" in it.text })
+
+        for (side in listOf(kotlin, rust)) side.edit("Grace") { note = "Later" }
+        assertEquals(contacts(kept), contacts(both(kotlin, rust)))
+
+        for (side in listOf(kotlin, rust)) fake.setAccessLevel(side.remote.uid, 1L)
+        val sent = both(kotlin, rust)
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, sent.outcome)
+        assertEquals(listOf("Ada", "Ada (conflict copy)", "Grace", "New", "Removed", "Team"), sent.names)
+        assertTrue(sent.rows.none { it.pending })
     }
 
     @Test fun moreChangesThanOneBatchHoldsAreAllSent() {

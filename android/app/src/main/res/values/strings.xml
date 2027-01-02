@@ -240,6 +240,8 @@
     <string name="change_password_progress_title">Changing password</string>
     <string name="change_password_progress_content">This may take a moment…</string>
     <string name="change_password_failed">Couldn\'t change password</string>
+    <string name="change_password_unconfirmed_title">Couldn\'t confirm the change</string>
+    <string name="change_password_unconfirmed">The server did not answer. Your new password may already be active, so try it first.</string>
     <string name="change_encryption_password_success_title">Password changed</string>
     <string name="change_encryption_password_success_body">Use your new password the next time you sign in on any device.</string>
 

@@ -31,11 +31,16 @@ import io.silentsuite.sync.ui.setup.MfaCodeProvider
 import io.silentsuite.sync.ui.setup.MfaFailure
 import io.silentsuite.sync.ui.setup.MfaLoginInterceptor
 import io.silentsuite.sync.ui.setup.MfaMessages
+import com.etebase.client.exceptions.ConnectionException
+import com.etebase.client.exceptions.TemporaryServerErrorException
 import com.google.android.material.textfield.TextInputLayout
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.Interceptor
+import okhttp3.RequestBody
+import okio.BufferedSink
 import java.net.URI
 
 open class ChangeEncryptionPasswordActivity : BaseActivity() {
@@ -85,9 +90,9 @@ open class ChangeEncryptionPasswordActivity : BaseActivity() {
     fun changePasswordError(e: Exception) {
         progress.dismiss()
         appDialog(this)
-                .setTitle(R.string.change_password_failed)
+                .setTitle(if (e is ChangeUnconfirmed) R.string.change_password_unconfirmed_title else R.string.change_password_failed)
                 .setIcon(R.drawable.ic_error_dark)
-                .setMessage(e.localizedMessage)
+                .setMessage(if (e is ChangeUnconfirmed) getString(R.string.change_password_unconfirmed) else e.localizedMessage)
                 .setPositiveButton(android.R.string.ok) { _, _ ->
                     // dismiss
                 }.show()
@@ -128,12 +133,13 @@ open class ChangeEncryptionPasswordActivity : BaseActivity() {
                         // The native SDK cannot add the second factor that a password change needs, so
                         // accounts with 2FA change it on the web. The declined challenge expires unused.
                         val mfa = MfaLoginInterceptor(MfaCodeProvider { _, _, _ -> null })
-                        val http = httpClient.okHttpClient.newBuilder().addInterceptor(mfa).build()
+                        val http = httpClient.okHttpClient.newBuilder().addInterceptor(mfa).addInterceptor(sendChangeOnce).build()
                         val client = EtebaseClientCertificates.client(applicationContext, http, settings.uri?.toString())
-                        val etebase = try {
-                            loginForPasswordChange(settings) { username ->
-                                com.etebase.client.Account.login(client, username, old_password)
-                            }
+                        fun signIn(password: String) = loginForPasswordChange(settings) { username ->
+                            com.etebase.client.Account.login(client, username, password)
+                        }
+                        val current = try {
+                            signIn(old_password)
                         } catch (e: Exception) {
                             throw mfa.failure() ?: e
                         }
@@ -145,7 +151,7 @@ open class ChangeEncryptionPasswordActivity : BaseActivity() {
                         // The change ends the stored session, so the new one must be storable first.
                         if (!io.silentsuite.sync.SavedSignIn.canStore(AccountManager.get(applicationContext), account))
                             throw IllegalStateException(getString(R.string.sign_in_not_protected))
-                        etebase.changePassword(new_password)
+                        val etebase = changeOrConfirm(current, { it.changePassword(new_password) }, { signIn(new_password) })
 
                         val saved = etebase.save(null)
                         synchronized(io.silentsuite.sync.SessionRenewal.pairLock(account.name)) {
@@ -251,6 +257,32 @@ open class ChangeEncryptionPasswordActivity : BaseActivity() {
         internal fun <T> loginForPasswordChange(settings: AccountSettings, login: (String) -> T): T =
             login(settings.username())
 
+        /**
+         * OkHttp sends a request again when its connection drops. A second change is refused, because the
+         * first one may have replaced the password, so a one-shot body lets the drop through instead.
+         * Unlike retryOnConnectionFailure(false), this still tries the server's other addresses.
+         */
+        internal val sendChangeOnce = Interceptor { chain ->
+            val request = chain.request()
+            val body = request.body
+            if (body == null || !request.url.encodedPath.endsWith("/authentication/change_password/")) chain.proceed(request)
+            else chain.proceed(request.newBuilder().method(request.method, object : RequestBody() {
+                override fun contentType() = body.contentType()
+                override fun contentLength() = body.contentLength()
+                override fun writeTo(sink: BufferedSink) = body.writeTo(sink)
+                override fun isOneShot() = true
+            }).build())
+        }
+
+        /** The server may have saved the new password before its answer was lost: signing in with it tells. */
+        internal fun <T> changeOrConfirm(current: T, change: (T) -> Unit, signIn: () -> T): T = try {
+            change(current)
+            current
+        } catch (e: Exception) {
+            if (e !is ConnectionException && e !is TemporaryServerErrorException) throw e
+            try { signIn() } catch (_: Exception) { throw ChangeUnconfirmed() }
+        }
+
         internal val EXTRA_ACCOUNT = "account"
         internal const val EXTRA_CREATION_ID = "creationId"
         /** Test seam; null is always the real password-change implementation. */
@@ -267,6 +299,9 @@ open class ChangeEncryptionPasswordActivity : BaseActivity() {
         }
     }
 }
+
+/** Nobody knows whether the new password is active, so the change is not reported as failed. */
+internal class ChangeUnconfirmed : Exception()
 
 /** New-password checks for [ChangeEncryptionPasswordActivity]. */
 internal object NewPasswordRules {

@@ -591,9 +591,13 @@ class WebAppActivity : BaseActivity() {
         if (savedInstanceState == null || view.restoreState(savedInstanceState) == null) {
             // The fragment tells the login page which account this view belongs to.
             if (isSetup) view.loadUrl(bundle.originUrl + WebSettingsChannel.SETUP_PATH)
-            else view.loadUrl(bundle.originUrl + bundle.startPath + "#android-account=" + Uri.encode(row.name))
+            else view.loadUrl(bundle.originUrl + bundle.startPath + "#android-account=" + Uri.encode(loginName(row)))
         }
     }
+
+    /** The row keeps the name it was added with; the login email can have changed since. */
+    private fun loginName(row: ExactAccountIdentity): String =
+        AccountManager.get(this).getUserData(Account(row.name, row.type), AccountSettings.KEY_USERNAME) ?: row.name
 
     // Written for every changed language, read by the view's request threads.
     @Volatile private var languageMarker = ByteArray(0)

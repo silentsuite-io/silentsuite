@@ -9,14 +9,12 @@ import io.silentsuite.sync.App
 import io.silentsuite.sync.Constants
 import io.silentsuite.sync.EtebaseLocalCache
 import io.silentsuite.sync.HttpClient
+import io.silentsuite.sync.LoginName
 import io.silentsuite.sync.SavedSignIn
 import io.silentsuite.sync.SavedSignInLost
 import io.silentsuite.sync.SessionBlob
 import io.silentsuite.sync.SessionGrant
 import io.silentsuite.sync.SessionRenewal
-import io.silentsuite.sync.externalcaldav.HostedCalendarSync
-import io.silentsuite.sync.syncadapter.SchedulingControlHttp
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.net.URI
 
 /** Process-only snapshot taken when the user opens the form. Never follow a replacement row. */
@@ -96,12 +94,7 @@ internal class CredentialReplacement(
         ): Boolean = synchronized(SessionRenewal.pairLock(account.name)) { synchronized(AccountSettings::class.java) {
             if (!active() || !current()) return@synchronized false
             val before = stored() ?: return@synchronized false
-            // A rename can be the first action after upgrading from a username-bound install.
-            if (name != username && HostedCalendarSync.enabled(manager, account, creationId)) {
-                uri.toString().toHttpUrlOrNull()?.let { SchedulingControlHttp.origin(it) }?.let {
-                    HostedCalendarSync.binding(manager, account, creationId, it.toString(), username)
-                }
-            }
+            if (name != username) LoginName.keepCalendarBinding(manager, account, creationId, uri.toString(), username)
             val previousGrant = read(AccountSettings.KEY_ETEBASE_REFRESH)
             fun putBack(key: String, value: String?) = AccountSettings.writeVerified(manager, account, key, value)
             fun renewed() = opened() == token && named(name)

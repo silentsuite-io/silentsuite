@@ -235,7 +235,9 @@ constructor(protected val context: Context, protected val account: Account, prot
             blocked = synchronized(etebaseLocalCache) { etebaseLocalCache.failedItems(cachedCollection.col.uid) }
             unresolved.clear()
             unresolved.addAll(blocked)
-            if (!discardsLocalChanges()) {
+            val becameReadOnly = keepsReadOnlyEdits() &&
+                synchronized(etebaseLocalCache) { etebaseLocalCache.becameReadOnly(cachedCollection.col.uid) }
+            if (!discardsLocalChanges() || becameReadOnly) {
                 conditional.recover({ localCollection!!.findDeleted() }) { item ->
                     synchronized(etebaseLocalCache) { cacheUpload(item) }
                     uploaded.record {
@@ -245,6 +247,11 @@ constructor(protected val context: Context, protected val account: Account, prot
                 uploaded.complete().takeIf { it.isNotEmpty() }?.let { afterUpload(it) }
                 uploaded = CalendarUploadReport(serviceType)
                 resolveConflicts()
+            }
+            if (becameReadOnly) {
+                keepUnsentEdits()
+                blocked = synchronized(etebaseLocalCache) { etebaseLocalCache.failedItems(cachedCollection.col.uid) }
+                unresolved.addAll(blocked)
             }
             val rebuild = replayFromStart(sharedToken) || conditional.needsReplay
             firstDownload = sharedToken == null || rebuild
@@ -564,6 +571,55 @@ constructor(protected val context: Context, protected val account: Account, prot
         }
     }
 
+    /**
+     * Access became read-only while edits were waiting. Each one stays on this phone as an entry of its own, which
+     * neither engine uploads or discards. It is uploaded once the collection is writable again.
+     */
+    private fun keepUnsentEdits() {
+        val local = localCollection!!
+        val collection = cachedCollection.col.uid
+        (local as? LocalCalendar)?.processDirtyExceptions()
+        val edits = local.findDirty()
+        for (row in edits) {
+            SystemSyncPolicy.checkRun()
+            val uid = row.fileName
+            val arrived = uid != null && conditional.arrived(uid)
+            if (isKept(row) && !arrived) continue
+            if (uid == null || (!arrived && row.providerRevision() == null &&
+                    synchronized(etebaseLocalCache) { etebaseLocalCache.itemEtag(itemMgr, collection, uid) } == null)) {
+                val logical = row.uuid ?: UUID.randomUUID().toString()
+                row.prepareForUpload(reserveCreate(logical).uid, logical)
+                continue
+            }
+            // A failed item is listed again from the start, so the original returns even if this run stops here.
+            // One that just arrived is still to be listed.
+            if (!arrived) synchronized(etebaseLocalCache) { etebaseLocalCache.markFailed(collection, uid, true) }
+            val logical = UUID.randomUUID().toString()
+            val copy = reserveCreate(logical).uid
+            when (row) {
+                is LocalEvent -> row.detachForRepair(uid, logical, requireLive = true) { copy }
+                is LocalTask -> row.detachForConflict(uid, logical, copy)
+                is LocalContact -> row.detachForRepair(uid, logical, copy)
+                is LocalGroup -> if (!row.detachForRepair(uid, logical = logical, copy = copy))
+                    synchronized(etebaseLocalCache) { etebaseLocalCache.pendingCreateRemove(collection, copy) }
+            }
+            synchronized(etebaseLocalCache) { etebaseLocalCache.pendingCreateRemove(collection, uid) }
+            conditional.retire(uid)
+            conditional.held -= uid
+        }
+        if (edits.isNotEmpty()) notifyUnsentChanges(context)
+        synchronized(etebaseLocalCache) { etebaseLocalCache.readOnlyEditsKept(collection) }
+    }
+
+    /** Whether edits made before this collection became read-only stay on the phone. Later ones are still undone. */
+    protected open fun keepsReadOnlyEdits(): Boolean =
+        cachedCollection.col.accessLevel == CollectionAccessLevel.ReadOnly
+
+    /** An entry [keepUnsentEdits] secured, or a new one whose upload never finished. */
+    protected fun isKept(row: LocalResource<*>): Boolean = keepsReadOnlyEdits() && row.fileName?.let {
+        synchronized(etebaseLocalCache) { etebaseLocalCache.pendingCreateLoad(cachedCollection.col.uid, it) }
+    } != null
+
     private fun persistItem(item: Item) {
         synchronized(etebaseLocalCache) {
             // Read without decoding: a cached deletion whose content is missing cannot be decoded, and must still be replaced.
@@ -849,13 +905,16 @@ constructor(protected val context: Context, protected val account: Account, prot
     // Rows newly held while checking bases still occupied slots in the query.
     // Refill those slots so a full page of unknown bases cannot starve the next row.
     private fun eligibleDirty(limit: Int, deferred: Set<String>): List<T> {
+        // Kept rows stay changed for good. Counted in the query's limit, they would hide later edits.
+        if (discardsLocalChanges())
+            return localCollection!!.findDirty().filterNot { it.fileName in blocked || isKept(it) }.take(limit)
         while (true) {
             SystemSyncPolicy.checkRun()
             val before = conditional.held.size
             val rows = localCollection!!.findDirty(limit + before)
             val eligible = rows.filterNot { row ->
                 row.fileName?.let { it in blocked || it in deferred ||
-                    (!discardsLocalChanges() && conditional.waiting(row, false, ::recoverUnsent)) } == true
+                    conditional.waiting(row, false, ::recoverUnsent) } == true
             }
             if (conditional.held.size == before || rows.size < limit + before) return eligible
         }
@@ -871,7 +930,17 @@ constructor(protected val context: Context, protected val account: Account, prot
 
 
     private fun eligibleDeleted() = localCollection!!.findDeleted().filterNot { row ->
-        row.fileName in blocked || (!discardsLocalChanges() && conditional.waiting(row, true, ::recoverUnsent))
+        row.fileName in blocked ||
+            if (discardsLocalChanges()) isKept(row).also { if (it) deleteKept(row) }
+            else conditional.waiting(row, true, ::recoverUnsent)
+    }
+
+    /** The server never had a kept entry, so deleting it on the phone is final. */
+    private fun deleteKept(row: T) {
+        val uid = requireNotNull(row.fileName)
+        row.deleteConfirmed()
+        synchronized(etebaseLocalCache) { etebaseLocalCache.pendingCreateRemove(cachedCollection.col.uid, uid) }
+        conditional.retire(uid)
     }
 
     /**
