@@ -47,7 +47,7 @@ pub struct NotesPage {
     notebook: gtk::Box,
     state: gtk::Label,
     delete: gtk::Button,
-    title: gtk::Text,
+    title: gtk::Entry,
     read_only: gtk::Box,
     notice: gtk::Box,
     notice_text: gtk::Label,
@@ -79,7 +79,7 @@ impl NotesPage {
         search.entry.set_margin_top(0);
         search.entry.set_margin_bottom(8);
 
-        let title = gtk::Text::builder()
+        let title = gtk::Entry::builder()
             .placeholder_text("Note title")
             .name("note-title")
             .css_classes(["note-title"])
@@ -252,7 +252,9 @@ impl NotesPage {
             #[weak(rename_to = page)]
             self,
             move |_| {
-                page.body.buffer().place_cursor(&page.body.buffer().start_iter());
+                page.body
+                    .buffer()
+                    .place_cursor(&page.body.buffer().start_iter());
                 page.body.grab_focus();
             }
         ));
@@ -741,7 +743,10 @@ fn row(note: &NoteEntry, book: Option<&ItemList>) -> gtk::ListBoxRow {
     date.add_css_class("note-date");
     head.append(&date);
 
-    let under = gtk::Box::builder().spacing(6).css_classes(["note-under"]).build();
+    let under = gtk::Box::builder()
+        .spacing(6)
+        .css_classes(["note-under"])
+        .build();
     if let Some(book) = book {
         under.append(&square(&book.color));
         let name = title_label(&book.name);

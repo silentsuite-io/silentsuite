@@ -10,8 +10,8 @@ use std::sync::Arc;
 use gtk::glib;
 use silentsuite_core::{
     device_zone, Calendar, ChangeListener, CivilDate, ContactEntry, CoreChange, CoreClient,
-    CoreError, DayEvents, ItemList, NoteEntry, OfflineCopy, RefusalReason, SessionState, SyncStatus,
-    TaskEntry, WaitingChange,
+    CoreError, DayEvents, ItemList, NoteEntry, OfflineCopy, RefusalReason, SessionState,
+    SyncStatus, TaskEntry, WaitingChange,
 };
 
 use crate::dates::today;

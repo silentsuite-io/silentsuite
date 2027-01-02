@@ -1196,16 +1196,13 @@ popover.sync-hint label {
   $text-xs;
 }
 
-.note-title {
+entry.note-title {
   background: none;
-  border-bottom: 1px solid $border;
+  border-color: transparent transparent $border;
+  border-radius: 0;
   font-weight: 600;
-  padding-bottom: 8px;
+  padding: 0 0 8px;
   $text-lg;
-}
-
-.note-title > placeholder {
-  color: $muted;
 }
 
 .note-line {
