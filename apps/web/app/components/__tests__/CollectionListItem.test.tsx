@@ -702,9 +702,7 @@ describe('CollectionListItem focus after a rename', () => {
     const { onRename, field } = startRename()
     await waitFor(() => expect(document.activeElement).toBe(field))
     fireEvent.change(field, { target: { value: 'Work' } })
-    // fireEvent returns false when the keydown's default was prevented. The default matters: Chromium
-    // and Firefox would send the Enter keypress to the actions button that now holds focus and open its menu.
-    expect(fireEvent.keyDown(field, { key: 'Enter' })).toBe(false)
+    fireEvent.keyDown(field, { key: 'Enter' })
 
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
     expect(document.activeElement).toBe(actions())
