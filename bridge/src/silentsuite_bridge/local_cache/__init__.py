@@ -9,6 +9,7 @@ Original: https://github.com/etesync/etesync-dav
 """
 
 import hashlib
+import json
 import logging
 import os
 import pathlib
@@ -355,6 +356,8 @@ def _migrate_cache_schema(database):
     item_columns = {column.name for column in database.get_columns("itementity")}
     if "refused_state" not in collection_columns:
         database.execute_sql("ALTER TABLE collectionentity ADD COLUMN refused_state VARCHAR(255)")
+    if "changed_meta" not in collection_columns:
+        database.execute_sql("ALTER TABLE collectionentity ADD COLUMN changed_meta VARCHAR(255)")
     if "dav_href" not in collection_columns:
         database.execute_sql("ALTER TABLE collectionentity ADD COLUMN dav_href VARCHAR(255)")
     if "dav_revision" not in collection_columns:
@@ -1151,8 +1154,20 @@ def is_write_refused(error):
     )
 
 
+# What the server answers (409) when an etag-checked write meets a newer revision.
+_CONFLICT_DETAIL = "Items failed to validate"
+
 # ``refused_state`` of a collection that was deleted or left elsewhere while edits waited.
 _GONE = "gone"
+
+
+def is_conflict(error):
+    return isinstance(error, _etebase_sdk.Error) and str(error) == _CONFLICT_DETAIL
+
+
+def _changed_meta(cache_col, meta):
+    """The queued metadata fields with their local values; empty when unknown."""
+    return {key: meta[key] for key in json.loads(cache_col.changed_meta or "[]") if key in meta}
 
 
 def _read_only_copy(current, uid, local):
@@ -1778,6 +1793,7 @@ class Etebase:
         collection.deleted = True
         collection.dirty = False
         collection.dav_href = None
+        collection.changed_meta = None
         collection.refused_state = _GONE if kept else None
         collection.save(
             only=[
@@ -1786,6 +1802,7 @@ class Etebase:
                 models.CollectionEntity.deleted,
                 models.CollectionEntity.dirty,
                 models.CollectionEntity.dav_href,
+                models.CollectionEntity.changed_meta,
                 models.CollectionEntity.refused_state,
             ]
         )
@@ -1841,7 +1858,10 @@ class Etebase:
                         raise StorageException("Collection paused")
                     if collection.deleted:
                         col.delete()
-                    col_mgr.upload(col, None)
+                    if collection.deleted or collection.new:
+                        col_mgr.upload(col, None)
+                    else:
+                        col = self._upload_collection_meta(col_mgr, collection, col)
                     uploaded_envelope = col_mgr.cache_save(col)
                     uploaded_stoken = col.stoken
                 except SessionSuperseded:
@@ -1864,6 +1884,11 @@ class Etebase:
                 with self._mutation_session_guard():
                     with db.database_proxy.atomic("IMMEDIATE"):
                         self._assert_session_current()
+                        if col.deleted and not original_deleted:
+                            current = models.CollectionEntity.get_by_id(collection.id)
+                            if not current.deleted:
+                                self._retire_collection(current, (uploaded_envelope, uploaded_stoken))
+                            continue
                         previous_state_hash = dav_collection_state_hash(collection)
                         (
                             models.CollectionEntity.update(
@@ -1871,6 +1896,7 @@ class Etebase:
                                 stoken=uploaded_stoken,
                                 dirty=False,
                                 new=False,
+                                changed_meta=None,
                             )
                             .where(
                                 (models.CollectionEntity.id == collection.id)
@@ -1889,6 +1915,34 @@ class Etebase:
                             ).execute()
         if failures and getattr(self, "_deferred_collection_failures", None) is None:
             raise failures[0]
+
+    def _upload_collection_meta(self, col_mgr, collection, col):
+        """Upload a changed name or colour; return the collection as the server then has it.
+
+        Conditional, so it neither replaces another device's change nor brings back a
+        deleted collection, which is returned as it is. On a conflict only the fields
+        changed here are put on the server's copy. For a change an earlier version queued
+        they are unknown, and the server's copy wins.
+        """
+        try:
+            col_mgr.transaction(col, None)
+            return col
+        except Exception as exc:
+            if not is_conflict(exc):
+                raise
+        current = _verified_collection(col_mgr.fetch(collection.uid))
+        if current.uid != collection.uid or current.collection_type != col.collection_type:
+            raise StorageException("server returned another collection")
+        _refuse_shared_collection_keys(
+            self._cached_collection_envelopes() + [(collection.uid, col_mgr.cache_save(current))]
+        )
+        if not current.deleted:
+            meta = dict(current.meta)
+            merged = {**meta, **_changed_meta(collection, dict(col.meta))}
+            if merged != meta:
+                current.meta = merged
+                col_mgr.transaction(current, None)
+        return current
 
     def _undo_refused_deletion(self, col_mgr, collection):
         """Replace a refused collection deletion with the server's current state.
@@ -1919,7 +1973,7 @@ class Etebase:
             keep_meta = kept.meta_pending
         if keep_meta:
             # Same outcome as uploading the change without the deletion.
-            current.meta = {**current_meta, **local_meta}
+            current.meta = {**current_meta, **(_changed_meta(collection, local_meta) or local_meta)}
         envelope = col_mgr.cache_save(current)
         with self._mutation_session_guard():
             with db.database_proxy.atomic("IMMEDIATE"):
@@ -1955,6 +2009,8 @@ class Etebase:
                 row.stoken = current.stoken
                 row.deleted = current.deleted
                 row.dirty = keep_meta
+                if not keep_meta:
+                    row.changed_meta = None
                 row.save(
                     only=[
                         models.CollectionEntity.eb_col,
@@ -1962,6 +2018,7 @@ class Etebase:
                         models.CollectionEntity.deleted,
                         models.CollectionEntity.dirty,
                         models.CollectionEntity.dav_href,
+                        models.CollectionEntity.changed_meta,
                     ]
                 )
                 models.CollectionDeletion.delete().where(
@@ -3175,14 +3232,24 @@ class Collection:
             previous_state_hash = dav_collection_state_hash(current_cache)
             current_col = _load_collection(self.col_mgr, current_cache.eb_col)
             meta = dict(current_col.meta)
+            # DAV clients' changes arrive with every other property of the collection.
+            changed = {key for key, value in update_info.items() if meta.get(key) != value}
+            if not changed:
+                self.cache_col = current_cache
+                self.col = current_col
+                return
+            if current_cache.dirty:
+                changed.update(json.loads(current_cache.changed_meta or "[]"))
             meta.update(update_info)
             current_col.meta = meta
             current_cache.eb_col = self.col_mgr.cache_save(current_col)
             current_cache.dirty = True
+            current_cache.changed_meta = json.dumps(sorted(changed))
             current_cache.save(
                 only=[
                     models.CollectionEntity.eb_col,
                     models.CollectionEntity.dirty,
+                    models.CollectionEntity.changed_meta,
                 ]
             )
             # Collection metadata is not part of the item sync-collection

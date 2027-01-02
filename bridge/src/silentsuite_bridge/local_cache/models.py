@@ -32,6 +32,9 @@ class CollectionEntity(db.BaseModel):
     stoken = pw.CharField(null=True, default=None)
     local_stoken = pw.CharField(null=True, default=None)
     refused_state = pw.CharField(null=True)
+    # JSON list of the metadata fields a waiting change edited. Null while ``dirty``: an
+    # earlier version queued it.
+    changed_meta = pw.CharField(null=True)
     dav_revision = pw.IntegerField(null=False, default=0)
     dav_href = pw.CharField(null=True, default=None)
 
