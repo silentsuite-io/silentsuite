@@ -73,6 +73,13 @@ class Pictures(ui.AppTestCase):
         for name, page in pages[:-1]:
             self.click_on(page)
             self.take(f'{name}-list')
+            if name == 'notes':
+                self.click_on('Lisbon in December,')
+                self.see('Delete note')
+                self.take('notes-open')
+                self.click_on('Preview')
+                self.see('Note preview')
+                self.take('notes-preview')
         self.click_on('Settings')
         self.take('app-settings')
         self.click_on('Calendar')

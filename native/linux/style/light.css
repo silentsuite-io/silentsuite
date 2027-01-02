@@ -1220,6 +1220,103 @@ popover.sync-hint label {
   color: #475569;
 }
 
+.note-preview {
+  background: none;
+  font-weight: 400;
+  min-height: 24px;
+  padding: 7px 11px;
+}
+
+.note-preview:checked {
+  background: rgba(16,185,129,0.1);
+  border-color: rgba(16,185,129,0.4);
+}
+
+.note-formatted {
+  padding: 12px;
+}
+
+.note-p,
+.note-hint {
+  font-size: 15px;
+  line-height: 24px;
+}
+
+.note-hint {
+  color: #475569;
+}
+
+.note-h1,
+.note-h2,
+.note-h3,
+.note-h4,
+.note-h5 {
+  font-weight: 600;
+  margin-top: 8px;
+}
+
+.note-h1 {
+  font-size: 20px;
+  line-height: 28px;
+}
+
+.note-h2 {
+  border-bottom: 1px solid #c8d2de;
+  font-size: 18px;
+  line-height: 28px;
+  padding-bottom: 4px;
+}
+
+.note-h3 {
+  font-size: 16px;
+}
+
+.note-h4 {
+  font-size: 15px;
+}
+
+.note-h5 {
+  font-size: 13px;
+}
+
+.note-quote {
+  border-left: 2px solid #c8d2de;
+  color: #475569;
+  padding-left: 12px;
+}
+
+.note-code {
+  background: #fcfdff;
+  border-radius: 6px;
+  font-family: monospace;
+  font-size: 13px;
+  padding: 12px;
+}
+
+.note-cell {
+  border: 1px solid #c8d2de;
+  font-size: 15px;
+  padding: 4px 8px;
+}
+
+.note-head {
+  font-weight: 600;
+}
+
+.note-check {
+  border: 1px solid #475569;
+  border-radius: 2px;
+  margin-top: 5px;
+  min-height: 12px;
+  min-width: 12px;
+}
+
+.note-check.is-checked {
+  background: #059669;
+  border-color: #059669;
+  color: #ffffff;
+}
+
 
 .cal-page {
   padding: 16px;

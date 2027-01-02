@@ -6,15 +6,16 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use adw::prelude::*;
-use gtk::{accessible, glib, pango};
+use gtk::{accessible, gio, glib, pango};
 use silentsuite_core::{
-    CoreClient, CoreError, ItemList, NoteDetails, NoteDraft, NoteEntry, SaveResult,
+    note_blocks, CoreClient, CoreError, ItemList, NoteDetails, NoteDraft, NoteEntry, SaveResult,
 };
 
 use crate::dates::{civil, text, time_text, today};
 use crate::event::title_label;
 use crate::look::{fill, icon};
 use crate::model::{message, refusal};
+use crate::note_preview;
 use crate::question;
 use crate::search::Search;
 
@@ -46,12 +47,16 @@ pub struct NotesPage {
     sides: gtk::Stack,
     notebook: gtk::Box,
     state: gtk::Label,
+    preview: gtk::ToggleButton,
     delete: gtk::Button,
     title: gtk::Text,
     read_only: gtk::Box,
     notice: gtk::Box,
     notice_text: gtk::Label,
     body: gtk::TextView,
+    /// The text, or what it looks like.
+    texts: gtk::Stack,
+    formatted: gtk::Box,
     open: RefCell<Option<Open>>,
     notebooks: RefCell<Vec<ItemList>>,
     /// The fields are being filled by the app and not by the user.
@@ -118,6 +123,10 @@ impl NotesPage {
                 .css_classes(["cal-note"])
                 .accessible_role(gtk::AccessibleRole::Status)
                 .build(),
+            preview: gtk::ToggleButton::builder()
+                .valign(gtk::Align::Center)
+                .css_classes(["note-preview"])
+                .build(),
             delete: gtk::Button::builder()
                 .child(&icon("trash-2", 16))
                 .tooltip_text("Delete note")
@@ -140,6 +149,17 @@ impl NotesPage {
                 .accessible_role(gtk::AccessibleRole::Alert)
                 .build(),
             body,
+            texts: gtk::Stack::builder()
+                .vexpand(true)
+                .hhomogeneous(false)
+                .vhomogeneous(false)
+                .build(),
+            formatted: gtk::Box::builder()
+                .orientation(gtk::Orientation::Vertical)
+                .spacing(8)
+                .css_classes(["note-formatted"])
+                .accessible_role(gtk::AccessibleRole::Group)
+                .build(),
             open: RefCell::default(),
             notebooks: RefCell::default(),
             filling: Cell::default(),
@@ -179,6 +199,13 @@ impl NotesPage {
         let tools = gtk::Box::builder().spacing(8).build();
         tools.append(&self.notebook);
         tools.append(&self.state);
+        let eye = gtk::Box::builder().spacing(6).build();
+        eye.append(&icon("eye", 16));
+        eye.append(&gtk::Label::new(Some("Preview")));
+        self.preview.set_child(Some(&eye));
+        self.preview
+            .update_property(&[accessible::Property::Label("Preview")]);
+        tools.append(&self.preview);
         tools.append(&self.delete);
         self.delete
             .update_property(&[accessible::Property::Label("Delete note")]);
@@ -214,10 +241,18 @@ impl NotesPage {
 
         let text = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
-            .vexpand(true)
             .css_classes(["note-box"])
             .child(&self.body)
             .build();
+        self.texts.add_named(&text, Some("text"));
+        self.formatted
+            .update_property(&[accessible::Property::Label("Note preview")]);
+        let formatted = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .css_classes(["note-box"])
+            .child(&self.formatted)
+            .build();
+        self.texts.add_named(&formatted, Some("preview"));
         let note = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(8)
@@ -226,7 +261,7 @@ impl NotesPage {
         note.append(&self.title);
         note.append(&self.read_only);
         note.append(&self.notice);
-        note.append(&text);
+        note.append(&self.texts);
         self.sides.add_named(&note, Some("note"));
         self.root.append(&self.sides);
     }
@@ -260,6 +295,13 @@ impl NotesPage {
             #[weak(rename_to = page)]
             self,
             move |_| page.typed()
+        ));
+        self.preview.connect_toggled(glib::clone!(
+            #[weak(rename_to = page)]
+            self,
+            move |_| {
+                glib::spawn_future_local(page.show_preview());
+            }
         ));
         self.delete.connect_clicked(glib::clone!(
             #[weak(rename_to = page)]
@@ -360,8 +402,31 @@ impl NotesPage {
         }
     }
 
+    fn text(&self) -> String {
+        let buffer = self.body.buffer();
+        let (start, end) = buffer.bounds();
+        buffer.text(&start, &end, true).into()
+    }
+
+    async fn show_preview(self: Rc<Self>) {
+        if !self.preview.is_active() {
+            self.texts.set_visible_child_name("text");
+            return;
+        }
+        let source = self.text();
+        let parsed = source.clone();
+        // A long note takes a moment.
+        let parts = gio::spawn_blocking(move || note_blocks(parsed)).await;
+        // Another note may be open by now.
+        if self.preview.is_active() && self.text() == source {
+            note_preview::show(&self.formatted, parts.ok().flatten(), &source);
+            self.texts.set_visible_child_name("preview");
+        }
+    }
+
     fn set_open(&self, details: NoteDetails) {
         self.stop_timer();
+        self.preview.set_active(false);
         let can_write = details.can_write;
         let saved = details.draft.clone();
         self.fill(&saved);
@@ -426,12 +491,10 @@ impl NotesPage {
     fn unsaved(&self) -> Option<NoteDraft> {
         let open = self.open.borrow();
         let open = open.as_ref().filter(|open| open.stored.can_write)?;
-        let buffer = self.body.buffer();
-        let (start, end) = buffer.bounds();
         let typed = NoteDraft {
             notebook_id: open.saved.notebook_id.clone(),
             title: self.title.text().into(),
-            text: buffer.text(&start, &end, true).into(),
+            text: self.text(),
         };
         (typed != open.saved).then_some(typed)
     }

@@ -1242,3 +1242,100 @@ popover.sync-hint label {
   border-radius: $radius-lg;
   color: $muted;
 }
+
+.note-preview {
+  background: none;
+  font-weight: 400;
+  min-height: 24px;
+  padding: 7px 11px;
+}
+
+.note-preview:checked {
+  background: $accent-500/10;
+  border-color: $accent-500/40;
+}
+
+.note-formatted {
+  padding: 12px;
+}
+
+.note-p,
+.note-hint {
+  font-size: 15px;
+  line-height: 24px;
+}
+
+.note-hint {
+  color: $muted;
+}
+
+.note-h1,
+.note-h2,
+.note-h3,
+.note-h4,
+.note-h5 {
+  font-weight: 600;
+  margin-top: 8px;
+}
+
+.note-h1 {
+  font-size: 20px;
+  line-height: 28px;
+}
+
+.note-h2 {
+  border-bottom: 1px solid $border;
+  font-size: 18px;
+  line-height: 28px;
+  padding-bottom: 4px;
+}
+
+.note-h3 {
+  font-size: 16px;
+}
+
+.note-h4 {
+  font-size: 15px;
+}
+
+.note-h5 {
+  font-size: 13px;
+}
+
+.note-quote {
+  border-left: 2px solid $border;
+  color: $muted;
+  padding-left: 12px;
+}
+
+.note-code {
+  background: $background;
+  border-radius: $radius-md;
+  font-family: monospace;
+  font-size: 13px;
+  padding: 12px;
+}
+
+.note-cell {
+  border: 1px solid $border;
+  font-size: 15px;
+  padding: 4px 8px;
+}
+
+.note-head {
+  font-weight: 600;
+}
+
+.note-check {
+  border: 1px solid $muted;
+  border-radius: $radius-sm;
+  margin-top: 5px;
+  min-height: 12px;
+  min-width: 12px;
+}
+
+.note-check.is-checked {
+  background: $accent-600;
+  border-color: $accent-600;
+  color: #ffffff;
+}

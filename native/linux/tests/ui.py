@@ -1201,6 +1201,23 @@ class NoteTests(AppTestCase):
         self.see_no('Packing,')
         self.see('Select a note to edit')
 
+    def test_preview(self):
+        self.launch_notes()
+        self.open_note('Planning')
+        self.press('Preview')
+        self.see('Agenda')
+        self.see_text('office closed')
+        self.assertFalse(self.nodes('## Agenda'))
+        self.screenshot('notes-preview')
+        self.press('Preview')
+        self.wait(lambda: self.field('Note text'), 'the text does not come back')
+        # Going on to another note shows its text.
+        self.press('Preview')
+        self.open_note('Empty page')
+        self.assertEqual(self.value('Note text'), '')
+        self.press('Preview')
+        self.see('Nothing to preview yet.')
+
     def test_conflict_is_saved_as_a_copy(self):
         self.launch_notes()
         self.open_note('Planning')
