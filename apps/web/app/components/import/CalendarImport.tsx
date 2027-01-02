@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useId, useRef, useState } from 'react'
 import { CheckCircle2, ChevronDown, ExternalLink, Loader2 } from 'lucide-react'
 import { resolveTimeZone, parseVCalendar, parseICalDateValue } from '@silentsuite/core'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
-import { qualifyCalendarFile, calendarMatches, copyEvent, replaceEvent } from './calendar-matches'
+import { qualifyCalendarFile, calendarMatches, copyEvent, replaceEvent, stripIcsExtension } from './calendar-matches'
 import { useImportChoice } from './use-import-choice'
 import type { VEvent } from '@silentsuite/core/utils/ical-parser'
 import FileDropZone from './FileDropZone'
@@ -135,10 +135,6 @@ function formatEventPreviewDate(f: Forms, locale: string, dtstart: string, tzid?
   } catch {
     return dtstart
   }
-}
-
-function stripIcsExtension(fileName: string, fallback: string): string {
-  return fileName.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim() || fallback
 }
 
 function unescapeICalText(value: string): string {
@@ -432,7 +428,7 @@ function ImportForm({ source, onImportComplete, onDestination, heading, guided, 
         const done = new Set<VEvent>()
         for (const [event, original] of matches) {
           if (!current() || (guided && !stillOwned(original!.calendarId!))) return
-          if (!await replaceEvent(event, original!).catch(() => false)) {
+          if (!await replaceEvent(qualified.get(event) ?? event, original!).catch(() => false)) {
             setSources(groups.map(group => ({ ...group, events: group.events.filter(item => !done.has(item)) }))
               .filter(group => group.events.length > 0))
             report.finish(importOutcome(updated, totalEvents - updated, true))

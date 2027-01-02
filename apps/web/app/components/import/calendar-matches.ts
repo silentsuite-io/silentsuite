@@ -38,15 +38,7 @@ export async function calendarMatches(groups: Group[], single: string | undefine
         store.resolveCollectionUid('calendar', current.calendarId) === collection ? current : null)
     }
     const families = new Map<string, string>()
-    const selected = new Map<string, string>()
-    const ambiguous = new Set<string>()
-    for (const event of events) {
-      const file = event.file
-      if (!file) continue
-      families.set(file.key, file.family)
-      if (selected.has(file.source)) ambiguous.add(file.source)
-      selected.set(file.source, file.family)
-    }
+    for (const { file } of events) if (file) families.set(file.key, file.family)
     // Resolve conflicts in stable source order. The preview and upload retain picker order.
     if (single && families.size) events.sort((a, b) => {
       const left = a.file?.source ?? ''
@@ -57,7 +49,7 @@ export async function calendarMatches(groups: Group[], single: string | undefine
       return first === second ? 0 : first < second ? -1 : 1
     })
     const contents = new Set<string>()
-    const sources = new Map<string, { key: string; content: string }>()
+    const marked: { marker: string; family: string; key: string; content: string }[] = []
     const known = provider ? await serverImportSourceKeys('calendar', record)
       : await store.readCollectionUids('calendar', uid!, facts, record, (key, text) => {
         if (!families.size) return
@@ -66,22 +58,37 @@ export async function calendarMatches(groups: Group[], single: string | undefine
         const unfolded = text.replace(/\r?\n[ \t]/g, '')
         const marker = /^X-SILENTSUITE-IMPORT-FILE:([a-f0-9]{64})$/im.exec(unfolded)?.[1]
         const content = family + comparable(unfolded)
-        if (marker && selected.get(marker) === family) {
-          if (sources.has(marker)) ambiguous.add(marker)
-          sources.set(marker, { key, content })
-        }
+        if (marker) marked.push({ marker, family, key, content })
         contents.add(content)
       })
     if (!known) return null
+    const renamed = await renamedSources(events, marked)
+    const selected = new Map<string, string>()
+    const ambiguous = new Set<string>()
+    for (const event of events) {
+      if (!event.file) continue
+      const source = renamed.get(event) ?? event.file.source
+      if (selected.has(source)) ambiguous.add(source)
+      selected.set(source, event.file.family)
+    }
+    const sources = new Map<string, { key: string; content: string }>()
+    for (const { marker, family, key, content } of marked) {
+      if (selected.get(marker) !== family) continue
+      if (sources.has(marker)) ambiguous.add(marker)
+      sources.set(marker, { key, content })
+    }
     if (provider) for (const key of importSourceKeys([...byId.values()])) known.add(key)
     for (const event of events) {
       if (event.importError) continue
       const file = event.file
       if (file) {
-        const original = sources.get(file.source)
+        const source = renamed.get(event) ?? file.source
+        // Later exports find the whole file under the name it was first imported with.
+        if (source !== file.source) qualified.set(event, withSource(event, source))
+        const original = sources.get(source)
         // Different exports can share both the file and calendar name. In that case
         // only identical content proves a duplicate, and neither copy may be replaced.
-        if (original && !ambiguous.has(file.source)) {
+        if (original && !ambiguous.has(source)) {
           if (original.content !== file.content) changed.add(event)
           matches.set(event, matches.has(event) ? null : saved.get(original.key) ?? null)
         } else if (contents.has(file.content)) {
@@ -89,8 +96,8 @@ export async function calendarMatches(groups: Group[], single: string | undefine
           matches.set(event, null)
         } else if (single) {
           if (known.has(file.key)) {
-            const suffix = ambiguous.has(file.source) ? await sha256Hex(file.source + file.content) : file.source
-            const alternative = withSeriesUid(event, 'guide-' + file.family + '-' + suffix.slice(0, 32))
+            const suffix = ambiguous.has(source) ? await sha256Hex(source + file.content) : source
+            const alternative = withSeriesUid(qualified.get(event) ?? event, 'guide-' + file.family + '-' + suffix.slice(0, 32))
             const alternateKey = itemKey(alternative)
             if (known.has(alternateKey)) return null
             qualified.set(event, alternative)
@@ -139,6 +146,8 @@ export async function replaceEvent(event: VEvent, original: StoredCalendarEvent)
 // Keep the original UID whenever it is available. The marker inside the encrypted
 // event distinguishes a later edit from a conflicting export of another calendar.
 type FileEvent = VEvent & { file?: {
+  /** The name of the file, then the names it may have had before. Shared by all its events. */
+  names: FileName[]
   key: string
   source: string
   family: string
@@ -183,7 +192,88 @@ function comparable(text: string) {
   return JSON.stringify(events.sort())
 }
 
+/** The names of a file and of the calendar in it. */
+type FileName = readonly [file: string, calendar: string]
+
+export function stripIcsExtension(fileName: string, fallback: string): string {
+  return fileName.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim() || fallback
+}
+
+/**
+ * The names a file may have had when it was imported before. A browser numbers a download whose
+ * name is taken: "Calendar (1)", "Calendar(1)", "Calendar-1" or "Calendar 2". People also number
+ * files that way, so "Semester 2" can stand for "Semester", but never for "Semester 1".
+ */
+function earlierNames([file, calendar]: FileName): FileName[] {
+  const [, stem = '', extension = ''] = /^(.*?)(\.[^.]+)?$/.exec(file) ?? []
+  const base = stem.replace(/(?: ?\(\d{1,3}\))+$/, '')
+  const numbered = /^(.*\D)[- ][1-9]\d?$/.exec(stem)?.[1]
+  const stems = new Set([base, ...(numbered ? [numbered] : [])])
+  for (let n = 1; n <= 20; n++) stems.add(`${base} (${n})`).add(`${base}(${n})`)
+  stems.delete(stem)
+  // A calendar without a name of its own is called like its file, so its name changes as well.
+  const unnamed = calendar === stripIcsExtension(file, '')
+  return [...stems].filter(Boolean).flatMap((stem): FileName[] => [
+    [stem + extension, calendar],
+    ...(unnamed ? [[stem + extension, stripIcsExtension(stem + extension, calendar)] as const] : []),
+  ])
+}
+
+const sourceOf = ([file, calendar]: FileName, key: string) => sha256Hex(JSON.stringify([file, calendar, key]))
+
+const withSource = (event: VEvent, source: string): VEvent => ({
+  ...event, unknownProperties: [
+    ...event.unknownProperties?.filter(line => !/^X-SILENTSUITE-IMPORT-FILE[;:]/i.test(line)) ?? [],
+    'X-SILENTSUITE-IMPORT-FILE:' + source,
+  ],
+})
+
+/**
+ * The sources of files that were imported before under another name, by event. A file is only
+ * taken for an earlier one if its own name is new here, one single earlier name fits, and no
+ * other chosen file has or claims that name.
+ */
+async function renamedSources(events: FileEvent[], marked: { marker: string; family: string }[]) {
+  const markers = new Map<string, Set<string>>()
+  for (const { marker, family } of marked) markers.set(family, (markers.get(family) ?? new Set()).add(marker))
+  const files = new Map<FileName[], FileEvent[]>()
+  for (const event of events) {
+    if (!event.file) continue
+    const own = files.get(event.file.names)
+    if (own) own.push(event)
+    else files.set(event.file.names, [event])
+  }
+  const chosen = new Set([...files.keys()].map(([name]) => JSON.stringify(name)))
+  const claims = new Map<string, { name: FileName; own: FileEvent[] }[]>()
+  for (const [[, ...names], own] of files) {
+    const saved = own.filter(({ file }) => markers.has(file!.family))
+    if (saved.some(({ file }) => markers.get(file!.family)!.has(file!.source))) continue
+    // Events of one file share its name, so a part of a long file is enough to find it.
+    const sample = saved.slice(0, 200)
+    const fitting: FileName[] = []
+    if (sample.length) for (const name of names) {
+      if (chosen.has(JSON.stringify(name))) continue
+      for (const { file } of sample) {
+        if (!markers.get(file!.family)!.has(await sourceOf(name, file!.key))) continue
+        fitting.push(name)
+        break
+      }
+    }
+    if (fitting.length !== 1) continue
+    const claim = JSON.stringify(fitting[0])
+    claims.set(claim, [...(claims.get(claim) ?? []), { name: fitting[0]!, own }])
+  }
+  const renamed = new Map<VEvent, string>()
+  for (const claimants of claims.values()) {
+    if (claimants.length > 1) continue
+    for (const event of claimants[0]!.own) renamed.set(event, await sourceOf(claimants[0]!.name, event.file!.key))
+  }
+  return renamed
+}
+
 export async function qualifyCalendarFile(events: VEvent[], file: string, name: string) {
+  const own: FileName = [file, name]
+  const names = [own, ...earlierNames(own)]
   const result: FileEvent[] = []
   for (const event of events) {
     if (event.importError) {
@@ -191,7 +281,7 @@ export async function qualifyCalendarFile(events: VEvent[], file: string, name: 
       continue
     }
     const key = itemKey(event)
-    const source = await sha256Hex(JSON.stringify([file, name, key]))
+    const source = await sourceOf(own, key)
     const family = (await sha256Hex(key)).slice(0, 32)
     let content: string
     try {
@@ -204,11 +294,7 @@ export async function qualifyCalendarFile(events: VEvent[], file: string, name: 
       result.push({ ...event, importError: 'This event has an invalid or undefined time zone, or invalid calendar data.' })
       continue
     }
-    const properties = event.unknownProperties?.filter(line => !/^X-SILENTSUITE-IMPORT-FILE[;:]/i.test(line)) ?? []
-    result.push({
-      ...event, file: { key, source, family, content },
-      unknownProperties: [...properties, 'X-SILENTSUITE-IMPORT-FILE:' + source],
-    })
+    result.push({ ...withSource(event, source), file: { names, key, source, family, content } })
   }
   return result
 }
