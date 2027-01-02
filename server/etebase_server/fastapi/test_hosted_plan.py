@@ -222,9 +222,11 @@ def shared(client, account, user_factory):
 
 def lists(client, headers, stoken=None):
     query = f"?stoken={stoken}" if stoken else ""
+    # Collections made by the helpers each have a type of their own: ask for all of them.
+    types = [bytes(uid) for uid in models.CollectionType.objects.values_list("uid", flat=True)]
     return [
         client.get(f"{COLLECTION_PREFIX}/{query}", headers=headers),
-        msgpack_post(client, f"{COLLECTION_PREFIX}/list_multi/{query}", {"collectionTypes": [b"opaque"]}, headers=headers),
+        msgpack_post(client, f"{COLLECTION_PREFIX}/list_multi/{query}", {"collectionTypes": types}, headers=headers),
     ]
 
 
