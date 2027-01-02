@@ -204,3 +204,28 @@ it('changes nothing in a list shared read-only, but still shows the tree and the
   expect(screen.queryByPlaceholderText('Add subtask')).toBeNull()
   expect(screen.queryByRole('button', { name: /^Start timer/ })).toBeNull()
 })
+
+describe('the row menu', () => {
+  const entries = (title: string) => {
+    fireEvent.contextMenu(screen.getByText(title))
+    return within(screen.getByRole('menu')).getAllByRole('menuitem').map((entry) => entry.textContent)
+  }
+
+  it.each([[true, true], [false, false]])('offers a subtask the move the editor offers it (subtasks on: %s)', (subtasks, moves) => {
+    page(family(), { subtasks })
+    expect(entries('Pack').includes('Move')).toBe(moves)
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' })
+    expect(entries('Trip')).not.toContain('Move')
+  })
+
+  it('asks about a forgotten timer before it finishes the task, as the round button does', () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const at = new Date(Date.now() - 50 * 3_600_000).toISOString().slice(0, 19).replace(/[-:]/g, '') + 'Z'
+    page([task('Report', undefined, { unknownProperties: [`X-SILENTSUITE-TIMER-START:${at}`] })], { timeTracking: true })
+    fireEvent.contextMenu(screen.getByText('Report'))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Mark complete' }))
+    expect(confirm).toHaveBeenCalledOnce()
+    expect(mock.tasks.toggleComplete).toHaveBeenCalledExactlyOnceWith('Report', { addLongStretch: true })
+    confirm.mockRestore()
+  })
+})
