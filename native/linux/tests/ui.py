@@ -1913,8 +1913,7 @@ class RealTests(AppTestCase):
         self.other_client('add', text=series.replace(f'{today:%Y%m%d}T', f'{first:%Y%m%d}T'))
         self.launch(has_lists=True)
         self.sign_in(password)
-        self.see('Practice,', timeout=30)
-        self.assertEqual(self.count('Practice'), 10)
+        self.wait(lambda: self.count('Practice') == 10, 'not the whole series', 30)
 
         def open_one(title, number):
             self.focus(lambda: self.controls(f'{title},')[number:number + 1], f'{title} {number}')
