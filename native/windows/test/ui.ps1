@@ -644,22 +644,30 @@ Check 'closing the window asks before something is lost' {
     Close-Losing 'The open event is not saved.'
 }
 
-function Pick-SeriesDay([int] $next) {
-    $day = Get-Text 'StartDate'
+function Pick-SeriesDay([DateTime] $from, [int] $offset) {
     Invoke-Element (Wait-Id 'StartDate')
+    # By its place: the picker also has the days of other months, and today has another name.
     $item = Wait-For 'the chosen date in the picker' {
-        Search ([Windows.Automation.PropertyCondition]::new($auto::NameProperty, "$next")) |
-            Where-Object { $_.GetCurrentPropertyValue($auto::IsSelectionItemPatternAvailableProperty) } | Select-Object -First 1
+        $days = @(Search ([Windows.Automation.PropertyCondition]::new($auto::ClassNameProperty, 'CalendarViewDayItem')) |
+            Where-Object { -not $_.Current.IsOffscreen } |
+            Sort-Object { [Math]::Round($_.Current.BoundingRectangle.Top / 10) }, { $_.Current.BoundingRectangle.Left })
+        for ($index = 0; $index + $offset -lt $days.Count; $index++) {
+            if ($days[$index].GetCurrentPropertyValue([Windows.Automation.SelectionItemPattern]::IsSelectedProperty)) {
+                return $days[$index + $offset]
+            }
+        }
     }
     (Get-Pattern $item ([Windows.Automation.SelectionItemPattern]::Pattern)).Select()
-    Wait-For 'the chosen date' { (Get-Text 'StartDate') -ne $day } | Out-Null
+    Wait-For "the date $offset days later" {
+        [DateTime]::Parse(((Get-Text 'StartDate') -replace '\u200e')) -eq $from.AddDays($offset)
+    } | Out-Null
 }
 
 Check 'moving one named weekday to a free day persists' {
     Open-Agenda
     Open-Event 'Stand-up'
     $date = [DateTime]::Parse(((Get-Text 'StartDate') -replace '\u200e'))
-    Pick-SeriesDay ($date.AddDays(1).Day)
+    Pick-SeriesDay $date 1
     Invoke-Element (Wait-Id 'SaveButton')
     Invoke-Element (Wait-Name 'All events' $types::Button)
     Wait-Closed
@@ -683,7 +691,7 @@ Check 'a weekday move cannot overwrite another day in the same series' {
     # Stand-up runs Monday, Wednesday and Friday.
     $date = [DateTime]::Parse(($day -replace '\u200e'))
     $offset = if ($date.DayOfWeek -eq 'Friday') { 3 } else { 2 }
-    Pick-SeriesDay ($date.AddDays($offset).Day)
+    Pick-SeriesDay $date $offset
     Invoke-Element (Wait-Id 'SaveButton')
     Invoke-Element (Wait-Name 'All events' $types::Button)
     Wait-Name 'The change was not saved. Change the repeat days to move all events, or save only this event.' | Out-Null
