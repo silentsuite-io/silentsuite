@@ -724,6 +724,13 @@ it('does not carry a skipped midnight into later all-day occurrences', () => {
   const previous = process.env.TZ;
   try {
     process.env.TZ = 'America/Santiago';
+    for (const end of [[], ['DURATION:P1D'], ['DTEND;VALUE=DATE:20260907']]) {
+      const single = fromVEvent([
+        'BEGIN:VEVENT', 'UID:single', 'DTSTART;VALUE=DATE:20260906', ...end, 'END:VEVENT',
+      ].join('\r\n'));
+      expect(single.startDate.getHours()).toBe(1);
+      expect(single.endDate).toEqual(new Date(2026, 8, 7));
+    }
     const event = fromVEvent([
       'BEGIN:VEVENT', 'UID:midnight', 'DTSTART;VALUE=DATE:20260905',
       'DTEND;VALUE=DATE:20260906', 'RRULE:FREQ=WEEKLY', 'END:VEVENT',

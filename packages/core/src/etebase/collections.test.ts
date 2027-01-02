@@ -330,6 +330,18 @@ describe('collection integrity', () => {
     expect(tasks[0].getMeta().name).toBe('Updated');
   });
 
+  it('isolates a type decode error only when the caller can retain unavailable memberships', async () => {
+    const shared = received(sentA);
+    const error = new Error('Cannot decode collection type');
+    vi.spyOn(shared, 'getCollectionType').mockImplementation(() => { throw error; });
+    const sdk = server(() => [shared, received(sentB)], () => received(sentB));
+    await expect(listCollections(sdk, type)).rejects.toBe(error);
+    const onUnavailable = vi.fn();
+    const listed = await listCollections(sdk, type, { onUnavailable });
+    expect(listed.map(collection => collection.uid)).toEqual([sentB.item.uid]);
+    expect(onUnavailable.mock.calls).toEqual([[[{ uid: sentA.item.uid, accessLevel: 1 }]]]);
+  });
+
   it('rejects unexpected typed results instead of reporting empty buckets', async () => {
     const sdk = server(() => [received(sentA)], () => received(sentA));
     await expect(listCollections(sdk, ['etebase.vevent']))

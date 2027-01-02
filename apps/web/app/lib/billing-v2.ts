@@ -1,3 +1,4 @@
+import { signupLabel } from './signup-label'
 import { isReferralCode } from './hosted-referrals'
 
 /**
@@ -427,11 +428,12 @@ export function affiliateCodeFrom(search: string): string | undefined {
   return code && /^[a-z2-7]{8}$/.test(code) ? code : undefined
 }
 
-export async function requestSignupEmailOwnership(params: { fetcher: BillingV2Fetch; billingApiUrl: string; email: string; requestId: string; referralCode?: string; affiliateCode?: string }) {
+export async function requestSignupEmailOwnership(params: { fetcher: BillingV2Fetch; billingApiUrl: string; email: string; requestId: string; referralCode?: string; affiliateCode?: string; signupSource?: string }) {
   const { fetcher, referralCode, affiliateCode } = params
+  const source = signupLabel(params.signupSource)
   if (referralCode !== undefined && !isReferralCode(referralCode)) throw new Error('Invalid invitation code')
   const response = await fetcher(api(params.billingApiUrl, '/auth/signup-email-verifications/v2'), {
-    ...jsonInit('POST', { contractVersion: 2, email: params.email, requestId: params.requestId, ...(referralCode ? { referralCode } : {}), ...(affiliateCode ? { affiliateCode } : {}) }),
+    ...jsonInit('POST', { contractVersion: 2, email: params.email, requestId: params.requestId, ...(referralCode ? { referralCode } : {}), ...(affiliateCode ? { affiliateCode } : {}), ...(source === 'unknown' ? {} : { signupSource: source }) }),
     redirect: 'error',
   })
   if (response.status !== 202) {

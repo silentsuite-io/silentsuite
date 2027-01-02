@@ -6,6 +6,21 @@ import type { VEvent } from '@silentsuite/core/utils/ical-parser'
 // #886 / plan-v2 T1: the import payload carries floating identity so the store, serializer and
 // recurrence expansion keep the same meaning the parser gives these bytes.
 describe('vEventToImportEvent DTSTART kind (#886)', () => {
+  it('ends an all-day import at the next date boundary after a skipped midnight', () => {
+    const previous = process.env.TZ
+    try {
+      process.env.TZ = 'America/Santiago'
+      for (const duration of [undefined, 'P1D']) {
+        const event = vEventToImportEvent({ uid: 'day', summary: 'All day', dtstart: '20260906', duration }, 'cal-1')
+        expect(event.startDate.getHours()).toBe(1)
+        expect(event.endDate).toEqual(new Date(2026, 8, 7))
+      }
+    } finally {
+      if (previous === undefined) delete process.env.TZ
+      else process.env.TZ = previous
+    }
+  })
+
   it('marks a timed DTSTART with neither TZID nor Z as floating', () => {
     const payload = vEventToImportEvent({
       uid: 'floating@example',

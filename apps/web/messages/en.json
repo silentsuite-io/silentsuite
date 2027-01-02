@@ -403,13 +403,13 @@
     "calendarHelp": {
       "google": "In Google Calendar, open Settings → Import & export → Export. Unzip the download and select the .ics files below.",
       "apple": "On your Mac, select a calendar in Calendar, choose File → Export → Export and select the .ics file below.",
-      "outlook": "Use the Microsoft import option if available, or save your Outlook calendar as an .ics file and choose it below.",
+      "outlook": "Save your Outlook calendar as an .ics file and choose it below.",
       "file": "Select the .ics files from your old calendar app."
     },
     "contactsHelp": {
       "google": "In Google Contacts, export as vCard and choose the .vcf file below.",
       "apple": "In Contacts on your Mac, select contacts and choose File → Export → Export vCard. Choose the .vcf file below.",
-      "outlook": "Use Microsoft import if available, or choose a vCard (.vcf). Outlook CSV files won’t work here.",
+      "outlook": "Choose a vCard (.vcf). Outlook CSV files won’t work here.",
       "file": "Choose a vCard (.vcf) from your contacts app."
     },
     "taskHelp": "Choose an .ics file containing tasks (VTODO) or a Todoist CSV export. Google Tasks JSON files aren’t supported.",
@@ -469,6 +469,7 @@
     "confirmHint": "Enter the address this link was sent to. You'll choose your password next.",
     "unexpected": "Didn't start signing up for SilentSuite? Close this page. Nothing has been created.",
     "verification": "Email verification",
+    "editAddress": "Wrong address? Edit email",
     "sent": "We sent a link to <address>{email}</address>.",
     "sending": "Sending verification email...",
     "confirmed": "Email confirmed. Continue in the other tab. This tab is safe to close.",
@@ -827,6 +828,7 @@
     "limited": "Too many attempts. Try again later.",
     "unavailable": "Deletion is unavailable. Try again later or contact info@silentsuite.io.",
     "unknown": "We couldn’t confirm whether your request was accepted. Contact info@silentsuite.io before trying again.",
+    "bitcoin_retry": "A Bitcoin payment is on hold. Try again on or after {date}.",
     "bitcoin_24_days": "A Bitcoin payment has a 24-day hold. Contact info@silentsuite.io for help.",
     "bitcoin_48_days": "A Bitcoin payment has a 48-day hold. Contact info@silentsuite.io for help."
   },
@@ -975,7 +977,6 @@
     "publicHolidaysMainland": "Mainland France and Corsica excluding Alsace-Moselle",
     "publicHolidaysChoose": "Choose a region",
     "calendarViewButtons": "Show view buttons on Calendar",
-    "calendarViewButtonsDescription": "On phones, buttons replace the view menu. On computers, Week and Month stay unchanged.",
     "highlightHolidays": "Highlight holidays in Agenda on phones",
     "publicHolidaysRegionNeeded": "Choose a state or region to show holidays."
   },
@@ -1071,6 +1072,7 @@
     "timesInWithDevice": "Times in {zone}, this device: {device}"
   },
   "PrivateLinks": {
+    "unreadableChanges": "Couldn’t read unsynced link changes. Try reloading links. You can discard all unsynced link changes in Settings → Experimental.",
     "link": "Link",
     "links": "Links",
     "timeline": "Timeline",
@@ -1127,6 +1129,8 @@
     "untitled": "Untitled",
     "emptyNote": "Empty note",
     "preview": "Preview",
+    "previewMarkdown": "Preview Markdown",
+    "returnToEditor": "Return to editor",
     "titlePlaceholder": "Note title",
     "titleLabel": "Note title",
     "bodyPlaceholder": "Write in Markdown\u2026",
@@ -1142,6 +1146,11 @@
     "plainTextNotice": "Shown as plain text: this note is too complex to format.",
     "formatAnyway": "Format anyway",
     "formatAnywayHint": "This tab may stop responding while the note is formatted.",
+    "offlineShort": "Offline.",
+    "savedOfflineHere": "Saved offline.",
+    "offlineKeepOpen": "Offline. Keep this tab open.",
+    "offlineCreateHint": "Connect to create or move notes.",
+    "offlineMoveHint": "Connect to move notes.",
     "offlineMessage": "You are offline. Edits to an open note are saved encrypted on this device and sync when you reconnect, unless the note changed elsewhere or the editor shows Not saved. New notes and moves need a connection, so New note and the notebook picker are turned off.",
     "offlineWithCopy": "You are offline. New notes are saved on this device. Connect to move notes.",
     "offlineMessageTab": "You are offline. Edits to an open note are saved encrypted on this device and sync when you reconnect, unless the note changed elsewhere or the editor shows Not saved. Keep the tab open until then: they can be lost if you close it. New notes and moves need a connection, so New note and the notebook picker are turned off.",
@@ -1251,6 +1260,7 @@
     "createQueueRefused": "No note was created. The server could not be reached, and a new note needs a connection.",
     "createFailed": "No note was created because saving it to your account failed.",
     "createNotebookDeleted": "No note was created: this notebook is no longer available to this account. Choose another notebook for the new note.",
+    "widgetNotebookUnavailable": "No note was created. You can’t add notes to this notebook right now.",
     "createUnavailable": "No note was created. Your account or this notebook is not loaded on this page. Reloading the page loads them again.",
     "createQueued": "The note is not in your list yet. It is saved on this device and is added to your account when you reconnect, without a name.",
     "createNoSession": "No note was created. Your account is not unlocked on this page yet. If an Unlock now button is shown at the top, use it. Otherwise reload the page.",
@@ -1333,7 +1343,8 @@
           "blue": "Blue",
           "violet": "Violet",
           "pink": "Pink",
-          "graphite": "Graphite"
+          "graphite": "Graphite",
+          "phone": "Like my phone"
         },
         "saveError": "Could not save this setting. Check that browser storage is available and try again."
       }
@@ -1568,6 +1579,9 @@
     "diagnostics": "Diagnostics",
     "reminders": "Reminders",
     "disableReminders": "Turn off reminders",
+    "calendarAppMissing": "No calendar app found for reminders.",
+    "calendarRemindersUncertain": "Calendar reminders may not appear.",
+    "calendarNotificationsBlocked": "Turn on notifications for your calendar app.",
     "enableReminders": "Notify me in SilentSuite",
     "remindersBlocked": "Remove old {type} copies to be reminded",
     "remindersLimited": "Only the next 128 per type are scheduled",
@@ -2987,6 +3001,8 @@
     "eventsFailed": "An error occurred while importing events. Please try again.",
     "contactsFailed": "An error occurred while importing contacts. Please try again.",
     "tasksFailed": "An error occurred while importing tasks. Please try again.",
+    "eventsPlanLimit": "Imported {saved} of {total} events. The server refused a batch. Check your plan limits before retrying the remaining {unsaved}.",
+    "eventsRefused": "Imported {saved} of {total} events. The server refused a batch. Check that you can edit this calendar before retrying the remaining {unsaved}.",
     "eventsUncertain": "Imported {saved} of {total} events. The other {unsaved} weren't confirmed as saved and are listed below. If the connection dropped, some may already be saved, so check your calendars before importing them again.",
     "eventsNone": "None of the {total} events were saved. They're listed below so you can import them again.",
     "eventsPartial": "Imported {saved} of {total} events. The other {unsaved} weren't saved and are listed below so you can import them again.",
@@ -3804,6 +3820,7 @@
   "ConnectedEventErrors": {
     "single": "Choose a single event without reminders or labels.",
     "readOnly": "This event is read-only.",
+    "seriesTime": "Nothing was saved. To change the dates or times of this series, edit it in the original calendar.",
     "series": "Only the whole series can be deleted here.",
     "noFields": "No supported fields changed.",
     "storage": "Unlock encrypted storage to save this change.",

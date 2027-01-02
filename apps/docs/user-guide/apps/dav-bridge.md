@@ -324,7 +324,9 @@ To sign out on this computer and keep the local cache for a future sign-in, choo
 silentsuite-bridge --logout work@example.com
 ```
 
-This also tries to end the session on the server. If that fails, the running Bridge retries hourly and deletes the server key once the server answers, or after 7 days. Until then the key stays in the Bridge's credentials file.
+The Bridge also tries to end the session on the server. If it can't read the saved session, it can sign you out only on this computer. The server session may stay active.
+
+If you see **Server sign-out will retry**, keep the Bridge running and online. It retries hourly and deletes the server key once the server answers or after 7 days. Until then the key stays in the Bridge's credentials file.
 
 To fully remove one account's local bridge data, including its decrypted local cache:
 
@@ -334,6 +336,8 @@ silentsuite-bridge --remove-account work@example.com
 
 ::: warning
 The bridge local cache contains decrypted calendar, contact, and task data. Use `--remove-account` when retiring a shared or untrusted machine. If removal says server sign-out will retry, the server key stays on this computer until a running Bridge clears it.
+
+If the Bridge says cache cleanup is deferred, the local data may still be on disk. Leave the Bridge running until the active sync ends. Wait for cleanup to finish before handing the computer to someone else.
 :::
 
 ### 3. Keep The Bridge Running
@@ -357,18 +361,22 @@ The dashboard shows:
 - All configured accounts
 - Last sync time
 - Per-account CalDAV/CardDAV URLs with copy buttons
-- Add / Re-authenticate, Log out, and Remove account actions
+- Add / Re-authenticate, Log out locally, and Remove account actions
 - Recent sync log
 
 If a shared collection becomes read-only for you while the Bridge still has unsynced changes to it, the server refuses them and the dashboard lists them. Choose **Download** to keep a copy, then **Discard refused changes** to go back to the shared version.
 
-Use **Log out** to remove local bridge credentials while keeping that account's local cache for re-login. Use **Remove account** to delete local bridge credentials and that account's decrypted local bridge cache on this computer. Other configured accounts are not affected.
+Use **Log out locally** to keep the account's local cache for your next sign-in. Use **Remove account** to delete the cache too. Both actions affect only the account you choose.
 
 ## Sign-in Key
 
 The Bridge saves your sign-in in its data folder. By default, anyone who copies that folder, for example from a backup, can open your account.
 
-On the dashboard, turn on **Keep the sign-in key in this computer's credential store** in the **Experimental** card and restart the Bridge. It then encrypts the saved sign-in with a key kept in the macOS Keychain, Windows Credential Manager or, on Linux, GNOME Keyring or KWallet. A copy of the folder can't open your account without that key. Programs running under your own computer account may still be able to read it.
+On the dashboard, turn on **Keep the sign-in key in this computer's credential store** in the **Experimental** card. **Saved** means the Bridge recorded your choice. Restart the Bridge to apply it.
+
+After the restart, reopen the dashboard and check **Sign-in key**. Look for the warning **The sign-in key can't be used.** If it appears, unlock the credential store or check the key file, then restart the Bridge and check again. Until then, your saved sign-in may still be readable from the folder alone.
+
+When protection is active, the Bridge encrypts the saved sign-in with a key kept in the macOS Keychain, Windows Credential Manager or, on Linux, GNOME Keyring or KWallet. A copy of the folder can't open your account without that key. Programs running under your own computer account may still be able to read it.
 
 - It is off by default. Copies made before you turned it on stay readable.
 - If the credential store is locked, the account doesn't sync until you unlock it.

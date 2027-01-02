@@ -99,6 +99,8 @@ class AccountDashboardStateTest {
     @Test fun `work that only waits keeps the last result on the web home`() {
         val failed = SyncStatusStore.Status(lastSuccessAt = 1, lastFailureAt = 2,
             lastFailureCategory = SyncStatusStore.FailureCategory.NETWORK)
+        val stopped = failed.copy(lastFailureCategory = SyncStatusStore.FailureCategory.INTERRUPTED)
+        assertEquals(AccountDashboardState.INTERRUPTED, reduceWebHomeState(input(status = stopped, pending = true)).state)
         val request = failed.copy(activeRequestId = "request", requestedAt = 3)
         for (waiting in listOf(input(status = failed, pending = true), input(status = request),
             input(status = request, pending = true)))

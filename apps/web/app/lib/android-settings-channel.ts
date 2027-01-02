@@ -225,6 +225,7 @@ export const androidSettingsReadResults = {
     more: z.boolean(),
   }).strict(),
   readPresentation: z.object({
+    phonePalette: z.string().length(66).regex(/^[0-9a-f]+$/).optional(),
     guideOffer: z.literal(true).optional(),
     guidePending: z.literal(true).optional(),
     destination: z.literal(true).optional(),
@@ -285,6 +286,7 @@ export const androidSettingsReadResults = {
     backgroundRefresh: z.boolean().optional(),
     newSync: z.enum(['off', 'on', 'paused']),
     calendarWidgetsAvailable: z.boolean(),
+    calendarReminderWarning: z.enum(['missing', 'blocked', 'uncertain']).optional(),
     repairs: z.object({
       unreadable: z.boolean(),
       masterPaused: z.boolean(),

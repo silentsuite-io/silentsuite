@@ -210,7 +210,6 @@ class ContactsSyncAdapterService : SyncAdapterService() {
             }
             val providerOutcome = ContactsSyncManager(context, account, settings, extras, authority, provider, syncResult, addressBook, principal).use { it.performSync() }
 
-            Logger.log.info("Contacts sync complete")
             return when (providerOutcome) {
                 SyncManager.ProviderOutcome.FAILURE -> Completion.FAILURE
                 SyncManager.ProviderOutcome.CANCELLED -> Completion.SKIPPED

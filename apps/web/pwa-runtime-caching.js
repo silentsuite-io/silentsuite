@@ -86,7 +86,15 @@ const otherPagesNetworkOnly = {
   urlPattern: ({ request, sameOrigin }) => sameOrigin && request.mode === 'navigate',
   handler: 'NetworkOnly',
   method: 'GET',
-  options: {},
+  options: {
+    // Reuse the language setting's refresh after the browser stores the cookie.
+    // Workbox can finish a failed navigation without a response.
+    plugins: [{
+      handlerDidRespond: async ({ response }) => {
+        if (response?.headers.get('X-SilentSuite-Refresh-Shell') === '1') self.registration.active?.postMessage({ type: 'REFRESH_APP_SHELL' })
+      },
+    }],
+  },
 }
 
 const GOOGLE_API_URL = /^https:\/\/(?:www|people)\.googleapis\.com\//

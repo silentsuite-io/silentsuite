@@ -3,7 +3,9 @@ import { readdirSync, readFileSync } from 'node:fs'
 import Module, { createRequire } from 'node:module'
 import path from 'node:path'
 import { runInNewContext } from 'node:vm'
-import { describe, expect, it } from 'vitest'
+import { NextRequest } from 'next/server'
+import { describe, expect, it, onTestFinished } from 'vitest'
+import { middleware } from './middleware'
 
 const require = createRequire(path.join(__dirname, 'next.config.js'))
 // Loaded by Node itself: the pinned next-pwa's own default runtime caching rules.
@@ -11,7 +13,7 @@ const nextPwaDefaults = (require('@ducanh2912/next-pwa') as { runtimeCaching: un
 type Rule = { urlPattern: RegExp | ((ctx: { url: URL; sameOrigin: boolean; request: Request }) => boolean) | string; handler: string; method?: string; options?: { cacheName?: string } }
 
 /** The options next.config.js hands to next-pwa, captured without building. */
-function pwaOptions(): { extendDefaultRuntimeCaching?: boolean; workboxOptions?: { importScripts?: string[]; runtimeCaching?: Rule[]; skipWaiting?: boolean; clientsClaim?: boolean; exclude?: RegExp[] } } {
+function pwaOptions(): { register?: boolean; extendDefaultRuntimeCaching?: boolean; workboxOptions?: { importScripts?: string[]; runtimeCaching?: Rule[]; skipWaiting?: boolean; clientsClaim?: boolean; exclude?: RegExp[] } } {
   const loader = Module as unknown as { _load: (request: string, ...rest: unknown[]) => unknown }
   const original = loader._load
   let captured: unknown
@@ -346,6 +348,30 @@ describe('pages of the signed-in app open offline from "app-shell"', () => {
   // The route right after "app-shell": every other page load of this site.
   const others = routeFor('https://app.silentsuite.io/login', 'navigate')!
 
+  it.each(['/signup', '/login'])('refreshes kept pages only when %s adopts a language from a link', async path => {
+    const messages: unknown[] = []
+    const active = { postMessage: (message: unknown) => messages.push(message) }
+    Object.assign(workerSelf, { registration: { active } })
+    onTestFinished(() => { Reflect.deleteProperty(workerSelf, 'registration') })
+    type Plugin = { handlerDidRespond?: (input: { response?: Response }) => Promise<void> }
+    const route = routeFor('https://app.silentsuite.io' + path + '?lang=de', 'navigate')!
+    const plugins = written[ours.indexOf(route)]!.handler.options?.plugins as Plugin[] | undefined
+    async function visit(query: string, cookie = '') {
+      const request = new NextRequest('https://app.silentsuite.io' + path + query, {
+        headers: { accept: 'text/html', 'sec-fetch-dest': 'empty', cookie },
+      })
+      const response = middleware(request)
+      for (const plugin of plugins ?? []) await plugin.handlerDidRespond?.({ response })
+    }
+    for (const plugin of plugins ?? []) await plugin.handlerDidRespond?.({})
+    await visit('?lang=de', 'silentsuite-locale=it')
+    await visit('?lang=fr')
+    await visit('')
+    expect(messages).toEqual([])
+    await visit('?lang=de')
+    expect(messages).toEqual([{ type: 'REFRESH_APP_SHELL' }])
+  })
+
   it('is network first with a 3-second timeout, one entry per page and no age limit', () => {
     expect(shell).toMatchObject({ handler: 'NetworkFirst', method: 'GET' })
     expect(shell.options.networkTimeoutSeconds).toBe(3)
@@ -560,4 +586,8 @@ describe('pages of the signed-in app open offline from "app-shell"', () => {
     // Admin, signup and login sit outside the cached app pages.
     expect(readFileSync(path.join(__dirname, 'middleware.ts'), 'utf8')).toContain("matcher: ['/admin', '/admin/:path*', '/signup', '/login']")
   })
+})
+
+it('leaves registration to the guarded client call instead of also auto-registering', () => {
+  expect(pwaOptions().register).toBe(false)
 })

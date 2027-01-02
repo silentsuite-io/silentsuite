@@ -101,6 +101,21 @@ describe('OnboardingChecklist', () => {
     expect(screen.getByText('1/3')).toBeVisible()
   })
 
+  it('carries forward older checklist progress only for its owner', () => {
+    localStorage.setItem('silentsuite-onboarding-imports', JSON.stringify({ owner: 'sample-a', completed: ['import-calendar'] }))
+    state.accountFingerprint = 'sample-b'
+    const view = render(<OnboardingChecklist />)
+    expect(screen.getByText('0/3')).toBeVisible()
+    act(() => recordImport(1, 'tasks', 1))
+    state.accountFingerprint = 'sample-a'
+    state.epoch++
+    view.rerender(<OnboardingChecklist />)
+    expect(screen.getByText('Import your calendar')).toHaveClass('line-through')
+    act(() => recordImport(2, 'contacts', 1))
+    expect(screen.getByText('2/3')).toBeVisible()
+    expect(screen.getByText('Import your tasks')).not.toHaveClass('line-through')
+  })
+
   it('isolates imports on logout and rejects callbacks from a previous account', () => {
     recordImport(1, 'contacts', 1)
     const view = render(<OnboardingChecklist />)
@@ -116,6 +131,12 @@ describe('OnboardingChecklist', () => {
     act(() => recordImport(2, 'tasks', 1))
     expect(screen.getByText('1/3')).toBeVisible()
     expect(screen.getByText('Import your tasks')).toHaveClass('line-through')
+    state.epoch++
+    state.accountFingerprint = 'sample-a'
+    view.rerender(<OnboardingChecklist />)
+    expect(screen.getByText('1/3')).toBeVisible()
+    expect(screen.getByText('Import your tasks')).not.toHaveClass('line-through')
+    expect(screen.getByText('Import your contacts')).toHaveClass('line-through')
   })
 
   it('stays hidden while the account is read-only, without dismissing it', () => {

@@ -4,6 +4,8 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { ReferralSettings } from '../referral-settings'
 import { writeReferralExperiment } from '@/app/lib/hosted-referrals'
 
+vi.mock('../../affiliate/availability', () => ({ useAffiliateAvailability: () => ({ open: false, checking: false, invitations: true }) }))
+
 const state = vi.hoisted(() => ({ user: { id: 'alice' }, epoch: 1, isAuthenticated: true, refreshSession: (() => Promise.resolve(true)) as () => Promise<boolean> }))
 vi.mock('@/app/stores/use-auth-store', () => ({ useAuthStore: { getState: () => state } }))
 vi.mock('@/app/lib/account-epoch', () => ({ getAccountEpoch: () => state.epoch }))

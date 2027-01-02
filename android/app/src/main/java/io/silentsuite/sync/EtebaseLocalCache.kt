@@ -7,6 +7,7 @@ import com.etebase.client.exceptions.EtebaseException
 import com.etebase.client.exceptions.UrlParseException
 import io.silentsuite.sync.log.Logger
 import io.silentsuite.sync.syncadapter.SyncNotification
+import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.utils.EventEmailInvitation
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -159,7 +160,14 @@ class EtebaseLocalCache private constructor(context: Context, username: String) 
         type: String,
         onUndecodable: (uid: String, error: EtebaseException) -> Unit,
     ): List<CachedCollection> =
-        decodeEach(collections(colMgr, type = type), { it.uid }, { CachedCollection(it, it.meta, it.collectionType) }, onUndecodable)
+        decodeEach(
+            collections(colMgr),
+            uidOf = { it.uid },
+            decode = { CachedCollection(it, it.meta, type) },
+            onUndecodable = onUndecodable,
+            // Legacy shares may need to decode metadata just to determine the type.
+            include = { it.collectionType == type },
+        )
 
     fun collectionGet(colMgr: CollectionManager, colUid: String): CachedCollection {
         return fsCache.collectionGet(colMgr, colUid).let {
@@ -263,6 +271,7 @@ class EtebaseLocalCache private constructor(context: Context, username: String) 
     }
 
     fun itemGet(itemMgr: ItemManager, colUid: String, itemUid: String): CachedItem? {
+        if (!isUid(itemUid)) return null
         // Need the try because the inner call doesn't return null on missing, but an error
         val ret = try {
             fsCache.itemGet(itemMgr, colUid, itemUid)
@@ -279,6 +288,7 @@ class EtebaseLocalCache private constructor(context: Context, username: String) 
     }
 
     fun itemUnset(itemMgr: ItemManager, colUid: String, itemUid: String) {
+        if (!isUid(itemUid)) return
         fsCache.itemUnset(itemMgr, colUid, itemUid)
     }
 
@@ -412,7 +422,15 @@ class EtebaseLocalCache private constructor(context: Context, username: String) 
             val renewed = SessionRenewal.client(context, settings, observed)
             val http = alerts?.let {
                 val origin = url?.toHttpUrlOrNull()?.let(EtebaseClientCertificates::origin)
-                renewed.newBuilder().addInterceptor(it.interceptor(origin)).build()
+                val builder = renewed.newBuilder().addInterceptor(it.interceptor(origin))
+                val retry = SystemSyncPolicy.serverRetry()
+                if (retry != null && origin != null) builder.interceptors().add(0, okhttp3.Interceptor { chain ->
+                    chain.proceed(chain.request()).also { response ->
+                        if (response.code in 502..504 && EtebaseClientCertificates.origin(response.request.url) == origin)
+                            retry.observe(response.code, response.header("Retry-After"), System.currentTimeMillis() / 1000)
+                    }
+                })
+                builder.build()
             } ?: renewed
             val client = EtebaseClientCertificates.client(context, http, url)
             // On first login AccountManager.setUserData hasn't always landed by the time
@@ -462,9 +480,10 @@ internal inline fun <T, R : Any> decodeEach(
     uidOf: (T) -> String,
     decode: (T) -> R,
     onUndecodable: (uid: String, error: EtebaseException) -> Unit,
+    include: (T) -> Boolean = { true },
 ): List<R> = entries.mapNotNull { entry ->
     try {
-        decode(entry)
+        if (include(entry)) decode(entry) else null
     } catch (e: EtebaseException) {
         onUndecodable(uidOf(entry), e)
         null

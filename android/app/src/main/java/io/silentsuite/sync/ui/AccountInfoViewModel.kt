@@ -43,6 +43,7 @@ import io.silentsuite.sync.resource.LocalAddressBook
 import io.silentsuite.sync.resource.LocalCalendar
 import io.silentsuite.sync.syncadapter.SyncSchedule
 import io.silentsuite.sync.syncadapter.SyncStatusStore
+import io.silentsuite.sync.syncadapter.SyncStops
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.ui.account.*
 import io.silentsuite.sync.utils.TaskProviderHandling
@@ -147,6 +148,7 @@ class AccountInfoViewModel : ViewModel(), AccountUpdateService.RefreshingStatusL
             SYNC_OBSERVER_TYPE_ACTIVE or ContentResolver.SYNC_OBSERVER_TYPE_PENDING or SYNC_OBSERVER_TYPE_SETTINGS, this)
         // The in-app Notes job has no ContentResolver footprint; observe it directly.
         NotesSyncCoordinator.addListener(this)
+        SyncStops.listeners.add(::loadAccount)
 
         // Bind through the application context, the owner unbindService uses in onCleared. The
         // binding lives as long as this model, across recreation. Binding through the Activity
@@ -227,6 +229,7 @@ class AccountInfoViewModel : ViewModel(), AccountUpdateService.RefreshingStatusL
             ContentResolver.removeStatusChangeListener(syncStatusListener)
             syncStatusListener = null
         }
+        SyncStops.listeners.remove(::loadAccount)
         NotesSyncCoordinator.removeListener(this)
     }
 

@@ -29,6 +29,7 @@ import io.silentsuite.sync.log.Logger
 import io.silentsuite.sync.model.CollectionInfo
 import io.silentsuite.sync.notes.NotesSyncCoordinator
 import io.silentsuite.sync.ui.DebugInfoActivity
+import io.silentsuite.sync.ui.settings.AppPreferences
 import io.silentsuite.sync.ui.AppRoutes
 import io.silentsuite.sync.utils.NotificationUtils
 import io.silentsuite.sync.wake.EXTRA_CALENDAR_WAKE
@@ -100,7 +101,8 @@ abstract class SyncAdapterService : Service() {
         return syncAdapter().syncAdapterBinder
     }
 
-    abstract class SyncAdapter(context: Context) : AbstractThreadedSyncAdapter(context, false) {
+    // Android can destroy the service while a cancelled worker is still closing its certificate binding.
+    abstract class SyncAdapter(context: Context) : AbstractThreadedSyncAdapter(context.applicationContext, false) {
         private val syncErrorTitle: Int = R.string.sync_error_generic
         private val notificationManager = SyncNotification(context, "refresh-collections", Constants.NOTIFICATION_REFRESH_COLLECTIONS)
 
@@ -118,6 +120,18 @@ abstract class SyncAdapterService : Service() {
         }
 
         override fun onPerformSync(account: Account, extras: Bundle, authority: String, provider: ContentProviderClient, syncResult: SyncResult) {
+            // Use fixed categories only. Authorities and extras can come from other apps.
+            val service = outcomeService?.name ?: "CONTACT_CHILD"
+            val trigger = when {
+                hasContactsLifecycleTarget(extras) -> bookTrigger(extras.getInt(EXTRA_BOOK_POSITION))
+                extras.containsKey(EXTRA_CALENDAR_WAKE) -> "wake"
+                extras.getBoolean(SystemSyncPolicy.EXTRA_USER_REQUEST) -> "user"
+                extras.getBoolean(EXTRA_FORCE_COLLECTION_REFRESH) -> "refresh"
+                extras.containsKey(EXTRA_SYNC_REQUEST_ID) -> "app"
+                extras.getBoolean(ContentResolver.SYNC_EXTRAS_MANUAL) -> "manual"
+                extras.getBoolean(ContentResolver.SYNC_EXTRAS_UPLOAD) -> "upload"
+                else -> "system"
+            }
             val policy = SystemSyncPolicy(context)
             if (!policy.begin(account, authority, extras)) {
                 val skippedChild = contactsChildTarget(extras)?.takeIf {
@@ -125,18 +139,26 @@ abstract class SyncAdapterService : Service() {
                 }
                 if (skippedChild != null)
                     persistStatus(syncResult) { finishWithoutOutcome(account, extras) }
+                Logger.log.info("Sync declined $service $trigger")
                 return
             }
             try {
-                performAdmittedSync(account, extras, authority, provider, syncResult)
+                logSyncRun(service, trigger, android.os.SystemClock::elapsedRealtime, { Logger.log.info(it) }) {
+                    performAdmittedSync(account, extras, authority, provider, syncResult)
+                }
             } finally {
                 SystemSyncPolicy.end()
             }
         }
 
         private fun performAdmittedSync(account: Account, extras: Bundle, authority: String,
-            provider: ContentProviderClient, syncResult: SyncResult) {
-            Logger.log.log(Level.INFO, "$authority sync has been initiated.", extras.keySet().toTypedArray())
+            provider: ContentProviderClient, syncResult: SyncResult): SyncExit {
+            if (outcomeService != null) runCatching {
+                if (AppPreferences(context).logToFile) {
+                    val period = ContentResolver.getPeriodicSyncs(account, authority).firstOrNull()?.period
+                    Logger.log.info("Sync registered period seconds ${period ?: "unknown"}")
+                }
+            }
             // Capture once for any notification route emitted by this sync; never look up a
             // possibly replaced account row while handling the notification later.
             val accountCreationId = AccountManager.get(context)
@@ -160,7 +182,7 @@ abstract class SyncAdapterService : Service() {
             if (service != null && ((scheduledIdentityPresent && scheduledIdentity != currentIdentity) ||
                     (requestId != null && !scheduledIdentityPresent))) {
                 Logger.log.info("Skipping sync for a replaced account generation")
-                return
+                return SyncExit.SKIPPED
             }
             val admittedIdentity = scheduledIdentity ?: currentIdentity
             val admission = service?.let { outcomeService -> attemptId?.let { id ->
@@ -186,21 +208,25 @@ abstract class SyncAdapterService : Service() {
                     persistStatus(syncResult) { finishWithoutOutcome(account, extras) }
                 else if (admission == SyncStatusStore.MutationResult.STORAGE_FAILURE)
                     signalPersistenceRetry(syncResult)
-                return
+                return SyncExit.SKIPPED
             }
 
             val before = snapshot(syncResult)
             // Every Etebase client this attempt builds on this thread records client certificate alerts here.
             val certificateAlerts = ClientCertificateAlerts()
             var succeeded = false
-            try {
+            val exit = try {
                 val completion = exclusiveRuns.run(account to authority) {
                     SystemSyncPolicy.checkRun()
                     ClientCertificateAlerts.track(certificateAlerts) {
                         onPerformSyncDo(account, extras, authority, provider, syncResult)
                     }
                 }
+                // Preserve earlier failures and leave dispatched children in charge of their result.
+                val interrupted = Thread.interrupted() || SystemSyncPolicy.wasInterrupted()
                 SystemSyncPolicy.checkRun()
+                if (interrupted && completion != Completion.FAILURE && completion != Completion.DISPATCHED)
+                    throw InterruptedException()
                 succeeded = completion == Completion.SUCCESS && !syncResult.hasError()
                 when (completion) {
                     Completion.SUCCESS -> recordCompletedOutcome(account, extras, before, syncResult)
@@ -208,60 +234,90 @@ abstract class SyncAdapterService : Service() {
                     Completion.SKIPPED -> persistStatus(syncResult) { finishWithoutOutcome(account, extras) }
                     Completion.DISPATCHED -> Unit
                 }
+                when {
+                    syncResult.hasError() -> SyncExit.FAILURE
+                    syncResult.fullSyncRequested -> SyncExit.RETRY
+                    completion == Completion.DISPATCHED -> SyncExit.DISPATCHED
+                    completion == Completion.SKIPPED -> SyncExit.SKIPPED
+                    completion == Completion.FAILURE -> SyncExit.FAILURE
+                    else -> SyncExit.SUCCESS
+                }
             } catch (e: SecurityException) {
                 if (!SystemSyncPolicy.runWanted()) {
                     persistStatus(syncResult) { finishWithoutOutcome(account, extras) }
-                    return
+                    return SyncExit.STOPPED
                 }
                 // Shouldn't be needed - not sure why it doesn't fail
                 onSecurityException(account, extras, authority, syncResult)
                 persistStatus(syncResult) { recordFailure(account, extras, SyncStatusStore.FailureCategory.PERMISSION) }
+                SyncExit.PERMISSION
             } catch (e: CollectionRefreshIncompleteException) {
                 if (!SystemSyncPolicy.runWanted()) {
                     persistStatus(syncResult) { finishWithoutOutcome(account, extras) }
-                    return
+                    return SyncExit.STOPPED
                 }
                 // RefreshCollections did not finish: do not reconcile providers, dispatch contact
                 // children or record success. Use the existing soft retry/backoff, not a new job.
                 // The shared discovery key keeps a forced full listing owed without the extras.
                 syncResult.stats.numIoExceptions++
-                syncResult.delayUntil = maxOf(syncResult.delayUntil, Constants.DEFAULT_RETRY_DELAY)
+                syncResult.deferRetry()
                 persistStatus(syncResult) { finishWithoutOutcome(account, extras) }
+                SyncExit.INCOMPLETE
             } catch (e: StaleSyncRunException) {
+                Thread.interrupted()
+                syncResult.fullSyncRequested = false
                 Logger.log.info("Sync stopped: its account or integration is no longer current")
                 persistStatus(syncResult) { finishWithoutOutcome(account, extras) }
+                SyncExit.STOPPED
             } catch (e: SyncRunBusyException) {
                 // Nothing was read or written. A soft error makes Android repeat this request later.
                 Logger.log.info("Sync postponed: an earlier sync of the same data is still running")
-                if (SystemSyncPolicy.runWanted()) signalPersistenceRetry(syncResult)
+                if (SystemSyncPolicy.runWanted()) syncResult.stats.numIoExceptions++
                 persistStatus(syncResult) { finishWithoutOutcome(account, extras) }
+                SyncExit.BUSY
             } catch (e: InterruptedException) {
-                // Android stopped this sync (network lost, time used up) and schedules the next one itself:
-                // not a failure to report. The status store can't write while the interrupt is still set.
+                // Clear the flag before committing status. An intentional pause or an old
+                // account must never enqueue work for a replacement.
                 Thread.interrupted()
-                Logger.log.info("Sync stopped by Android before it finished")
-                if (SystemSyncPolicy.runWanted()) syncResult.fullSyncRequested = true
-                persistStatus(syncResult) { finishWithoutOutcome(account, extras) }
+                if (!SystemSyncPolicy.runWanted()) {
+                    syncResult.fullSyncRequested = false
+                    persistStatus(syncResult) { finishWithoutOutcome(account, extras) }
+                    return SyncExit.STOPPED
+                }
+                syncResult.fullSyncRequested = !extras.getBoolean(SystemSyncPolicy.EXTRA_INTERRUPTION_RETRY)
+                val result = recordFailure(account, extras, SyncStatusStore.FailureCategory.INTERRUPTED)
+                if (result == SyncStatusStore.MutationResult.STORAGE_FAILURE) signalPersistenceRetry(syncResult)
+                if (result != SyncStatusStore.MutationResult.REJECTED) {
+                    SyncStops.listeners.forEach { it() }
+                    try {
+                        if (SystemSyncPolicy(context).retryInterrupted(extras))
+                            syncResult.fullSyncRequested = false
+                    } catch (e: RuntimeException) {
+                        Logger.log.warning("Could not request interrupted sync retry: ${e.javaClass.simpleName}")
+                    }
+                }
+                return SyncExit.STOPPED
             } catch (e: TemporaryServerErrorException) {
                 if (!SystemSyncPolicy.runWanted()) {
                     persistStatus(syncResult) { finishWithoutOutcome(account, extras) }
-                    return
+                    return SyncExit.STOPPED
                 }
-                syncResult.stats.numIoExceptions++
-                syncResult.delayUntil = Constants.DEFAULT_RETRY_DELAY
+                syncResult.temporaryFailure(e)
                 persistStatus(syncResult) { recordFailure(account, extras, SyncStatusStore.FailureCategory.NETWORK) }
+                SyncExit.SERVER
             } catch (e: ConnectionException) {
                 if (!SystemSyncPolicy.runWanted()) {
                     persistStatus(syncResult) { finishWithoutOutcome(account, extras) }
-                    return
+                    return SyncExit.STOPPED
                 }
+                // Android backs off repeated connection failures and can retry on reconnect.
                 syncResult.stats.numIoExceptions++
-                syncResult.delayUntil = Constants.DEFAULT_RETRY_DELAY
                 persistStatus(syncResult) { recordFailure(account, extras, SyncStatusStore.FailureCategory.NETWORK) }
+                SyncExit.CONNECTION
             } catch (e: Exception) {
                 if (!SystemSyncPolicy.runWanted()) {
                     persistStatus(syncResult) { finishWithoutOutcome(account, extras) }
-                    return
+                    return SyncExit.STOPPED
                 }
                 if (e is ContactsStorageException || e is CalendarStorageException || e is SQLiteException) {
                     Logger.log.log(Level.SEVERE, "Couldn't prepare local journals", e)
@@ -286,10 +342,11 @@ abstract class SyncAdapterService : Service() {
                     notificationManager.notify(title, context.getString(syncPhase))
                 }
                 persistStatus(syncResult) { recordFailure(account, extras, failureCategory(e)) }
+                SyncExit.FAILURE
             } catch (e: OutOfMemoryError) {
                 if (!SystemSyncPolicy.runWanted()) {
                     persistStatus(syncResult) { finishWithoutOutcome(account, extras) }
-                    return
+                    return SyncExit.STOPPED
                 }
                 val syncPhase = R.string.sync_phase_journals
                 val title = context.getString(syncErrorTitle, account.name)
@@ -297,6 +354,7 @@ abstract class SyncAdapterService : Service() {
                 notificationManager.setAccount(account, accountCreationId)
                 notificationManager.notify(title, context.getString(syncPhase))
                 persistStatus(syncResult) { recordFailure(account, extras, SyncStatusStore.FailureCategory.UNKNOWN) }
+                SyncExit.FAILURE
             }
 
             if (SystemSyncPolicy.runWanted()) {
@@ -315,6 +373,7 @@ abstract class SyncAdapterService : Service() {
                 !extras.containsKey(EXTRA_CALENDAR_WAKE)) {
                 NotesSyncCoordinator.piggybackAfterAdapterSync(context, account, accountCreationId)
             }
+            return exit
         }
 
         protected open fun recordSuccess(account: Account, extras: Bundle): SyncStatusStore.MutationResult {
@@ -365,8 +424,8 @@ abstract class SyncAdapterService : Service() {
         }
 
         protected fun signalPersistenceRetry(result: SyncResult) {
-                result.stats.numIoExceptions++
-                result.delayUntil = maxOf(result.delayUntil, Constants.DEFAULT_RETRY_DELAY)
+            result.stats.numIoExceptions++
+            result.deferRetry()
         }
 
         private fun failureCategory(error: Exception) = when (error) {

@@ -57,6 +57,7 @@ describe('PendingSyncBanner', () => {
     const { container } = renderWithIntl(<PendingSyncBanner />)
 
     const mainBanner = container.firstElementChild?.firstElementChild
+    expect(mainBanner).not.toHaveAttribute('data-pending-count-only')
     expect(mainBanner).toHaveClass('text-amber-800', 'dark:text-amber-200')
     expect(screen.getByRole('button', { name: /retry/i })).toHaveClass(
       'text-amber-800',

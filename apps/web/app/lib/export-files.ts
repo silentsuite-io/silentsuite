@@ -1,5 +1,5 @@
-import { decodeTimeZone, generateLastingVTimezone, resolveTimeZone, serializeCalendarEvent, serializeTask, toVCard, zoneOffsetMs, type CalendarEvent, type Task, type Contact } from '@silentsuite/core'
-import { splitCalendarItem, generateRetainedComponent, foldRetainedLine, parseProperty, topLevelProperty } from '@silentsuite/core/utils/ical-parser'
+import { decodeTimeZone, generateLastingVTimezone, resolveTimeZone, serializeCalendarEvent, serializeTask, toVCard, type CalendarEvent, type Task, type Contact } from '@silentsuite/core'
+import { isFullerDefinition, splitCalendarItem, generateRetainedComponent, foldRetainedLine, parseProperty, topLevelProperty } from '@silentsuite/core/utils/ical-parser'
 import { getSafeErrorDetails } from '@/app/lib/privacy-safe-errors'
 
 /** Pure file builders shared by Settings > Export and the offline restore tool (restore-tool/). */
@@ -50,19 +50,6 @@ function serializeAll<T>(items: T[], serialize: (item: T) => string): { vcompone
     }
   }
   return { vcomponents, skipped }
-}
-
-/**
- * Whether `text` should replace `existing` as the definition of the recognised `zone`: it has summer
- * and standard time and `existing` does not, which puts events of half the year an hour off for
- * readers that trust the file over the name. Not for a zone without summer time today, such as
- * Europe/Moscow: there the definition with summer time is the outdated one.
- */
-function isFullerDefinition(text: string, existing: string, zone: string): boolean {
-  const hasBoth = (definition: string) => /^BEGIN:STANDARD$/im.test(definition) && /^BEGIN:DAYLIGHT$/im.test(definition)
-  if (!hasBoth(text) || hasBoth(existing)) return false
-  const year = new Date().getUTCFullYear()
-  return zoneOffsetMs(zone, Date.UTC(year, 0, 1)) !== zoneOffsetMs(zone, Date.UTC(year, 6, 1))
 }
 
 /** Each item with its changed dates, after one definition per time zone for the whole file. */

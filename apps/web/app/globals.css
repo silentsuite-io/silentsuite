@@ -152,6 +152,20 @@
   --accent-950: 30 39 50;
 }
 
+:root[data-accent="phone"] {
+  --accent-50: var(--phone-accent-50);
+  --accent-100: var(--phone-accent-100);
+  --accent-200: var(--phone-accent-200);
+  --accent-300: var(--phone-accent-300);
+  --accent-400: var(--phone-accent-400);
+  --accent-500: var(--phone-accent-500);
+  --accent-600: var(--phone-accent-600);
+  --accent-700: var(--phone-accent-700);
+  --accent-800: var(--phone-accent-800);
+  --accent-900: var(--phone-accent-900);
+  --accent-950: var(--phone-accent-950);
+}
+
 /* A chosen preset moves the brand fill with its scale (same shades as the original). */
 :root[data-accent] {
   --primary: var(--accent-500);
@@ -333,6 +347,11 @@
   border-bottom: 1px solid rgb(var(--border) / max(0.4, var(--line-alpha-floor)));
   background: rgb(var(--background));
   padding: 2px 0;
+}
+
+/* The outer header already draws the full-width divider below its padding. */
+.sx-silentsuite-calendar .sx__week-header-border {
+  display: none;
 }
 
 .sx-silentsuite-calendar .sx__week-grid__date {
@@ -1550,4 +1569,27 @@ div:has(> [data-opening-agenda]) > header .workspace-status { visibility: hidden
   .holiday-country-option:focus [data-country-flag] {
     transform: none !important;
   }
+}
+
+/* A 4px fill is 4, 5, 6 or 8 device pixels at common zoom levels. Keep
+   the hue and limit lightness against the sidebar and selected-day tint. */
+.calendar-dot {
+  background-color: color-mix(in srgb, currentColor 45%, black);
+  background-color: oklch(from currentColor min(l, 0.54) c h / 1);
+}
+
+.dark .calendar-dot {
+  background-color: color-mix(in srgb, currentColor 45%, white);
+  background-color: oklch(from currentColor max(l, 0.72) c h / 1);
+}
+
+.calendar-dot-today {
+  background-color: color-mix(in srgb, currentColor 18%, white);
+}
+
+/* The note's save line explains offline editing. Keep its full live description available
+   to assistive technology. Only collapse a plain queue count, never warnings or actions. */
+main:has([data-note-offline][aria-expanded="false"]) [data-note-offline-details],
+div:has(> main [data-note-offline]) > div:has(> [data-pending-count-only]:only-child) {
+  @apply sr-only;
 }

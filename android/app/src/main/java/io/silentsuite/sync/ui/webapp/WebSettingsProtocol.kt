@@ -2,6 +2,8 @@
 
 package io.silentsuite.sync.ui.webapp
 
+import android.content.Context
+import android.os.Build
 import android.util.JsonReader
 import android.util.JsonToken
 import io.silentsuite.sync.ui.settings.ProxySettingsValidation
@@ -11,6 +13,21 @@ import java.io.StringReader
 /** Version 1 of apps/web/app/lib/android-settings-channel.ts. */
 internal object WebSettingsProtocol {
     const val BRIDGE = "silentSuiteAndroidSettings"
+    // Eleven opaque RGB triplets, light to dark. Shared by the first document and readPresentation.
+    fun phonePalette(context: Context): String? {
+        if (Build.VERSION.SDK_INT < 31) return null
+        return runCatching {
+            intArrayOf(
+                android.R.color.system_accent1_10, android.R.color.system_accent1_50,
+                android.R.color.system_accent1_100, android.R.color.system_accent1_200,
+                android.R.color.system_accent1_300, android.R.color.system_accent1_400,
+                android.R.color.system_accent1_500, android.R.color.system_accent1_600,
+                android.R.color.system_accent1_700, android.R.color.system_accent1_800,
+                android.R.color.system_accent1_900
+            ).joinToString("") { (context.getColor(it) and 0xffffff).toString(16).padStart(6, '0') }
+        }.getOrNull()
+    }
+
     private const val VERSION = 1
     private const val REQUEST_BYTES = 4096
     private const val REPORT_BYTES = 32 * 1024

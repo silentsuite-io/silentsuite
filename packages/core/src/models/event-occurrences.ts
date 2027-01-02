@@ -60,7 +60,7 @@ function readOverride(event: CalendarEvent, block: string[]): { instance: Date; 
           ? changed.endDate
           : changed.allDay && !event.allDay
             ? new Date(changed.startDate.getFullYear(), changed.startDate.getMonth(), changed.startDate.getDate() + 1)
-            : occurrenceEnd(event, changed.startDate),
+            : occurrenceEnd(event, changed.startDate, !changed.allDay),
       },
     }
   } catch {

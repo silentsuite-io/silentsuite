@@ -1,5 +1,6 @@
 'use client'
 
+import { ToolbarSearch, useToolbarSearch } from '@/app/components/ToolbarSearch'
 import { usePaneResize } from '@/app/components/pane-resizer'
 import { CreateButton } from '@/app/components/CreateButton'
 import { PrivateLinks } from '@/app/components/PrivateLinks'
@@ -8,7 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 import { useLocale, useTranslations } from 'next-intl'
 import {
-  Search, ArrowLeft, Phone, Mail, MapPin, Building2, Cake,
+  ArrowLeft, Phone, Mail, MapPin, Building2, Cake,
   StickyNote, User, WifiOff, Trash2, X, Pencil, Camera, BookUser, List, Tag, Star, Map as MapIcon,
 } from 'lucide-react'
 import { NoteContactLinkRow, UnavailableNoteContactLinkRow } from '@/app/components/NoteContactLinkRow'
@@ -194,40 +195,6 @@ function useFavoriteLabel() {
   return useCallback(
     (contact: Contact) => (contact.favorite ? t('removeFavorite', { name: contact.displayName }) : t('addFavorite', { name: contact.displayName })),
     [t],
-  )
-}
-
-// ── SearchBar ──
-
-function SearchBar() {
-  const t = useTranslations('ContactsWorkspace')
-  const searchQuery = useContactStore((s) => s.searchQuery)
-  const setSearchQuery = useContactStore((s) => s.setSearchQuery)
-  const [localQuery, setLocalQuery] = useState(searchQuery)
-  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-
-  const handleChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    const value = e.target.value
-    setLocalQuery(value)
-    if (debounceRef.current) clearTimeout(debounceRef.current)
-    debounceRef.current = setTimeout(() => setSearchQuery(value), 300)
-  }, [setSearchQuery])
-
-  // Clean up timeout on unmount
-  useEffect(() => () => { if (debounceRef.current) clearTimeout(debounceRef.current) }, [])
-
-  return (
-    <div className="relative">
-      <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[rgb(var(--muted))]" />
-      <input
-        type="text"
-        value={localQuery}
-        onChange={handleChange}
-        placeholder={t('searchPlaceholder')}
-        aria-label={t('search')}
-        className="w-full rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] pl-9 pr-3 py-2 text-sm text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent"
-      />
-    </div>
   )
 }
 
@@ -1600,6 +1567,9 @@ function ContactsPageBody({ fingerprint }: { fingerprint: string | null }) {
   const contactsFailed = useEtebaseStore((s) => s.domainLoadState.contacts === 'failed')
   const contactCountKnown = useDomainSnapshotStore((s) => isSnapshotApplied(s.appliedEpoch, 'contacts')) && !contactsFailed
   const searchQuery = useContactStore((s) => s.searchQuery)
+  const setSearchQuery = useContactStore((s) => s.setSearchQuery)
+  const [localQuery, setLocalQuery] = useState(searchQuery)
+  const search = useToolbarSearch(localQuery, setLocalQuery)
   const isOnline = useSyncStore((s) => s.isOnline)
   const contactLists = useContactListStore((s) => s.lists)
   const setContactFavorite = useContactStore((s) => s.setContactFavorite)
@@ -1610,8 +1580,15 @@ function ContactsPageBody({ fingerprint }: { fingerprint: string | null }) {
   useCollectionMenu('contacts', () => setCollectionSheetOpen(true))
   const phone = usePhoneLayout()
   useEffect(() => {
-    if (phone && searchQuery) useContactStore.getState().setSearchQuery('')
-  }, [phone, searchQuery])
+    if (phone) setLocalQuery('')
+    if (phone || !localQuery) {
+      if (searchQuery) setSearchQuery('')
+      return
+    }
+    if (localQuery === searchQuery) return
+    const timer = setTimeout(() => setSearchQuery(localQuery), 300)
+    return () => clearTimeout(timer)
+  }, [phone, localQuery, searchQuery, setSearchQuery])
   const navigation = useTranslations('Navigation')
   const listPane = usePaneResize({
     pane: 'contacts', label: navigation('contacts'), defaultWidth: 320, minWidth: 192, maxWidth: 480, reserve: 304,
@@ -1707,10 +1684,7 @@ function ContactsPageBody({ fingerprint }: { fingerprint: string | null }) {
         </div>
       )}
 
-      {/* Search */}
-      {!phone && !isAndroidBundle && <SearchBar />}
-
-      <div className="flex flex-wrap items-center gap-2">
+      <div className={`relative flex flex-wrap items-center gap-2 ${!phone && !isAndroidBundle && search.open ? 'invisible' : ''}`}>
         <div className="inline-flex w-fit rounded-lg bg-[rgb(var(--surface))] p-1" role="group" aria-label={contactsText('view')}>
           {(['all', 'favorites'] as const).map((view) => (
             <button
@@ -1730,6 +1704,7 @@ function ContactsPageBody({ fingerprint }: { fingerprint: string | null }) {
           </span>
         )}
         <div className="ml-auto" />
+        {!phone && !isAndroidBundle && <ToolbarSearch search={search} label={contactsText('search')} placeholder={contactsText('searchPlaceholder')} />}
         {allowed && (
           <button type="button" ref={selectButton} className="min-h-11 rounded-lg border border-[rgb(var(--border))] px-3 text-sm"
             onClick={() => selecting ? closeSelection() : setChecked(new Set())}>

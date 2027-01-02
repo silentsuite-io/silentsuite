@@ -341,9 +341,12 @@ export default function PendingPaymentRecovery({ onReleased }: { onReleased?: ()
   }, [])
 
   function handleVaultComplete() {
-    recordSignupStep('completed')
-    recordSignupStep(completedPlanStep(useAuthStore.getState().pendingSignup))
+    const pending = useAuthStore.getState().pendingSignup
     completeSignup(!returnTo)
+    if (pending?.provisionedUser) {
+      recordSignupStep('signed_in')
+      recordSignupStep(completedPlanStep(pending))
+    }
     if (returnTo) {
       setShowReturnFallback(false)
       window.location.href = returnTo

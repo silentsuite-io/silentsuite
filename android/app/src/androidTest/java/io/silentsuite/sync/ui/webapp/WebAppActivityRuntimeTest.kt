@@ -1491,6 +1491,14 @@ class WebAppActivityRuntimeTest {
                 fun pressDialog(button: Int) = onView(withText(button)).inRoot(isDialog()).perform(click())
 
                 val presentation = settingsCommand(scenario, "readPresentation").getJSONObject("result")
+                if (Build.VERSION.SDK_INT >= 31) {
+                    val palette = presentation.getString("phonePalette")
+                    assertTrue(palette.matches(Regex("[0-9a-f]{66}")))
+                    assertEquals(context.getColor(android.R.color.system_accent1_10) and 0xffffff, palette.take(6).toInt(16))
+                    assertTrue(onMain { WebBundleResponses.languageMarker(context) }.contains("<!--android-accent:$palette-->"))
+                } else {
+                    assertFalse(presentation.has("phonePalette"))
+                }
                 assertFalse(presentation.has("offlineBinding"))
                 assertFalse(presentation.has("connectedCalendarsEnabled"))
                 snapshot(scenario, useHome = false)
@@ -2590,6 +2598,11 @@ class WebAppActivityRuntimeTest {
         awaitPage(scenario, START_TITLE)
         evaluate(scenario, "location.href = '/calendar/'; 'asked'")
         awaitPage(scenario, SECOND_TITLE)
+        // The title can appear before WebView commits the document. An earlier tap
+        // opens the native fallback instead of sending the event to the web page.
+        await("the calendar document can read navigation") {
+            true.takeIf { settingsCommand(scenario, "readNavigation").optBoolean("ok") }
+        }
         evaluate(scenario, "window.addEventListener('$event', e => { e.preventDefault(); window.openedSettings = true }); true")
         val button = awaitHomeButton(scenario, label)
         onMain { assertTrue(button.performClick()) }

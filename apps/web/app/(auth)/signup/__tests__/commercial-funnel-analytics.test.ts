@@ -103,25 +103,25 @@ describe('commercial funnel analytics transport boundary', () => {
 
 describe('signup step events', () => {
   it('uses a fixed, identifier-free step enum', () => {
-    expect(SIGNUP_STEPS).toEqual(['verification_requested', 'email_verified', 'plan_shown', 'account_created', 'completed', 'completed_free', 'completed_premium'])
+    expect(SIGNUP_STEPS).toEqual(['verification_requested', 'email_verified', 'plan_shown', 'account_created', 'signed_in', 'signed_in_free', 'signed_in_premium'])
     expect(buildSignupStepPayload('email_verified')).toEqual({ domain: 'app.silentsuite.io', name: 'Signup Step', url: 'https://app.silentsuite.io/signup', props: { step: 'email_verified' } })
-    expect(shouldSendCommercialAnalytics(new URL('https://app.silentsuite.io/signup'), buildSignupStepPayload('completed'), 'true')).toBe(true)
-    expect(shouldSendCommercialAnalytics(new URL('https://app.silentsuite.io/signup/success'), buildSignupStepPayload('completed'), 'true')).toBe(false)
+    expect(shouldSendCommercialAnalytics(new URL('https://app.silentsuite.io/signup'), buildSignupStepPayload('signed_in'), 'true')).toBe(true)
+    expect(shouldSendCommercialAnalytics(new URL('https://app.silentsuite.io/signup/success'), buildSignupStepPayload('signed_in'), 'true')).toBe(false)
   })
 
   it.each(['/signup/success', '/signup/pending-payment'] as const)('lets a paid signup finishing on %s record its last steps there', (path) => {
     const location = new URL(`https://app.silentsuite.io${path}?setup_intent=seti_secret&redirect_status=succeeded`)
-    for (const step of ['account_created', 'completed', 'completed_premium'] as const) {
+    for (const step of ['account_created', 'signed_in', 'signed_in_premium'] as const) {
       const payload = signupStepPayloadFor(step, location)
       expect(payload).toEqual({ domain: 'app.silentsuite.io', name: 'Signup Step', url: `https://app.silentsuite.io${path}`, props: { step } })
       expect(shouldSendCommercialAnalytics(location, payload!, 'true')).toBe(true)
     }
-    for (const step of ['verification_requested', 'email_verified', 'plan_shown', 'completed_free'] as const) expect(signupStepPayloadFor(step, location)).toBeNull()
+    for (const step of ['verification_requested', 'email_verified', 'plan_shown', 'signed_in_free'] as const) expect(signupStepPayloadFor(step, location)).toBeNull()
   })
 
   it('keeps every step on /signup pinned to /signup', () => {
     for (const step of SIGNUP_STEPS) expect(signupStepPayloadFor(step, new URL('https://app.silentsuite.io/signup?recovery=payment'))).toEqual(buildSignupStepPayload(step))
-    expect(signupStepPayloadFor('completed', new URL('https://app.silentsuite.io/signup/cancel'))).toBeNull()
+    expect(signupStepPayloadFor('signed_in', new URL('https://app.silentsuite.io/signup/cancel'))).toBeNull()
   })
 
   it.each([
@@ -140,8 +140,8 @@ describe('signup step events', () => {
   it('records each step once per page load', () => {
     const send = vi.fn()
     const record = createSignupStepRecorder(send)
-    for (const step of ['plan_shown', null, 'plan_shown', 'email_verified', 'plan_shown', 'completed', 'completed_free', 'completed', 'completed_free'] as const) record(step)
-    expect(send.mock.calls.map(([step]) => step)).toEqual(['plan_shown', 'email_verified', 'completed', 'completed_free'])
+    for (const step of ['plan_shown', null, 'plan_shown', 'email_verified', 'plan_shown', 'signed_in', 'signed_in_free', 'signed_in', 'signed_in_free'] as const) record(step)
+    expect(send.mock.calls.map(([step]) => step)).toEqual(['plan_shown', 'email_verified', 'signed_in', 'signed_in_free'])
   })
 })
 

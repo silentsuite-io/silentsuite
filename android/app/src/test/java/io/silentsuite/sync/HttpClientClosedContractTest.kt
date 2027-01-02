@@ -21,6 +21,12 @@ class HttpClientClosedContractTest {
     )
 
     @Test
+    fun syncClientsOutliveTheAdapterServiceUntilTheirUseBlockCloses() {
+        assertTrue(source("syncadapter/SyncAdapterService.kt")
+            .contains("AbstractThreadedSyncAdapter(context.applicationContext, false)"))
+    }
+
+    @Test
     fun noCallerDropsTheWrapper() {
         for (path in callers)
             assertFalse(path, Regex("""\.build\(\)\s*\.okHttpClient""").containsMatchIn(source(path)))

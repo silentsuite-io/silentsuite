@@ -403,13 +403,13 @@
     "calendarHelp": {
       "google": "Öffne in Google Kalender Einstellungen → Importieren & Exportieren → Exportieren. Entpacke die ZIP-Datei und wähle unten die .ics-Dateien aus.",
       "apple": "Wähle auf dem Mac in Kalender einen Kalender aus. Gehe zu Ablage → Exportieren → Exportieren und wähle unten die .ics-Datei aus.",
-      "outlook": "Nutze den Microsoft-Import, falls verfügbar, oder speichere deinen Outlook-Kalender als .ics-Datei und wähle sie unten aus.",
+      "outlook": "Speichere deinen Outlook-Kalender als .ics-Datei und wähle sie unten aus.",
       "file": "Wähle die .ics-Dateien aus deiner bisherigen Kalender-App aus."
     },
     "contactsHelp": {
       "google": "Exportiere deine Google Kontakte als vCard und wähle unten die .vcf-Datei aus.",
       "apple": "Wähle in Kontakte auf dem Mac die Kontakte und dann Ablage → Exportieren → vCard exportieren. Wähle unten die .vcf-Datei aus.",
-      "outlook": "Nutze den Microsoft-Import, falls verfügbar, oder wähle eine vCard (.vcf). CSV-Dateien aus Outlook funktionieren hier nicht.",
+      "outlook": "Wähle eine vCard (.vcf). CSV-Dateien aus Outlook funktionieren hier nicht.",
       "file": "Wähle eine vCard (.vcf) aus deiner Kontakte-App aus."
     },
     "taskHelp": "Wähle eine .ics-Datei mit Aufgaben (VTODO) oder eine CSV-Datei aus Todoist. JSON-Dateien aus Google Tasks werden nicht unterstützt.",
@@ -469,6 +469,7 @@
     "confirmHint": "Gib die Adresse ein, an die wir diesen Link geschickt haben. Danach legst du ein Passwort fest.",
     "unexpected": "Du hast dich nicht bei SilentSuite registriert? Schließe diese Seite. Es wurde kein Konto erstellt.",
     "verification": "E-Mail-Bestätigung",
+    "editAddress": "Adresse falsch? E-Mail-Adresse ändern",
     "sent": "Wir haben einen Link an <address>{email}</address> geschickt.",
     "sending": "Bestätigungsmail wird gesendet…",
     "confirmed": "E-Mail-Adresse bestätigt. Mach im anderen Tab weiter. Diesen Tab kannst du schließen.",
@@ -827,6 +828,7 @@
     "limited": "Zu viele Versuche. Versuche es später erneut.",
     "unavailable": "Das Löschen ist derzeit nicht möglich. Versuche es später erneut oder kontaktiere info@silentsuite.io.",
     "unknown": "Ob deine Anfrage angenommen wurde, ist unklar. Kontaktiere vor einem neuen Versuch info@silentsuite.io.",
+    "bitcoin_retry": "Für eine Bitcoin-Zahlung gilt eine Wartezeit. Versuche es ab {date} erneut.",
     "bitcoin_24_days": "Für eine Bitcoin-Zahlung gilt eine Wartezeit von 24 Tagen. Hilfe bekommst du unter info@silentsuite.io.",
     "bitcoin_48_days": "Für eine Bitcoin-Zahlung gilt eine Wartezeit von 48 Tagen. Hilfe bekommst du unter info@silentsuite.io."
   },
@@ -975,7 +977,6 @@
     "publicHolidaysMainland": "Frankreich und Korsika ohne Elsass-Mosel",
     "publicHolidaysChoose": "Region wählen",
     "calendarViewButtons": "Ansichtsschaltflächen im Kalender anzeigen",
-    "calendarViewButtonsDescription": "Auf dem Smartphone ersetzen die Schaltflächen das Ansichtsmenü. Am Computer bleiben Woche und Monat unverändert.",
     "highlightHolidays": "Feiertage in der Agenda auf dem Smartphone hervorheben",
     "publicHolidaysRegionNeeded": "Wähle ein Bundesland oder eine Region, um Feiertage anzuzeigen."
   },
@@ -1071,6 +1072,7 @@
     "timesInWithDevice": "Zeiten in {zone}, dieses Gerät: {device}"
   },
   "PrivateLinks": {
+    "unreadableChanges": "Nicht synchronisierte Linkänderungen konnten nicht gelesen werden. Lade die Verknüpfungen erneut. Unter Einstellungen → Experimentell kannst du alle nicht synchronisierten Linkänderungen verwerfen.",
     "link": "Verknüpfen",
     "links": "Verknüpfungen",
     "timeline": "Verlauf",
@@ -1127,6 +1129,8 @@
     "untitled": "Ohne Titel",
     "emptyNote": "Leere Notiz",
     "preview": "Vorschau",
+    "previewMarkdown": "Markdown-Vorschau anzeigen",
+    "returnToEditor": "Zurück zum Editor",
     "titlePlaceholder": "Titel der Notiz",
     "titleLabel": "Titel der Notiz",
     "bodyPlaceholder": "In Markdown schreiben…",
@@ -1142,6 +1146,11 @@
     "plainTextNotice": "Als reiner Text angezeigt: Diese Notiz ist zu komplex zum Formatieren.",
     "formatAnyway": "Trotzdem formatieren",
     "formatAnywayHint": "Dieser Tab reagiert möglicherweise nicht mehr, während die Notiz formatiert wird.",
+    "offlineShort": "Offline.",
+    "savedOfflineHere": "Offline gespeichert.",
+    "offlineKeepOpen": "Offline. Lass diesen Tab offen.",
+    "offlineCreateHint": "Zum Erstellen oder Verschieben von Notizen brauchst du eine Verbindung.",
+    "offlineMoveHint": "Zum Verschieben brauchst du eine Verbindung.",
     "offlineMessage": "Du bist offline. Änderungen an einer geöffneten Notiz werden verschlüsselt auf diesem Gerät gespeichert und synchronisiert, sobald du wieder verbunden bist – außer die Notiz wurde anderswo geändert oder der Editor zeigt „Nicht gespeichert“. Neue Notizen und Verschiebungen brauchen eine Verbindung, daher sind „Neue Notiz“ und die Notizbuchauswahl deaktiviert.",
     "offlineWithCopy": "Du bist offline. Neue Notizen werden auf diesem Gerät gespeichert. Zum Verschieben brauchst du eine Verbindung.",
     "offlineMessageTab": "Du bist offline. Änderungen an einer geöffneten Notiz werden verschlüsselt auf diesem Gerät gespeichert und synchronisiert, sobald du wieder verbunden bist – außer die Notiz wurde anderswo geändert oder der Editor zeigt „Nicht gespeichert“. Lass den Tab bis dahin offen, sonst können sie verloren gehen. Neue Notizen und Verschiebungen brauchen eine Verbindung, daher sind „Neue Notiz“ und die Notizbuchauswahl deaktiviert.",
@@ -1251,6 +1260,7 @@
     "createQueueRefused": "Es wurde keine Notiz erstellt. Der Server war nicht erreichbar, und eine neue Notiz braucht eine Verbindung.",
     "createFailed": "Es wurde keine Notiz erstellt, weil das Speichern in deinem Konto fehlgeschlagen ist.",
     "createNotebookDeleted": "Es wurde keine Notiz erstellt: Dieses Notizbuch ist für dieses Konto nicht mehr verfügbar. Wähle ein anderes Notizbuch für die neue Notiz.",
+    "widgetNotebookUnavailable": "Es wurde keine Notiz erstellt. Du kannst diesem Notizbuch gerade keine Notizen hinzufügen.",
     "createUnavailable": "Es wurde keine Notiz erstellt. Dein Konto oder dieses Notizbuch ist auf dieser Seite nicht geladen. Lade die Seite neu, um sie wieder zu laden.",
     "createQueued": "Die Notiz ist noch nicht in deiner Liste. Sie ist auf diesem Gerät gespeichert und wird ohne Namen zu deinem Konto hinzugefügt, sobald du wieder verbunden bist.",
     "createNoSession": "Es wurde keine Notiz erstellt. Dein Konto ist auf dieser Seite noch nicht entsperrt. Wenn oben die Schaltfläche „Unlock now“ angezeigt wird, klicke darauf. Andernfalls lade die Seite neu.",
@@ -1333,7 +1343,8 @@
         "blue": "Blau",
         "violet": "Violett",
         "pink": "Pink",
-        "graphite": "Graphit"
+        "graphite": "Graphit",
+        "phone": "Wie auf meinem Handy"
       },
       "saveError": "Die Einstellung konnte nicht gespeichert werden. Prüfe, ob der Browserspeicher verfügbar ist, und versuche es erneut."
     }
@@ -1568,6 +1579,9 @@
     "diagnostics": "Diagnose",
     "reminders": "Erinnerungen",
     "disableReminders": "Erinnerungen ausschalten",
+    "calendarAppMissing": "Keine Kalender-App für Erinnerungen gefunden.",
+    "calendarRemindersUncertain": "Kalendererinnerungen werden möglicherweise nicht angezeigt.",
+    "calendarNotificationsBlocked": "Aktiviere Benachrichtigungen für deine Kalender-App.",
     "enableReminders": "In SilentSuite benachrichtigen",
     "remindersBlocked": "Alte Kopien entfernen, um erinnert zu werden ({type})",
     "remindersLimited": "Nur die nächsten 128 je Typ sind geplant",
@@ -2987,6 +3001,8 @@
     "eventsFailed": "Beim Importieren der Termine ist ein Fehler aufgetreten. Versuche es noch einmal.",
     "contactsFailed": "Beim Importieren der Kontakte ist ein Fehler aufgetreten. Versuche es noch einmal.",
     "tasksFailed": "Beim Importieren der Aufgaben ist ein Fehler aufgetreten. Versuche es noch einmal.",
+    "eventsPlanLimit": "{saved} von {total} Terminen importiert. Der Server hat einen Teil des Imports abgelehnt. Prüfe die Grenzen deines Tarifs, bevor du die übrigen {unsaved} erneut importierst.",
+    "eventsRefused": "{saved} von {total} Terminen importiert. Der Server hat einen Teil des Imports abgelehnt. Prüfe, ob du diesen Kalender bearbeiten kannst, bevor du die übrigen {unsaved} erneut importierst.",
     "eventsUncertain": "{saved} von {total} Terminen importiert. Für die übrigen {unsaved} fehlt die Bestätigung, sie stehen unten. Falls die Verbindung abgebrochen ist, sind manche vielleicht schon gespeichert. Prüfe deine Kalender, bevor du sie noch einmal importierst.",
     "eventsNone": "Keiner der {total} Termine wurde gespeichert. Sie stehen unten, damit du sie noch einmal importieren kannst.",
     "eventsPartial": "{saved} von {total} Terminen importiert. Die übrigen {unsaved} wurden nicht gespeichert und stehen unten, damit du sie noch einmal importieren kannst.",
@@ -3804,6 +3820,7 @@
   "ConnectedEventErrors": {
     "single": "Wähle einen einzelnen Termin ohne Erinnerungen und Labels.",
     "readOnly": "Dieser Termin ist schreibgeschützt.",
+    "seriesTime": "Nichts wurde gespeichert. Ändere das Datum oder die Uhrzeit dieser Serie im ursprünglichen Kalender.",
     "series": "Hier kannst du nur die ganze Serie löschen.",
     "noFields": "Es wurden keine unterstützten Felder geändert.",
     "storage": "Entsperre den verschlüsselten Speicher, um diese Änderung zu speichern.",

@@ -10,7 +10,7 @@ import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { useExperimentalStore } from '@/app/stores/use-experimental-store'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
 import { bumpAccountEpoch } from '@/app/lib/account-epoch'
-import { readReferralExperiment } from '@/app/lib/hosted-referrals'
+import CalendarPage from '../../calendar/page'
 import type { AppLocale } from '@/i18n/locale'
 
 
@@ -331,18 +331,6 @@ it('omits live calendar updates on iOS', () => {
 })
 
 describe('Experimental invitation card', () => {
-  it('is off by default and turning it on is saved for this browser', async () => {
-    renderSettings()
-    const toggle = await screen.findByRole('switch', { name: 'Invite a friend' })
-    expect(toggle).not.toBeChecked()
-    expect(readReferralExperiment()).toBe(false)
-    fireEvent.click(toggle)
-    expect(toggle).toBeChecked()
-    expect(readReferralExperiment()).toBe(true)
-    fireEvent.click(toggle)
-    expect(readReferralExperiment()).toBe(false)
-  })
-
   it('is left out for a custom server and on iOS', async () => {
     localStorage.setItem('silentsuite-server-url', 'https://dav.example.test')
     const { unmount } = renderSettings()
@@ -379,8 +367,16 @@ it('offers public holidays in Experimental and starts with no country selected',
   expect(screen.queryByText(/^Ближайший праздник:/)).toBeNull()
 })
 
-it('keeps Calendar view buttons behind a Settings switch that starts off, with the holiday picker and hint in Settings', () => {
-  renderSettings('en')
+it('keeps the holiday picker in Experimental and display choices in Calendar', () => {
+  const experimental = renderSettings('en')
+  expect(screen.queryByRole('switch', { name: /Show view buttons|Highlight holidays|Import Markdown notes/ })).toBeNull()
+  fireEvent.click(screen.getByRole('combobox', { name: 'Public holidays None' }))
+  fireEvent.click(screen.getByRole('option', { name: 'Germany' }))
+  expect(screen.getByText('Choose a state or region to show holidays.')).toBeVisible()
+  experimental.unmount()
+  renderWithIntl(<CalendarPage />)
+  expect(screen.queryByRole('switch', { name: /Highlight holidays/ })).toBeNull()
+  act(() => usePreferencesStore.getState().setHolidayCountry('DE', 'BE'))
   const highlight = screen.getByRole('switch', { name: 'Highlight holidays in Agenda on phones' })
   expect(highlight).not.toBeChecked()
   fireEvent.click(highlight)
@@ -388,17 +384,12 @@ it('keeps Calendar view buttons behind a Settings switch that starts off, with t
   fireEvent.click(highlight)
   const toggle = screen.getByRole('switch', { name: 'Show view buttons on Calendar' })
   expect(toggle).not.toBeChecked()
-  expect(screen.getByText('On phones, buttons replace the view menu. On computers, Week and Month stay unchanged.')).toBeVisible()
   fireEvent.click(toggle)
   expect(toggle).toBeChecked()
   expect(usePreferencesStore.getState().showCalendarControls).toBe(true)
   fireEvent.click(toggle)
   expect(toggle).not.toBeChecked()
   expect(usePreferencesStore.getState().showCalendarControls).toBe(false)
-  fireEvent.click(screen.getByRole('combobox', { name: 'Public holidays None' }))
-  fireEvent.click(screen.getByRole('option', { name: 'Germany' }))
-  expect(screen.getByRole('combobox', { name: 'State or region' })).toHaveValue('')
-  expect(screen.getByText('Choose a state or region to show holidays.')).toBeVisible()
 })
 
 it('shows the end of published dates and clears it on a country change', async () => {

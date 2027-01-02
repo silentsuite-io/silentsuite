@@ -104,7 +104,7 @@ export async function fetchAffiliate(fetcher: BillingV2Fetch, reward?: Affiliate
     || !Number.isSafeInteger(body.percent) || body.percent < 0 || body.percent > 100
     || (reward && reward !== body.reward)
     || !(body.reward === null && body.code === null
-      || (body.reward === 'cash' || body.reward === 'time') && isReferralCode(body.code))
+      || (body.reward === 'cash' || body.reward === 'time') && (isReferralCode(body.code) || (!reward && body.code === null)))
     || ![body.pendingMinor, body.availableMinor, body.reservedMinor, body.paidMinor, body.earnedMonths]
       .every(n => Number.isSafeInteger(n) && n >= 0)) return null
   return body

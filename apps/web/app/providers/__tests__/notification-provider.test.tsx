@@ -14,11 +14,12 @@ const state = vi.hoisted(() => ({
   events: [] as CalendarEvent[],
   tasks: [] as Task[],
   notificationSound: false,
+  locale: 'en',
   notificationSnoozeMinutes: 5 as 5 | 10 | 60,
 }))
 
 vi.mock('next-intl', () => ({
-  useLocale: () => 'en',
+  useLocale: () => state.locale,
   useTranslations: () => (key: string) => ({
     snooze5Minutes: 'Snooze 5 min', snooze10Minutes: 'Snooze 10 min', snooze1Hour: 'Snooze 1 hour', dismiss: 'Dismiss',
   } as Record<string, string>)[key] ?? key,
@@ -104,6 +105,7 @@ describe('NotificationProvider schedules zone-correct alarms for a UTC-anchored 
     })
     state.events = [deserializeCalendarEvent(SERIES_ICS)]
     state.notificationSound = false
+    state.locale = 'en'
     state.notificationSnoozeMinutes = 5
     vi.useFakeTimers()
   })
@@ -161,17 +163,57 @@ describe('NotificationProvider schedules zone-correct alarms for a UTC-anchored 
     view.unmount()
   })
 
+  it('delivers only the second weekly END reminder after a clock change for a task without a start', async () => {
+    vi.setSystemTime(new Date('2027-03-29T07:40:00Z'))
+    state.events = []
+    state.tasks = [deserializeTask(['BEGIN:VTODO', 'UID:weekly', 'SUMMARY:Weekly call',
+      'DUE;TZID=Europe/Berlin:20270322T100000', 'RRULE:FREQ=WEEKLY;COUNT=3',
+      'EXDATE;TZID=Europe/Berlin:20270405T100000',
+      'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER;RELATED=END:-PT5M', 'END:VALARM',
+      'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER:-PT15M', 'END:VALARM', 'END:VTODO'].join('\r\n'))]
+    const view = render(<NotificationProvider>{null}</NotificationProvider>)
+    await flushAsync()
+    expect(scheduleMessages().at(-1)!.map(alarm => alarm.triggerAt)).toEqual([ms('2027-03-29T07:55:00Z')])
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(15 * 60 * 1000) })
+    await flushAsync()
+    expect(showNotification).toHaveBeenCalledTimes(1)
+    expect(showNotification).toHaveBeenCalledWith('Weekly call', expect.objectContaining({
+      body: new Date('2027-03-29T08:00:00Z').toLocaleString([], {
+        weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit',
+      }),
+    }))
+    view.unmount()
+  })
+
   it('names the day of an all-day event instead of the hours until midnight', async () => {
     vi.setSystemTime(new Date(2026, 2, 9, 12))
     state.events = [deserializeCalendarEvent(['BEGIN:VEVENT', 'UID:D', 'SUMMARY:Birthday', 'DTSTART;VALUE=DATE:20260310', 'DTEND;VALUE=DATE:20260311',
       'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER:-PT6H', 'END:VALARM', 'END:VEVENT'].join('\r\n'))]
     let view!: ReturnType<typeof render>
     await act(async () => { view = render(<NotificationProvider>{null}</NotificationProvider>) })
+    expect(scheduleMessages().at(-1)!.map(alarm => alarm.triggerAt)).toEqual([new Date(2026, 2, 9, 18).getTime()])
     await act(async () => { await vi.advanceTimersByTimeAsync(6 * 60 * 60 * 1000) })
     await flushAsync()
     expect(showNotification).toHaveBeenCalledWith('Birthday', expect.objectContaining({
       body: new Date(2026, 2, 10).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short' }),
     }))
+    view.unmount()
+  })
+
+  it('refreshes worker reminders when only language or sound changes', async () => {
+    vi.setSystemTime(new Date('2026-03-09T12:00:00Z'))
+    const view = render(<NotificationProvider>{null}</NotificationProvider>)
+    await flushAsync()
+    const id = scheduleMessages().at(-1)![0]!.id
+    state.locale = 'it'
+    view.rerender(<NotificationProvider>{null}</NotificationProvider>)
+    await flushAsync()
+    expect(scheduleMessages().at(-1)![0]).toMatchObject({ id, locale: 'it', silent: true })
+    state.notificationSound = true
+    view.rerender(<NotificationProvider>{null}</NotificationProvider>)
+    await flushAsync()
+    expect(scheduleMessages().at(-1)![0]).not.toHaveProperty('silent', true)
     view.unmount()
   })
 
@@ -186,7 +228,7 @@ describe('NotificationProvider schedules zone-correct alarms for a UTC-anchored 
     expect(messages.length).toBeGreaterThan(0) // setup boundary: the real post happened
     const alarms = messages[messages.length - 1]!
 
-    expect(alarms).toEqual([{ id: expect.stringMatching(/^[0-9a-f-]{36}$/), triggerAt: ms('2026-03-09T17:45:00.000Z'), locale: 'en', snoozeMinutes: 5 }])
+    expect(alarms).toEqual([{ id: expect.stringMatching(/^[0-9a-f-]{36}$/), triggerAt: ms('2026-03-09T17:45:00.000Z'), locale: 'en', snoozeMinutes: 5, silent: true }])
     const id = alarms[0]!.id
 
     // Page timer: fires once at 17:45Z (5 h 45 min after the clock).
@@ -473,6 +515,31 @@ describe('NotificationProvider schedules zone-correct alarms for a UTC-anchored 
     visible()
     await flushAsync()
     expect(checks()).toHaveLength(1)
+    view.unmount()
+  })
+
+  it('restores a five-minute snooze when the worker first takes control after reload', async () => {
+    vi.setSystemTime(new Date('2026-03-09T12:00:00Z'))
+    const sw = Object.assign(new EventTarget(), {
+      controller: null as { postMessage: typeof postMessage } | null,
+      ready: Promise.resolve({ showNotification }),
+    })
+    Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: sw })
+    const view = render(<NotificationProvider>{null}</NotificationProvider>)
+    await flushAsync()
+    expect(postMessage).not.toHaveBeenCalled()
+    sw.controller = { postMessage }
+    sw.dispatchEvent(new Event('controllerchange'))
+    await flushAsync()
+    expect(postMessage).toHaveBeenCalledWith({ type: 'SYNC_SNOOZES' })
+    const alarmId = '11111111-1111-4111-8111-111111111111'
+    sw.dispatchEvent(new MessageEvent('message', { data: {
+      type: 'ALARM_SNOOZED', alarmId, snoozeUntil: Date.now() + 300000,
+    } }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(299999) })
+    expect(postMessage).not.toHaveBeenCalledWith({ type: 'CHECK_ALARMS' })
+    await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+    expect(postMessage).toHaveBeenCalledWith({ type: 'CHECK_ALARMS' })
     view.unmount()
   })
 

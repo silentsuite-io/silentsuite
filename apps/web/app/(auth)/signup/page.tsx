@@ -1,5 +1,6 @@
 'use client'
 
+import { signupLabelFrom } from '@/app/lib/signup-label'
 import { useState, useCallback, useEffect, useRef, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useFormatter, useLocale, useTranslations } from 'next-intl'
@@ -486,7 +487,7 @@ function StepConfirmLinkEmail({
             type="checkbox"
             checked={rememberDevice}
             onChange={(e) => onRememberDeviceChange(e.target.checked)}
-            className="mt-0.5 h-4 w-4 accent-emerald-600 rounded border-[rgb(var(--border))] bg-[rgb(var(--surface))] text-[rgb(var(--primary-text))] focus:ring-[rgb(var(--focus-ring))] focus:ring-offset-0"
+            className="mt-0.5 h-4 w-4 accent-emerald-600 rounded border-[rgb(var(--border))] bg-[rgb(var(--surface))] text-[rgb(var(--primary-text))] focus-visible:ring-[rgb(var(--focus-ring))] focus-visible:ring-offset-0"
           />
           <span className="text-xs text-[rgb(var(--muted))] leading-relaxed">{t('remember')}</span>
         </label>
@@ -726,7 +727,7 @@ function StepCreateAccount({
               type="checkbox"
               checked={rememberDevice}
               onChange={(e) => onRememberDeviceChange(e.target.checked)}
-              className="mt-0.5 h-4 w-4 accent-emerald-600 rounded border-[rgb(var(--border))] bg-[rgb(var(--surface))] text-[rgb(var(--primary-text))] focus:ring-[rgb(var(--focus-ring))] focus:ring-offset-0"
+              className="mt-0.5 h-4 w-4 accent-emerald-600 rounded border-[rgb(var(--border))] bg-[rgb(var(--surface))] text-[rgb(var(--primary-text))] focus-visible:ring-[rgb(var(--focus-ring))] focus-visible:ring-offset-0"
             />
             <span className="text-xs text-[rgb(var(--muted))] leading-relaxed">{t('remember')}</span>
           </label>
@@ -1912,6 +1913,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
     return params.has('email_verification_token') || params.has('token')
   })
   // Kept in memory only, and sent only with the hosted signup's first confirmation-email request.
+  const [signupSource] = useState(() => typeof window === 'undefined' ? 'unknown' : signupLabelFrom(window.location.search))
   const [affiliateCode] = useState(() => typeof window === 'undefined' ? undefined : affiliateCodeFrom(window.location.search))
   const referral = useSignupReferral(step === 'account' && !initialPaymentRecovery && !navigation.recovery
     && !paymentNeedsVerification && !signupNeedsVerification && !paymentRecoveryRequested
@@ -2001,7 +2003,8 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
       prepareSignupDraft(context.email, context.wantsProductUpdates, context.rememberDevice)
       offerQuoteRef.current = null
       setQuoteNeedsProof(ownership.referralDays !== undefined || !!ownership.partnerBonus)
-      setReferralDeclined(context.hasReferral === true && (offer ?? ownership).referralDays === 0)
+      // Quotes may omit referral days both after a decline and for a valid member invitation.
+      setReferralDeclined(context.hasReferral === true && (offer?.referralDays ?? ownership.referralDays) === 0)
       setEmailOwnershipToken(ownership.emailOwnershipToken)
       setEmailOwnershipExpiresAt(ownership.expiresAt)
       setAnnualOffer(offer)
@@ -2242,7 +2245,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
     setSendingEmail(true)
     try {
       saveEmailProofContext(context)
-      await trackIssuedLink(context, requestSignupEmailOwnership({ fetcher: fetch, billingApiUrl: BILLING_API_URL, email: identifier, requestId, referralCode, affiliateCode }))
+      await trackIssuedLink(context, requestSignupEmailOwnership({ fetcher: fetch, billingApiUrl: BILLING_API_URL, email: identifier, requestId, referralCode, affiliateCode, signupSource }))
       if (!mountedRef.current || sentRequestRef.current !== requestId) return
       unconfirmedInvite.current = null
       setReferralCode('')
@@ -2256,7 +2259,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
     } finally {
       if (mountedRef.current && sentRequestRef.current === requestId) setSendingEmail(false)
     }
-  }, [affiliateCode, setReferralCode, createEtebaseAccount, prepareSignupDraft, referral.code, referral.enabled, rememberDevice, returnTo, serverUrl, startResendCooldown, trackIssuedLink])
+  }, [affiliateCode, signupSource, setReferralCode, createEtebaseAccount, prepareSignupDraft, referral.code, referral.enabled, rememberDevice, returnTo, serverUrl, startResendCooldown, trackIssuedLink])
 
   const handleSelfHostChoice = useCallback(async () => {
     try {
@@ -2339,7 +2342,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
     if (emailContinuationRef.current?.context.requestId !== annualOfferRequestId) return false
     // A quote that arrives expired (slow response or clock skew) would show and charge stale terms.
     if (canChoose && (!offer.premiumUpfront || !(Date.parse(offer.offer.expiresAt) > Date.now()))) throw new Error(r('premiumUnavailable'))
-    setReferralDeclined(emailContinuationRef.current.context.hasReferral === true && offer.referralDays === 0)
+    if (offer.referralDays !== undefined) setReferralDeclined(emailContinuationRef.current.context.hasReferral === true && offer.referralDays === 0)
     setAnnualOffer(offer)
     return true
   }
@@ -2408,7 +2411,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
       })
       if (continuation !== emailContinuationRef.current) return
       if (canChoose && !renewedOffer.premiumUpfront) throw new Error('Upfront Premium is unavailable.')
-      setReferralDeclined(emailContinuationRef.current?.context.hasReferral === true && renewedOffer.referralDays === 0)
+      if (renewedOffer.referralDays !== undefined) setReferralDeclined(emailContinuationRef.current?.context.hasReferral === true && renewedOffer.referralDays === 0)
       setAnnualOffer(renewedOffer)
       setAnnualOfferRequestId(renewedOffer.requestId)
       setProvisionError(r('termsReview'))
@@ -2976,8 +2979,10 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
     operationRef.current = true
     setProvisioning(true)
     try {
+      const context = emailContinuationRef.current?.context
+      const invited = context?.requestId === annualOfferRequestId && context.hasReferral === true
       saveEmailProofContext({ email: recoveredSignupEmail, requestId: annualOfferRequestId,
-        ...(annualOffer?.referralDays === 30 && { hasReferral: true }),
+        ...((invited || annualOffer?.referralDays === 30) && { hasReferral: true }),
         keepsRequestId: true,
         wantsProductUpdates, rememberDevice, returnTo, expiresAt: Date.now() + 15 * 60_000 })
       await requestSignupEmailOwnership({ fetcher: fetch, billingApiUrl: BILLING_API_URL,
@@ -3027,11 +3032,8 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
   }, [createAndFinalizePaidAccount])
 
   const handleVaultComplete = useCallback(() => {
-    if (!usingSelfHostedServer) {
-      recordSignupStep('completed')
-      recordSignupStep(completedPlanStep(useAuthStore.getState().pendingSignup))
-    }
-    // Finalize authentication — only NOW does the user become authenticated.
+    // Successful sign-in clears pendingSignup. Keep the plan for the final steps.
+    const pending = useAuthStore.getState().pendingSignup
     try {
       completeSignup(!returnTo)
     } catch (error) {
@@ -3039,6 +3041,10 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
       setProvisionError(r('signInFailed'))
       setStep('plan')
       return
+    }
+    if (!usingSelfHostedServer && pending?.provisionedUser) {
+      recordSignupStep('signed_in')
+      recordSignupStep(completedPlanStep(pending))
     }
     navigation.clear()
     if (returnTo) {
@@ -3229,9 +3235,12 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
               onRememberDeviceChange={setRememberDevice}
             />}
             {(sendingEmail || awaitingEmailProof) && <section aria-label={t('verification')} className="flex flex-col items-center justify-center gap-5 py-8 text-center">
-              {!sendingEmail && !emailConfirmedElsewhere && sentEmailContext && <p className="text-sm">{t.rich('sent', {
-                email: sentEmailContext.email, address: text => <strong className="[overflow-wrap:anywhere]">{text}</strong>,
-              })}</p>}
+              {!sendingEmail && !emailConfirmedElsewhere && sentEmailContext && <div>
+                <p className="text-sm">{t.rich('sent', {
+                  email: sentEmailContext.email, address: text => <strong className="[overflow-wrap:anywhere]">{text}</strong>,
+                })}</p>
+                <button type="button" className="min-h-11 text-sm underline underline-offset-4" onClick={handleEmailBack}>{t('editAddress')}</button>
+              </div>}
               <p role="status" className="text-sm text-[rgb(var(--muted))]">{sendingEmail
                 ? t('sending')
                 : emailConfirmedElsewhere
@@ -3244,7 +3253,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
                   {resendWaitSeconds > 0 ? t('resendWait', { time: `${Math.floor(resendWaitSeconds / 60)}:${String(resendWaitSeconds % 60).padStart(2, '0')}` }) : t('resend')}
                 </Button>
               </>}
-              <Button variant="outline" onClick={handleEmailBack}>{t('back')}</Button>
+              {(sendingEmail || emailConfirmedElsewhere || !sentEmailContext) && <Button variant="outline" onClick={handleEmailBack}>{t('back')}</Button>}
             </section>}
           </>
         )}

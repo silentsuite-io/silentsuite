@@ -6,6 +6,7 @@ import type { ImportOutcome, ImportService } from './web-sync-context'
 export interface ImportFacts {
   retried: boolean
   error?: unknown
+  calendarRefusal?: 'plan' | 'denied' | 'uncertain'
 }
 
 export interface ImportReport {

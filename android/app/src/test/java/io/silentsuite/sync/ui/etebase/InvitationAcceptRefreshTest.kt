@@ -79,7 +79,7 @@ class InvitationAcceptRefreshTest {
         val incomplete = adapter.substring(catchStart, catchEnd)
         assertTrue(incomplete.contains("finishWithoutOutcome(account, extras)"))
         assertTrue("platform completion is a soft retry, not a successful sync",
-            incomplete.contains("syncResult.stats.numIoExceptions++") && incomplete.contains("Constants.DEFAULT_RETRY_DELAY"))
+            incomplete.contains("syncResult.stats.numIoExceptions++") && incomplete.contains("syncResult.deferRetry()"))
         assertFalse(incomplete.contains("recordSuccess("))
         val wrapper = adapter.substringAfter("inner class RefreshCollections").substringBefore("companion object")
         assertTrue(wrapper.contains("CollectionListRefresh.run("))
@@ -96,6 +96,7 @@ class InvitationAcceptRefreshTest {
             assertFalse("$file must not swallow incompletion", caller.substring(refresh, update).contains("catch ("))
         }
         val contacts = File(sourceRoot, "io/silentsuite/sync/syncadapter/AddressBooksSyncAdapterService.kt").readText()
+        assertTrue(contacts.indexOf("checkSyncConditions(settings)") < contacts.indexOf("acquireContentProviderClient("))
         assertTrue(contacts.indexOf("contactsProvider.release()") < contacts.indexOf("val childAccounts ="))
         assertTrue(contacts.substringBefore("contactsProvider.release()").contains("} finally {"))
 

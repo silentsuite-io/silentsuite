@@ -25,7 +25,8 @@ internal object WebBundleResponses {
      * Tells a bundled page which language the app uses: the app's own choice, else the system's.
      * A comment preserves the exported HTML and its CSP script hashes.
      */
-    fun languageMarker(context: Context): String = "<!--$LANGUAGE_MARKER${pageLanguage(context)}-->"
+    fun languageMarker(context: Context): String = "<!--$LANGUAGE_MARKER${pageLanguage(context)}-->" +
+        WebSettingsProtocol.phonePalette(context)?.let { "<!--android-accent:$it-->" }.orEmpty()
 
     const val LANGUAGE_MARKER = "android-web-language:"
 

@@ -1336,8 +1336,9 @@ export function EventDialog({
           } else {
             setSaveError(te(result === 'unconfirmed' ? 'unconfirmedSave' : 'reopenToEdit'))
           }
-        } catch {
-          if (isCurrentAccountEpoch(openedEpoch)) setSaveError(te('notSaved'))
+        } catch (error) {
+          const known = isConnected && connectedEventErrorKey(error)
+          if (isCurrentAccountEpoch(openedEpoch)) setSaveError(known ? connectedErrors(known) : te('notSaved'))
         } finally {
           savingScope.current = false
           setSaving(false)
@@ -1345,6 +1346,7 @@ export function EventDialog({
       }
     },
     [
+      connectedErrors,
       scopeDialog,
       isEdit,
       canWrite,
@@ -1661,17 +1663,15 @@ export function EventDialog({
                   </div>
 
                   {!(isManagedEvent && categories.length === 0) && (
-                  <div className="flex min-h-[3.875rem] items-center gap-2.5 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--background))]/60 px-3.5 py-2.5 sm:min-w-[14rem]">
-                    <Tag className={iconClass} />
-                    <div className="min-w-0 flex-1">
-                      <LabelEditor
-                        labels={categories}
-                        onChange={setCategories}
-                        disabled={!canWrite || isConnected || hostedCreate}
-                        source="calendar"
-                        aria-label={t('eventLabels')}
-                      />
-                    </div>
+                  <div className="rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--background))]/60 px-3 py-2.5 sm:min-w-[14rem]">
+                    <LabelEditor
+                      labels={categories}
+                      onChange={setCategories}
+                      disabled={!canWrite || isConnected || hostedCreate}
+                      source="calendar"
+                      leadingIcon={<Tag aria-hidden="true" className={iconClass} />}
+                      aria-label={t('eventLabels')}
+                    />
                   </div>
                   )}
                 </div>

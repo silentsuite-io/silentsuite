@@ -19,6 +19,7 @@ import io.silentsuite.sync.syncadapter.CollectionListRefresh
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertTrue
+import java.io.IOException
 import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -32,7 +33,11 @@ import java.util.logging.LogRecord
  * are seen through the line the adapter logs on its sync thread once a run is admitted, before any work.
  */
 internal class CalendarWakeRuns(private val context: Context, private val account: Account) : Handler(), AutoCloseable {
-    class Run(val wake: Boolean, val thread: Thread)
+    class Run(val wake: Boolean, val thread: Thread) {
+        @Volatile var outcome: String? = null
+    }
+
+    @Volatile var offline = false
 
     private val all = CopyOnWriteArrayList<Run>()
     val wakes get() = all.filter { it.wake }
@@ -53,6 +58,8 @@ internal class CalendarWakeRuns(private val context: Context, private val accoun
         val session = com.etebase.client.Account.signup(client, User(username, "fixture@example.invalid"), "stand-in-server-only").save(null)
         HttpClient.testInterceptor = Interceptor { chain ->
             requesting += Thread.currentThread()
+            if (offline && wakes.any { it.thread === Thread.currentThread() })
+                throw IOException("Calendar connection lost")
             fake.intercept(chain)
         }
         NotesSyncCoordinator.runnerOverride = { _, owner, generation, _ -> if (owner == account) notes += generation }
@@ -62,9 +69,12 @@ internal class CalendarWakeRuns(private val context: Context, private val accoun
     }
 
     override fun publish(record: LogRecord) {
-        if (record.message != "${CalendarContract.AUTHORITY} sync has been initiated.") return
-        val keys = record.parameters.orEmpty().flatMap { if (it is Array<*>) it.toList() else listOf(it) }
-        val wake = EXTRA_CALENDAR_WAKE in keys
+        if (record.message.startsWith("Sync end CALENDAR ")) {
+            all.lastOrNull { it.thread === Thread.currentThread() }?.outcome =
+                record.message.removePrefix("Sync end CALENDAR ").substringBefore(' ')
+        }
+        if (!record.message.startsWith("Sync start CALENDAR ")) return
+        val wake = record.message == "Sync start CALENDAR wake"
         all += Run(wake, Thread.currentThread())
         if (wake) hold?.await(120, TimeUnit.SECONDS)
     }
@@ -82,11 +92,7 @@ internal class CalendarWakeRuns(private val context: Context, private val accoun
         return runs()[count - 1]
     }
 
-    /**
-     * Ends the calendar syncs Android still owes the new account. One that failed before the stand-in server was set
-     * up is retried 30 seconds later, often together with a wake held back by the same delay. Such a sync is allowed
-     * to list the server before the wake's own sync, which then rightly reuses that list, and to start Notes.
-     */
+    /** Drain setup or policy-change work before observing the next automatic sync. */
     fun dropOwedSyncs() {
         ContentResolver.cancelSync(account, CalendarContract.AUTHORITY)
         // Android cancels on its own thread, and first starts a sync whose turn had already come.

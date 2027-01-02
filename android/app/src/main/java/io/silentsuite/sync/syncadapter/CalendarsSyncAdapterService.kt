@@ -13,8 +13,10 @@ import android.content.*
 import android.os.Bundle
 import android.provider.CalendarContract
 import at.bitfire.ical4android.AndroidCalendar
+import com.etebase.client.exceptions.EtebaseException
 import io.silentsuite.sync.*
 import io.silentsuite.sync.birthdays.BirthdayCollections
+import io.silentsuite.sync.externalcaldav.ExternalCalDavWire
 import io.silentsuite.sync.externalcaldav.HostedCalendarSync
 import io.silentsuite.sync.log.Logger
 import io.silentsuite.sync.model.CollectionInfo
@@ -52,7 +54,8 @@ class CalendarsSyncAdapterService : SyncAdapterService() {
                 return Completion.SKIPPED
             }
 
-            var providerOutcome = DirectProviderAggregate.NONE
+            syncResult.stats.numParseExceptions += inventory.unavailableCount.toLong()
+            var providerOutcome = if (inventory.unavailableCount > 0) DirectProviderAggregate.FAILURE else DirectProviderAggregate.NONE
             val calendarNames = mutableListOf<String>()
             for (calendar in calendarsToSync(account, provider, inventory)) {
                 calendar.name?.let { calendarNames += it }
@@ -71,7 +74,6 @@ class CalendarsSyncAdapterService : SyncAdapterService() {
             // Checked after reading the generation, so a replaced row never gets this run's calendars.
             if (creationId != null && SystemSyncPolicy.runWanted())
                 CalendarWake.afterCalendarSync(context, account, creationId, calendarNames)
-            Logger.log.info("Calendar sync complete")
             return when (providerOutcome) {
                 DirectProviderAggregate.FAILURE -> Completion.FAILURE
                 DirectProviderAggregate.SUCCESS -> Completion.SUCCESS
@@ -82,10 +84,10 @@ class CalendarsSyncAdapterService : SyncAdapterService() {
     }
 }
 
-internal data class CalendarInventory(val synced: Set<String>, val retired: Set<String>)
+internal data class CalendarInventory(val synced: Set<String>, val retired: Set<String>, val unavailableCount: Int)
 
 internal fun updateLocalCalendars(context: Context, provider: ContentProviderClient, account: Account, settings: AccountSettings): CalendarInventory {
-    val remote = HashMap<String, CachedCollection>()
+    val unavailable = mutableSetOf<String>()
     val etebaseLocalCache = EtebaseLocalCache.getInstance(context, account.name)
     val collections: List<CachedCollection>
     synchronized(etebaseLocalCache) {
@@ -94,11 +96,33 @@ internal fun updateLocalCalendars(context: Context, provider: ContentProviderCli
             val etebase = EtebaseLocalCache.getEtebase(context, httpClient.okHttpClient, settings)
             val colMgr = etebase.collectionManager
 
-            collections = etebaseLocalCache.collectionList(colMgr, type = Constants.ETEBASE_TYPE_CALENDAR) +
-                etebaseLocalCache.collectionList(colMgr, type = io.silentsuite.sync.externalcaldav.ExternalCalDavWire.COLLECTION_TYPE)
+            // The SDK can read a UID even when legacy metadata (including the type) fails to decode.
+            collections = etebaseLocalCache.collections(colMgr).mapNotNull { col ->
+                try {
+                    when (val type = col.collectionType) {
+                        // The SDK also returns this sentinel for missing or invalid types.
+                        "BAD TYPE" -> {
+                            unavailable.add(col.uid)
+                            null
+                        }
+                        Constants.ETEBASE_TYPE_CALENDAR, ExternalCalDavWire.COLLECTION_TYPE -> CachedCollection(col, col.meta, type)
+                        else -> null
+                    }
+                } catch (_: EtebaseException) {
+                    unavailable.add(col.uid)
+                    null
+                }
+            }
         }
     }
+    return reconcileLocalCalendars(context, provider, account, settings, collections, unavailable)
+}
 
+internal fun reconcileLocalCalendars(
+    context: Context, provider: ContentProviderClient, account: Account, settings: AccountSettings,
+    collections: List<CachedCollection>, unavailable: Set<String>,
+): CalendarInventory {
+    val remote = HashMap<String, CachedCollection>()
     for (collection in collections) {
         remote[collection.col.uid] = collection
     }
@@ -115,7 +139,8 @@ internal fun updateLocalCalendars(context: Context, provider: ContentProviderCli
         if (calendar.hosted) continue
         val url = calendar.name
         val collection = remote[url]
-        if (collection == null && (calendar.linked || calendar.keepUnsentChanges(context))) {
+        // A listed but unreadable calendar still belongs to this account. Keep even clean events.
+        if (collection == null && (url in unavailable || calendar.linked || calendar.keepUnsentChanges(context))) {
             // Access loss or disconnect is not a request to discard an unsent native edit.
             calendar.update(ContentValues().apply {
                 put(CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL, CalendarContract.Calendars.CAL_ACCESS_READ)
@@ -140,7 +165,7 @@ internal fun updateLocalCalendars(context: Context, provider: ContentProviderCli
         Logger.log.info("Adding local calendar")
         LocalCalendar.create(account, provider, cachedCollection)
     }
-    return CalendarInventory(collections.mapTo(mutableSetOf()) { it.col.uid }, retired)
+    return CalendarInventory(collections.mapTo(mutableSetOf()) { it.col.uid }, retired, unavailable.size)
 }
 
 internal fun calendarsToSync(account: Account, provider: ContentProviderClient, inventory: CalendarInventory): List<LocalCalendar> =

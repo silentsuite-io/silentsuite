@@ -24,7 +24,7 @@ import { hasWaitingNoteCustody, useEtebaseStore, type SealedEditingBase } from '
 import { NOTE_CONTROL, NOTE_CONTROL_HEIGHT } from './note-control'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { quietOfflineToastFor } from '@/app/lib/offline-save-notice'
-import { ArrowLeft, Eye, Folder, Layers, Lock, Plus, Search, StickyNote, Trash2, Users, WifiOff } from 'lucide-react'
+import { ArrowLeft, Eye, Folder, Layers, Lock, Plus, Search, StickyNote, Trash2, Users, WifiOff, ChevronDown, TriangleAlert } from 'lucide-react'
 import { useLocale, useTranslations } from 'next-intl'
 import type { DateFormat, Note, TimeFormat } from '@silentsuite/core'
 import {
@@ -436,7 +436,7 @@ function ClosingNoteView({ note, status = 'closingSave', titleHost, rowHost, row
  * so each note gets its own draft. Text whose save failed is held in the note
  * store, and the next editor of the note starts from it (#1113 D1).
  */
-function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, notebookReadOnly, copyTargets, moveRunning, notebooks, offlineNoticeId, onePane, titleHost, rowHost, autoFocusTitle = false, titleHold, titleHeldFor, autoFocusPicker = false, copied = false, actionsRef, actionsFocus, onDelete, onMove, onCopied, onCopyStarted }: {
+function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, notebookReadOnly, copyTargets, moveRunning, notebooks, offlineNoticeId, offlineHint, onePane, titleHost, rowHost, autoFocusTitle = false, titleHold, titleHeldFor, autoFocusPicker = false, copied = false, actionsRef, actionsFocus, onDelete, onMove, onCopied, onCopyStarted }: {
   /** With the revision its text was read at; edits save only through that base (#744). */
   note: StoredNote
   canWrite: boolean
@@ -456,6 +456,7 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
   notebooks: Notebook[]
   /** The offline banner the picker's reason is read from while offline. */
   offlineNoticeId: string
+  offlineHint: string
   /** The classes and parts that make the top of the note one bar below the one-pane breakpoint. */
   onePane?: OnePaneBar
   /** Where the title is drawn: the page's bar, which stays when the editor is replaced. */
@@ -1216,7 +1217,12 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
   // Move and the report link each need room beside the picker: the row and the group around the picker wrap for them.
   const wrapsPickerRow = pendingTarget !== null || showsReportLink
   // A WebKit tab can delete the browser storage that holds this text after seven days of Safari use.
-  const storageWarning = useWebKitStorageCap() && saveState === 'failed'
+  const storageCap = useWebKitStorageCap()
+  const storageWarning = storageCap && saveState === 'failed'
+  const [offlineDetails, setOfflineDetails] = useState(false)
+  // Only fold routine progress into the disclosure. Failures and copy results need their own message.
+  const compactOffline = !isOnline && !moveFailed && saveState !== 'failed' && saveState !== 'copied'
+  const editing = saveState === 'pending' || saveState === 'saving'
   // The line says why the note is read-only, once. A refused or held text in a notebook that became
   // read-only has its own notice, a notebook that is gone has its own, and a move or a copy shows its
   // own status text meanwhile.
@@ -1251,6 +1257,7 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
       onClick={() => setPreview((value) => !value)}
       aria-pressed={preview}
       aria-label={t('preview')}
+      title={preview ? t('returnToEditor') : t('previewMarkdown')}
       className={`${NOTE_CONTROL} rounded-lg px-2 text-sm text-[rgb(var(--foreground))] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] ${
         preview
           ? 'bg-emerald-500/10'
@@ -1339,7 +1346,7 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
   // buttons drop below the picker instead of overlapping it. On a phone it stays on one line, unless Move or the
   // report link is shown: then it wraps, as it does from md up.
   const notebookRow = (
-    <div className={`flex flex-wrap items-center gap-x-2 gap-y-1 ${wrapsPickerRow ? '' : (onePane?.pickerRow ?? '')}`}>
+    <div className={`flex ${rowHost && !showMove && !wrapsPickerRow ? 'flex-nowrap' : 'flex-wrap'} items-center gap-x-2 gap-y-1 ${wrapsPickerRow ? '' : (onePane?.pickerRow ?? '')}`}>
       <div
         // The longer queued label goes under the picker when the row has no room beside it.
         className={`flex min-w-0 flex-1 basis-24 items-center gap-x-2 gap-y-1 ${saveState === 'queued' || wrapsPickerRow ? 'flex-wrap' : ''}`}
@@ -1398,10 +1405,28 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
         {/* Shown, not announced: the announcer below reads out only what needs attention. */}
         <span
           data-testid="note-save-state"
-          className={`min-h-4 min-w-min break-words text-xs ${moveFailed || saveState === 'failed' ? 'text-[rgb(var(--danger-text))]' : 'text-[rgb(var(--muted))]'}`}
+          className={`${compactOffline ? 'sr-only' : 'min-h-4 min-w-min break-words text-xs'} ${moveFailed || saveState === 'failed' ? 'text-[rgb(var(--danger-text))]' : 'text-[rgb(var(--muted))]'}`}
         >
           {moveFailed ? t('moveFailed') : saveState === 'queued' ? queuedLabel : saveState === 'clean' ? '' : t(SAVE_STATE_KEY[saveState])}
         </span>
+        {compactOffline && (
+          <button
+            type="button"
+            data-note-offline=""
+            aria-expanded={offlineDetails}
+            aria-controls={offlineNoticeId}
+            onClick={() => setOfflineDetails(!offlineDetails)}
+            className="-my-1 flex min-w-0 items-center gap-1 py-1 text-left text-xs text-amber-800 dark:text-amber-300"
+          >
+            {storageCap && <TriangleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
+            <span>
+              {editing && <>{t(SAVE_STATE_KEY[saveState])} · </>}
+              {tabOnly ? t('offlineKeepOpen') : saveState === 'queued' ? t('savedOfflineHere') : !editing && t('offlineShort')}
+              {' '}{offlineHint}
+            </span>
+            <ChevronDown aria-hidden="true" className={`h-3.5 w-3.5 shrink-0 ${offlineDetails ? 'rotate-180' : ''}`} />
+          </button>
+        )}
         {/* A refused save (changed elsewhere, or its notebook is gone) has its own notice. */}
         {showsReportLink && (
           <span ref={reportRef} className="contents">
@@ -1957,9 +1982,12 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
     onRequestedNoteTaken()
     const chosen = notebooks.find((notebook) => notebook.id === requestedNote.notebook)
     // A stale widget destination must never fall back to another, possibly shared, notebook.
-    if (requestedNote.notebook !== null && (!chosen || !acceptsNewNote(chosen))) return
+    if (requestedNote.notebook !== null && (!chosen || !acceptsNewNote(chosen))) {
+      showErrorToast(t('widgetNotebookUnavailable'))
+      return
+    }
     void handleCreate(chosen?.id)
-  }, [requestedNote, initializing, notesLoaded, onRequestedNoteTaken, notebooks, handleCreate, acceptsNewNote])
+  }, [requestedNote, initializing, notesLoaded, onRequestedNoteTaken, notebooks, handleCreate, acceptsNewNote, t])
 
   // Run once New note is on again, so it can take the focus.
   useEffect(() => {
@@ -2162,7 +2190,7 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
     if (typeof document === 'undefined') return null
     const host = document.createElement('div')
     // An empty host (the closing view has no row) takes no space.
-    host.className = 'min-w-0 flex-1 empty:hidden'
+    host.className = 'min-w-0 max-w-[50%] empty:hidden'
     return host
   })
   // The height the row had the last time it was drawn, kept for the closing view (see ClosingNoteView). Zero until a row has been seen.
@@ -2214,6 +2242,7 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOnePane])
   const headingButtonHadFocus = useRef(false)
+  const desktopTitleRef = useRef<HTMLDivElement>(null)
   const headingRowRef = useRef<HTMLDivElement>(null)
   // The heading row's buttons hide when a closing save ends and the editor takes over. A button
   // that had focus would drop it to the page, so Back, in the bar on the same screen, takes it. The
@@ -2310,7 +2339,7 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
       {fingerprint && <FirstNotebookSetup fingerprint={fingerprint} />}
       {/* Always rendered, so screen readers announce the banner when it appears. While empty it
           takes back the gap it would add above the header. */}
-      <div aria-live="polite" data-testid="offline-live-region" className="empty:-mb-3">
+      <div aria-live="polite" data-testid="offline-live-region" data-note-offline-details="" className="empty:-mb-3">
         {!isOnline && (
           <div
             className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400"
@@ -2335,7 +2364,7 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
         </div>
         <div className={`ml-auto flex w-full min-w-0 items-center justify-end gap-1 md:gap-2 ${noteReplacesHeading ? layout.headingButtons : ''}`}>
           {!isPhone && !isAndroidBundle && !isLoading && visibleNotes.length > 0 && !(isOnePane && selectedNote) && <div
-            className="relative mr-auto min-w-0"
+            className="relative order-[-2] mr-auto min-w-0"
             style={{ width: isOnePane ? "100%" : listPane.width - 8 }}>
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[rgb(var(--muted))]" />
             <input
@@ -2372,6 +2401,8 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
               {renderNewNoteButton(headerCreateRef, focusHeaderNewNoteLost)}
             </FocusReporter>
           )}
+          {/* Keep the title after the toolbar actions in keyboard order. Enter moves into the body. */}
+          {selectedNote && <div ref={desktopTitleRef} className="relative order-[-1] ml-4 min-w-0 flex-1 empty:hidden" />}
         </div>
       </div>
 
@@ -2473,7 +2504,7 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
 
         <div className={`min-w-0 flex-1 max-md:pb-20 [[data-note-fit=on]_&]:pb-0 ${selectedNote ? 'flex' : layout.detailWhileClosed} min-h-0 flex-col gap-2`}>
           {/* The bar belongs to the page, so Back keeps focus when the editor is replaced. */}
-          {selectedNote && onePane && <NoteBar onePane={onePane} titleHost={titleHost} />}
+          {onePane && <NoteBar onePane={onePane} titleHost={titleHost} desktopTitleRef={desktopTitleRef} />}
           {selectedNote && closingNoteIds?.includes(selectedNote.id) ? (
             <ClosingNoteView note={selectedNote} titleHost={titleHost} rowHost={isOnePane ? null : rowHost} rowHeight={rowHeight} />
           ) : selectedNote && heldTextReopen === 'running' ? (
@@ -2491,6 +2522,7 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
               moveRunning={movingNoteIds.has(selectedNote.id)}
               notebooks={pickerNotebooks}
               offlineNoticeId={offlineNoticeId}
+              offlineHint={t(hasOfflineCopy ? 'offlineMoveHint' : 'offlineCreateHint')}
               onePane={onePane}
               titleHost={titleHost}
               rowHost={isOnePane ? null : rowHost}

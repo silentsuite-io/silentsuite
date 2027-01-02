@@ -27,6 +27,10 @@ it('accepts a one-time guide offer only as an explicit true value', () => {
 
 it('accepts a waiting destination only as an explicit true value', () => {
   const snapshot = { calendar: true, contacts: true, tasks: true, notesEditor: 'native' }
+  for (const phonePalette of ['ff', 'a'.repeat(67), 'x'.repeat(66), 123]) {
+    expect(androidSettingsReadResults.readPresentation.safeParse({ ...snapshot, phonePalette }).success).toBe(false)
+  }
+  expect(androidSettingsReadResults.readPresentation.safeParse({ ...snapshot, phonePalette: 'abcdef'.repeat(11) }).success).toBe(true)
   expect(androidSettingsReadResults.readPresentation.parse({ ...snapshot, destination: true }).destination).toBe(true)
   expect(androidSettingsReadResults.readPresentation.safeParse({ ...snapshot, destination: '/settings/' }).success).toBe(false)
 })

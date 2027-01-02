@@ -1,8 +1,15 @@
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, onTestFinished, vi } from 'vitest'
+import { createElement } from 'react'
+import { render } from '@testing-library/react'
+import { RootAuth } from '@/app/providers/root-auth'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { configPath, loadNextConfig } from './load-next-config'
+
+vi.mock('next/navigation', () => ({ usePathname: () => '/' }))
+vi.mock('@/app/providers/auth-provider', () => ({ AuthProvider: () => null }))
+vi.mock('@/app/components/mfa-sign-in-prompt', () => ({ MfaSignInPrompt: () => null }))
 
 // #744: a refused draft lives only in memory, marked Not saved. Reconnecting must
 // not reload the document, or that draft and its notice vanish without a trace.
@@ -43,8 +50,8 @@ describe('PWA reconnect (#744)', () => {
     const reload = vi.fn()
     const location = { origin: 'https://app.example', pathname: '/', reload }
     const navigator = { onLine: true, serviceWorker: {} }
-    const win = Object.assign(new EventTarget(), { location, navigator }) as EventTarget & Record<string, unknown>
-    const register = vi.fn()
+    const win = Object.assign(new EventTarget(), { location, navigator, workbox: undefined })
+    const register = vi.fn().mockResolvedValue(undefined)
     const Workbox = vi.fn(function (this: { register: typeof register }) { this.register = register })
     const put = vi.fn()
     const caches = { open: vi.fn(async () => ({ put })) }
@@ -57,6 +64,11 @@ describe('PWA reconnect (#744)', () => {
     win.addEventListener('online', appOnline)
 
     expect(Workbox).toHaveBeenCalledWith('https://app.example/sw.js', { scope: '/' })
+    // next-pwa exposes Workbox. RootAuth registers that instance on mount.
+    expect(register).not.toHaveBeenCalled()
+    vi.stubGlobal('workbox', win.workbox)
+    onTestFinished(() => { vi.unstubAllGlobals() })
+    render(createElement(RootAuth, null, null))
     expect(register).toHaveBeenCalledTimes(1)
 
     win.dispatchEvent(new Event('online'))
@@ -65,6 +77,7 @@ describe('PWA reconnect (#744)', () => {
     // Ordinary online handling still runs. next-pwa no longer fetches the start page into
     // its own "start-url" cache: "/" goes to the app-shell route (pwa-runtime-caching.js).
     expect(appOnline).toHaveBeenCalledTimes(1)
+    expect(register).toHaveBeenCalledTimes(1)
     expect(defines.__PWA_START_URL__).toBeUndefined()
     expect(fetch).not.toHaveBeenCalled()
     expect(caches.open).not.toHaveBeenCalled()

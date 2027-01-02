@@ -104,7 +104,6 @@ const nextConfig = {
           'app/(app)/settings/account/birthdays-setting',
           'app/(app)/settings/account/change-login-email',
           'app/(app)/settings/account/language-setting',
-          'app/(app)/settings/experimental/appearance-setting',
           'app/(app)/settings/experimental/browser-experiments',
           'app/(app)/settings/security/delete-account-section',
           'app/components/import/NoteImport',
@@ -166,7 +165,8 @@ const nextConfig = {
 const pwaConfig = withPWA({
   dest: 'public',
   disable: process.env.NODE_ENV === 'development' || staticBundle,
-  register: true,
+  // RootAuth handles the registration promise so a failure cannot escape at startup.
+  register: false,
   skipWaiting: true,
   // A reload on reconnect would erase drafts the app keeps only in memory, such as
   // refused typing marked Not saved (#744). Only the offline fallback page reloads.

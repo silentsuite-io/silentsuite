@@ -113,7 +113,7 @@ function usePinnedToVisualTop(ref: RefObject<HTMLElement | null>) {
 }
 
 /**
- * Where the notebook row of an open note is drawn on a computer: just above the bar, so Tab
+ * Where the notebook row of an open note is drawn on a computer: before the title in DOM order, so Tab
  * reaches the notebook, Preview and the note's menu before the title and the title is followed
  * by the text. The editor draws the row into host by a portal; the host is empty, and takes no
  * space, while no editor is showing (the closing view) and on a phone, where the row follows the
@@ -137,17 +137,19 @@ export function NoteRowSlot({ host }: { host: HTMLElement | null }) {
  * into titleHost by whichever of the editor or the closing view is showing, so the bar and Back
  * outlive both.
  */
-export function NoteBar({ onePane, titleHost }: { onePane: OnePaneBar; titleHost: HTMLElement | null }) {
+export function NoteBar({ onePane, titleHost, desktopTitleRef }: { onePane: OnePaneBar; titleHost: HTMLElement | null; desktopTitleRef?: RefObject<HTMLDivElement | null> }) {
   const ref = useRef<HTMLDivElement>(null)
   const slotRef = useRef<HTMLDivElement>(null)
   const previewSlotRef = useRef<HTMLDivElement>(null)
   usePinnedToVisualTop(ref)
   useLayoutEffect(() => {
-    const slot = slotRef.current
+    // Only move the title. Back and the Preview slot must stay mounted for focus handoff.
+    const slot = onePane.phone ? slotRef.current : desktopTitleRef?.current
     if (!slot || !titleHost) return
+    const focused = document.activeElement
     slot.appendChild(titleHost)
-    return () => titleHost.remove()
-  }, [titleHost])
+    if (focused instanceof HTMLElement && titleHost.contains(focused)) focused.focus({ preventScroll: true })
+  }, [titleHost, onePane.phone, desktopTitleRef])
   const previewHost = onePane.previewHost
   useLayoutEffect(() => {
     const slot = previewSlotRef.current
@@ -160,7 +162,7 @@ export function NoteBar({ onePane, titleHost }: { onePane: OnePaneBar; titleHost
       ref={ref}
       data-testid="note-bar"
       data-pinned-bar
-      className={`relative shrink-0 pb-2 ${onePane.bar} ${onePane.inset} ${onePane.previewInset}`}
+      className={onePane.phone ? `relative shrink-0 pb-2 ${onePane.bar} ${onePane.inset} ${onePane.previewInset}` : 'hidden'}
     >
       <div className={`absolute bottom-2 left-0 flex items-center ${onePane.backTop} ${onePane.backSlot}`}>{onePane.back}</div>
       {/* minmax(0,1fr): a bare grid column sizes to its content, and a long title of the closing view (one nowrap line) would widen the bar instead of ending in an ellipsis. */}

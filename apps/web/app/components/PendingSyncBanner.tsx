@@ -318,7 +318,10 @@ export function PendingSyncBanner() {
           toolbar that hides does not leave the cap too large), so the page below always keeps room. */}
       {/* Main pending/failed banner */}
       {(pendingCount > 0 || failedCount > 0 || (tabOnly && notices.length > 0)) && (
-      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-200">
+      <div
+        data-pending-count-only={pendingCount > 0 && !failedCount && !notices.length ? '' : undefined}
+        className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-200"
+      >
         <div className={MESSAGE_ITEM}>
           <CloudOff className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
 

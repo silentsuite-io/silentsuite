@@ -149,7 +149,7 @@ def test_address_book_child_without_a_current_owner_is_repaired_or_reported_by_t
     assert update.index("recordCurrentOwner()") < update.index("renameAccount(")
     assert parent.index("updateLocalAddressBooks(contactsProvider") < parent.index("LocalAddressBook.find(context, null, account)")
     # A child that would still refuse the run is reported before it could be dispatched.
-    dispatch = parent.split("for ((addressBookAccount, childIdentity) in childTargets) {", 1)[1]
+    dispatch = parent.split("for ((index, target) in childTargets.entries.withIndex()) {", 1)[1]
     assert dispatch.index("failRefusedContactsChild(") < dispatch.index("ContentResolver.requestSync(")
 
 
@@ -235,7 +235,7 @@ def test_compile_and_contacts_evidence_failures_do_not_block_real_children():
     assert "return@synchronized" not in child_writer
     assert "return@synchronized" not in lifecycle_finisher
     dispatch = address_books.split("val childAccounts", 1)[1]
-    before_children, _ = dispatch.split("for ((addressBookAccount, childIdentity) in childTargets)", 1)
+    before_children, _ = dispatch.split("for ((index, target) in childTargets.entries.withIndex())", 1)
     assert "return Completion.DISPATCHED" not in before_children
     assert "syncResult.stats.numIoExceptions++" in before_children
     assert "if (attemptId == null || mainIdentity == null || childTargets.size != childAccounts.size)" in before_children
@@ -269,7 +269,7 @@ def test_failed_contacts_admission_is_repaired_before_real_children_complete():
     assert "attemptId = attemptId" in attachment
     assert "contacts = ContactsGeneration(expected)" in attachment
     assert "signalPersistenceRetry(syncResult)" in address_books
-    assert "for ((addressBookAccount, childIdentity) in childTargets)" in address_books
+    assert "for ((index, target) in childTargets.entries.withIndex())" in address_books
 
 
 def test_status_rows_use_the_exact_approved_copy():
@@ -479,7 +479,7 @@ def test_fresh_emulator_runtime_shards_are_ledger_derived_and_preserve_remaining
             for method in re.findall(r"@Test\s+fun\s+(\w+)", source.read_text(encoding="utf-8"))
         )
     ledger_size = sum(len(methods) for methods in ledger["classes"].values())
-    assert len(canonical) == len(runtime_methods) == ledger_size == 445
+    assert len(canonical) == len(runtime_methods) == ledger_size == 446
     assert canonical == runtime_methods
     # Every instrumentation test class must run somewhere: the ledger, or a dedicated runner script.
     # Without this, a new class that nobody adds to the ledger compiles but never executes.
@@ -501,7 +501,7 @@ def test_fresh_emulator_runtime_shards_are_ledger_derived_and_preserve_remaining
         sum(len(ledger["classes"][class_name]) for class_name in ledger["shards"][key])
         for key in api36
     )
-    assert tuple(len(api36[key]) for key in api36) == (22, 42, 8, 235, 138)
+    assert tuple(len(api36[key]) for key in api36) == (22, 42, 8, 236, 138)
     linked_calendar_methods = {
         "anAppliedLinkedEditProjectsOnceAndLaterProviderRefreshesStayClean",
         "aCreateReceiptPreservesANewerDeviceEditWithoutDuplicatingTheNativeEvent",
@@ -550,7 +550,7 @@ def test_fresh_emulator_runtime_shards_are_ledger_derived_and_preserve_remaining
         "29:status-routes": api36["36:status-routes"],
         "29:sibling-routes": api36["36:sibling-routes"],
     }
-    assert tuple(len(part) for part in api29.values()) == (30, 42, 235, 138)
+    assert tuple(len(part) for part in api29.values()) == (30, 42, 236, 138)
     assert sum(len(part) for part in api29.values()) == len(set().union(*api29.values())) == len(canonical)
     assert set().union(*api29.values()) == canonical
     wrapper_pairs = {tuple(wrapper.split("#", 1)) for wrapper in wrappers}
@@ -602,7 +602,7 @@ def test_fresh_emulator_runtime_shards_are_ledger_derived_and_preserve_remaining
     assert "focused-runtime-ledger-v1.json" in assertion
     assert "object_pairs_hook=reject_duplicate_keys" in assertion
     assert "canonical={(class_name,method)" in assertion
-    assert "expected_sizes={'29:account-dashboard':30,'29:first-run-setup':42,'29:status-routes':235,'29:sibling-routes':138,'35:all':445,'36:account-dashboard':22,'36:first-run-setup':42,'36:launcher-recovery':8,'36:sibling-routes':138,'36:status-routes':235}" in assertion
+    assert "expected_sizes={'29:account-dashboard':30,'29:first-run-setup':42,'29:status-routes':236,'29:sibling-routes':138,'35:all':446,'36:account-dashboard':22,'36:first-run-setup':42,'36:launcher-recovery':8,'36:sibling-routes':138,'36:status-routes':236}" in assertion
     assert "API 29 execution shards are not a disjoint cover of the canonical runtime ledger" in assertion
     assert '"29:account-dashboard": 30' in script
     assert "io.silentsuite.sync.ui.ColorParityRuntimeTest" in ledger["shards"]["36:status-routes"]

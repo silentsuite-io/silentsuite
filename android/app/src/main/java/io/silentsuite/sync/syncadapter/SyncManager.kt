@@ -64,6 +64,7 @@ internal fun cancelledIfInterrupted(
 ): SyncManager.ProviderOutcome = try {
     sync()
 } catch (_: InterruptedException) {
+    SystemSyncPolicy.markInterrupted()
     onInterrupted()
     SyncManager.ProviderOutcome.CANCELLED
 }
@@ -357,25 +358,23 @@ constructor(protected val context: Context, protected val account: Account, prot
             syncResult.stats.numSkippedEntries += conditional.held.size.coerceAtLeast(1).toLong()
             syncResult.stats.numIoExceptions++
             // SyncResult takes seconds since the epoch, not a duration.
-            syncResult.delayUntil = maxOf(syncResult.delayUntil,
-                System.currentTimeMillis() / 1000 + Constants.DEFAULT_RETRY_DELAY)
+            syncResult.deferRetry()
             return ProviderOutcome.FAILURE
         } catch (e: IOException) {
             Logger.log.log(Level.WARNING, "I/O exception during sync, trying again later", e)
             syncResult.stats.numIoExceptions++
             return ProviderOutcome.FAILURE
         } catch (e: TemporaryServerErrorException) {
-            syncResult.stats.numIoExceptions++
-            syncResult.delayUntil = Constants.DEFAULT_RETRY_DELAY
+            syncResult.temporaryFailure(e)
             return ProviderOutcome.FAILURE
         } catch (e: ConnectionException) {
+            // Android backs off repeated connection failures and can retry on reconnect.
             syncResult.stats.numIoExceptions++
-            syncResult.delayUntil = Constants.DEFAULT_RETRY_DELAY
             return ProviderOutcome.FAILURE
         } catch (_: StaleSyncRunException) {
             return ProviderOutcome.CANCELLED
         } catch (e: InterruptedException) {
-            // Restart sync if interrupted
+            SystemSyncPolicy.markInterrupted()
             syncResult.fullSyncRequested = true
             return ProviderOutcome.CANCELLED
         } catch (_: RustSyncException) {

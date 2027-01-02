@@ -21,12 +21,23 @@ export function captureErasureOwner() {
 type Owner = ReturnType<typeof captureErasureOwner>
 type Challenge = { operationId: string; expiresAt: number }
 const holds = ['ownership_review', 'address_cooldown', 'payment_review', 'bitcoin_24_days', 'bitcoin_48_days'] as const
-type Failure = typeof holds[number] | 'auth' | 'invalid' | 'passwordError' | 'limited' | 'unavailable' | 'unknown' | 'changed'
+type Failure = Date | typeof holds[number] | 'auth' | 'invalid' | 'passwordError' | 'limited' | 'unavailable' | 'unknown' | 'changed'
 export type ErasureResult = Challenge | Failure | 'accepted' | { mfa: MfaError }
 
-function billingFailure(status: number, error: unknown): Failure {
+export function paymentRetryDate(value: unknown): Date | undefined {
+  if (typeof value !== 'string') return
+  const date = new Date(value)
+  if (!Number.isFinite(date.getTime()) || date.toISOString() !== value) return
+  // Never round down into the last minute of the hold.
+  return new Date(Math.ceil(date.getTime() / 60000) * 60000)
+}
+
+function billingFailure(status: number, error: unknown, retryAt?: unknown): Failure {
   if (status === 401 || status === 403) return 'auth'
   if (status === 429) return 'limited'
+  if (status === 409 && (error === 'bitcoin_24_days' || error === 'bitcoin_48_days')) {
+    return paymentRetryDate(retryAt) ?? error
+  }
   if (status === 409) return holds.find(key => key === error) ?? 'invalid'
   if (status === 400 || status === 422) return 'invalid'
   return 'unavailable'
@@ -51,7 +62,7 @@ export async function requestErasureCode(owner: Owner): Promise<Challenge | Fail
     if (!response) return 'changed'
     const body = await response.json().catch(() => null)
     if (!owner.current()) return 'changed'
-    if (response.status !== 200) return billingFailure(response.status, body?.error)
+    if (response.status !== 200) return billingFailure(response.status, body?.error, body?.retryAt)
     const expiresAt = Date.parse(body?.expiresAt)
     if (typeof body?.operationId !== 'string' || !operationPattern.test(body.operationId)
       || typeof body.expiresAt !== 'string' || !(expiresAt > Date.now())) return 'unavailable'
@@ -110,7 +121,7 @@ export async function confirmErasure(
     // The proof is single-use. A missing receipt cannot establish whether the request committed.
     if (response.status >= 400 && response.status < 500 && response.status !== 408) {
       if (stored) forgetErasure(stored)
-      return billingFailure(response.status, body?.error)
+      return billingFailure(response.status, body?.error, body?.retryAt)
     }
   } catch {
     if (!submitted) return 'unavailable'

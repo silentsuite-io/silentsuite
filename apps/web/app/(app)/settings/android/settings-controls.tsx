@@ -1,5 +1,6 @@
 'use client'
 
+import { AppearanceSetting } from '../experimental/appearance-setting'
 import { useSyncStore } from '@/app/stores/use-sync-store'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
 import { haptic } from '@/app/lib/haptics'
@@ -618,6 +619,14 @@ export function AndroidSettingsControls({ topic, plan }: {
   }
 
   function appearanceRows() {
+    const warningLabels = {
+      missing: t('calendarAppMissing'),
+      blocked: t('calendarNotificationsBlocked'),
+      uncertain: t('calendarRemindersUncertain'),
+    }
+    const calendar = account?.integrations.calendar
+    const warning = calendar?.availability === 'ready' && calendar.mode !== 'webOnly'
+      ? account?.calendarReminderWarning : undefined
     const blocked = (['calendar', 'tasks'] as const).filter(type =>
       account?.integrations[type].mode === 'webOnly' && !reminders?.[type])
     const reminderStatus = !reminders?.enabled ? null
@@ -646,6 +655,7 @@ export function AndroidSettingsControls({ topic, plan }: {
         {account?.useWebHome && reminders && (
           <Group>
             <SwitchRow label={t('enableReminders')} checked={reminders.enabled} onChange={enabled => void run({ operation: 'setReminders', args: { enabled } })} />
+            {warning && <div role="status"><NoticeRow>{warningLabels[warning]}</NoticeRow></div>}
             {reminderStatus && <div role="status"><NoticeRow>{reminderStatus}</NoticeRow></div>}
             {reminders.enabled && !reminders.retrying && blocked.map(type => (
               <Row key={type} label={t('remindersBlocked', { type: integrationLabels[type] })} onClick={open({ operation: 'removePhoneCopies', args: { type } })} />
@@ -862,13 +872,14 @@ export function AndroidSettingsControls({ topic, plan }: {
         {rows()}
       </fieldset>
       {topic === 'sync' && <OfflineCopySetting />}
+      {appearance && <AppearanceSetting android />}
       {topic === 'appearance' && (
         <Group>
           <ChoiceRow label={languageLabel} value={device?.appLanguage ?? undefined} placeholder={placeholder}
             disabled={busy || device?.appLanguage === undefined} options={androidAppLanguages}
             labels={{ system: t('followSystem'), en: 'English', de: 'Deutsch', it: 'Italiano', ru: 'Русский' }}
             onChange={language => void run({ operation: 'setAppLanguage', args: { language } })} />
-          <ChoiceRow label={t('theme')} value={themeModes.find(mode => mode === theme)} options={themeModes} labels={themeLabels} onChange={chooseTheme} />
+          <ChoiceRow label={t('theme')} value={themeModes.find(mode => mode === theme)} disabled={busy} options={themeModes} labels={themeLabels} onChange={chooseTheme} />
         </Group>
       )}
     </div>

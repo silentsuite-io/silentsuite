@@ -196,6 +196,9 @@ describe('Notes in the Android bundle', () => {
     })
     await changeOwner('web')
     await screen.findByRole('button', { name: /Choose the notebook for a new note: Work/ })
+    expect(useToastStore.getState().toasts).toContainEqual(expect.objectContaining({
+      message: 'No note was created. You can’t add notes to this notebook right now.',
+    }))
     expect(createNote).not.toHaveBeenCalled()
   })
 
