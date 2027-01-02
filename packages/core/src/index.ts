@@ -258,6 +258,22 @@ export { parseICalDurationSeconds } from './utils/ical-duration.js';
 
 // Recurrence expansion
 export { nextTaskOccurrence } from './models/task-recurrence.js';
+export {
+  LONG_STRETCH_SECONDS,
+  hasOtherTaskLinks,
+  startTaskTimer,
+  stopTaskTimer,
+  taskAncestors,
+  taskDescendants,
+  taskParentUid,
+  taskTimeRecord,
+  taskTimerStretch,
+  taskTimeTotal,
+  taskTree,
+  withTaskParent,
+  withTaskTime,
+} from './models/task-links.js';
+export type { TaskTime, TaskTree } from './models/task-links.js';
 export { untilDateBefore, untilTimeBefore, occurrenceWallClock } from './utils/recurrence.js';
 export type { RecurrenceOptions } from './utils/recurrence.js';
 export {
