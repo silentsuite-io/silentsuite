@@ -5,14 +5,24 @@ on:
     paths:
       - native/linux/**
       - native/core/**
+      - native/parity/**
+      - apps/web/public/icon-512.png
+      - apps/web/public/logo-shield.svg
+      - packages/core/src/utils/windows-zones.ts
+      - desktop/test/fixtures/**
       - android/scripts/build-etebase-client-16kb.sh
       - android/scripts/etebase-rs-*.patch
       - .github/workflows/native-linux.yml
   push:
-    branches: [main]
+    branches: [main, 'feature/native-**']
     paths:
       - native/linux/**
       - native/core/**
+      - native/parity/**
+      - apps/web/public/icon-512.png
+      - apps/web/public/logo-shield.svg
+      - packages/core/src/utils/windows-zones.ts
+      - desktop/test/fixtures/**
       - android/scripts/build-etebase-client-16kb.sh
       - android/scripts/etebase-rs-*.patch
       - .github/workflows/native-linux.yml
@@ -20,16 +30,16 @@ on:
 permissions:
   contents: read
 
-# A newer push to the same pull request cancels its superseded run. Every other
-# event gets a group of its own run, so main pushes are never cancelled.
+# One run for each branch and for each pull request from it: a newer push cancels the older run, and a
+# push to a branch with an open pull request does not run twice. Pushes to main are never cancelled.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.event.pull_request.head.label || format('{0}:{1}', github.repository_owner, github.ref_name) }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   app:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: native/linux
@@ -41,27 +51,93 @@ jobs:
         with:
           toolchain: '1.98.0'
           components: clippy, rustfmt
-      - name: Install GTK and the screenshot tools
+      - name: Install GTK and the test tools
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
-            libgtk-4-dev libadwaita-1-dev adwaita-icon-theme \
-            xvfb xauth dbus xdotool imagemagick \
+            libgtk-4-dev libadwaita-1-dev libsecret-1-dev adwaita-icon-theme librsvg2-common \
+            xvfb xauth openbox dbus xdotool imagemagick \
+            at-spi2-core gir1.2-atspi-2.0 python3-gi gnome-keyring \
+            gsettings-desktop-schemas \
             fonts-cantarell fonts-noto-cjk fonts-noto-color-emoji
       - name: Check out and patch etebase-rs
         run: ../core/scripts/prepare-etebase.sh
       - name: Build
         run: cargo build --locked
-      - name: Take a screenshot
-        run: |
-          xvfb-run -a -s '-screen 0 1100x760x24' dbus-run-session -- \
-            scripts/screenshot.sh target/debug/silentsuite "$RUNNER_TEMP/linux-month.png"
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - name: Unit tests
+        run: cargo test --locked
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
-          name: linux-app-screenshot
-          path: ${{ runner.temp }}/linux-month.png
-          if-no-files-found: error
+          node-version: '22.23.5'
+          package-manager-cache: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.12'
+      # The same local server and certificates as in native-core.yml.
+      - name: Prepare the sync server
+        working-directory: .
+        run: |
+          pnpm --filter @silentsuite/core install --frozen-lockfile
+          python -m venv "$RUNNER_TEMP/server-venv"
+          "$RUNNER_TEMP/server-venv/bin/python" -m pip install --require-hashes --only-binary=:all: -r server/requirements.txt
+          bash desktop/test/fixtures/make-certs.sh "$RUNNER_TEMP/test-ca"
+          node desktop/test/fixtures/hosts.mjs | sudo tee -a /etc/hosts >/dev/null
+      - name: UI tests
+        # The system's Python has the bindings for the accessibility bus.
+        run: |
+          node tests/run.mjs "$RUNNER_TEMP/test-ca" "$RUNNER_TEMP/server-venv/bin/python" \
+            xvfb-run -a -s '-screen 0 1300x860x24' dbus-run-session -- \
+            /usr/bin/python3 tests/ui.py target/debug/silentsuite "$RUNNER_TEMP/screenshots"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: ${{ !cancelled() }}
+        with:
+          name: linux-screenshots
+          path: ${{ runner.temp }}/screenshots
+          if-no-files-found: ignore
       - name: Lint
+        if: ${{ !cancelled() }}
         run: |
           cargo fmt --check
           cargo clippy --locked --all-targets -- -D warnings
+
+  # The app next to the web app: native/parity/compare.py lays these beside the pictures of the web.
+  pictures:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: native/linux
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check that the styles and icons are made from the web's values
+        run: python3 ../parity/gtk.py --check
+      - uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # master
+        with:
+          toolchain: '1.98.0'
+      - name: Install GTK and the test tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            libgtk-4-dev libadwaita-1-dev libsecret-1-dev adwaita-icon-theme librsvg2-common \
+            xvfb xauth openbox xcompmgr dbus xdotool imagemagick locales \
+            at-spi2-core gir1.2-atspi-2.0 python3-gi \
+            gsettings-desktop-schemas \
+            fonts-noto-cjk fonts-noto-color-emoji
+          sudo locale-gen en_GB.UTF-8
+      - name: Check out and patch etebase-rs
+        run: ../core/scripts/prepare-etebase.sh
+      - name: Build
+        run: cargo build --locked
+      - name: Take the pictures
+        run: |
+          xvfb-run -a -s '-screen 0 1280x837x24' dbus-run-session -- \
+            /usr/bin/python3 tests/pictures.py target/debug/silentsuite "$RUNNER_TEMP/pictures"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: ${{ !cancelled() }}
+        with:
+          name: linux-pictures
+          path: ${{ runner.temp }}/pictures
+          if-no-files-found: ignore

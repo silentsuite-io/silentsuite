@@ -1,117 +1,122 @@
 //! The SilentSuite app for Linux. It draws what the core returns and holds no data of its own.
 
+mod app;
+mod calendar_page;
+mod contact_editor;
+mod contacts;
+mod dates;
+mod editor;
+mod event;
+mod event_fields;
+mod form;
+mod frame;
+mod labels;
+mod layout;
+mod look;
+mod model;
+mod moment_row;
 mod month;
+mod notes;
+mod paint;
+mod popup;
+mod preferences;
+mod question;
+mod reminders;
+mod search;
+mod secrets;
+mod series_question;
+mod shell;
+mod sign_in;
+mod small_calendar;
+mod task_editor;
+mod tasks;
+mod week;
+mod window;
 
+use std::fs::{DirBuilder, File, TryLockError};
+use std::os::unix::fs::DirBuilderExt;
 use std::sync::Arc;
 
 use adw::prelude::*;
-use gtk::{gdk, glib};
-use silentsuite_core::{ChangeListener, CivilDate, CoreChange, CoreClient};
+use gtk::{gio, glib};
+use silentsuite_core::CoreClient;
 
-use month::MonthView;
+use window::MainWindow;
 
-const APP_ID: &str = "io.silentsuite.SilentSuite";
+const DEMO_ID: &str = "io.silentsuite.SilentSuite.Demo";
+const SERVICE: &str = "--gapplication-service";
 
 fn main() -> glib::ExitCode {
-    let app = adw::Application::builder().application_id(APP_ID).build();
-    app.connect_startup(|_| load_style());
-    app.connect_activate(activate);
-    app.run()
-}
-
-fn activate(app: &adw::Application) {
-    if let Some(window) = app.active_window() {
-        window.present();
-        return;
+    // A made-up account in memory, for the UI tests.
+    let is_demo = is_given("--demo");
+    if is_demo {
+        dates::stop_demo_clock();
     }
-
-    let now = glib::DateTime::now_local().expect("the clock is set");
-    let today = CivilDate {
-        year: now.year(),
-        month: now.month(),
-        day: now.day_of_month(),
-    };
-    let client = CoreClient::fake(today).expect("the core starts");
-    let month = MonthView::new(client.clone(), today);
-    month.refresh();
-
-    let (sender, changes) = async_channel::unbounded();
-    client.set_listener(Arc::new(Listener(sender)));
-    glib::spawn_future_local(glib::clone!(
-        #[strong]
-        month,
-        async move {
-            while let Ok(change) = changes.recv().await {
-                if change != CoreChange::Sync {
-                    month.refresh();
-                }
-            }
+    let in_background = is_given(reminders::BACKGROUND);
+    let app = adw::Application::builder()
+        .application_id(if is_demo { DEMO_ID } else { app::ID })
+        .build();
+    glib::set_application_name(app::NAME);
+    app.connect_startup(|app| {
+        look::load();
+        let quit = gio::ActionEntry::builder("quit")
+            .activate(|app: &adw::Application, _, _| app.quit())
+            .build();
+        // A click on a notification comes here if the app was closed. The window has its own.
+        let opens = ["open-event", "open-task"].map(|name| {
+            gio::ActionEntry::builder(name)
+                .parameter_type(Some(glib::VariantTy::STRING))
+                .activate(|app: &adw::Application, _, _| app.activate())
+                .build()
+        });
+        app.add_action_entries([quit]);
+        app.add_action_entries(opens);
+        for (action, keys) in window::KEYS {
+            app.set_accels_for_action(action, keys);
         }
-    ));
-
-    let previous = gtk::Button::builder()
-        .icon_name("go-previous-symbolic")
-        .tooltip_text("Previous month")
-        .build();
-    let next = gtk::Button::builder()
-        .icon_name("go-next-symbolic")
-        .tooltip_text("Next month")
-        .build();
-    let back = gtk::Button::with_label("Today");
-    previous.connect_clicked(glib::clone!(
-        #[strong]
-        month,
-        move |_| month.move_by(-1)
-    ));
-    next.connect_clicked(glib::clone!(
-        #[strong]
-        month,
-        move |_| month.move_by(1)
-    ));
-    back.connect_clicked(glib::clone!(
-        #[strong]
-        month,
-        move |_| month.show_today()
-    ));
-
-    let header = adw::HeaderBar::builder()
-        .title_widget(month.title())
-        .build();
-    header.pack_start(&previous);
-    header.pack_start(&next);
-    header.pack_start(&back);
-
-    let content = adw::ToolbarView::builder().content(month.grid()).build();
-    content.add_top_bar(&header);
-
-    adw::ApplicationWindow::builder()
-        .application(app)
-        .title("SilentSuite")
-        .default_width(1100)
-        .default_height(760)
-        .content(&content)
-        .build()
-        .present();
+    });
+    // Starting the app a second time comes here too, in the copy that already runs.
+    app.connect_activate(move |app| match app.active_window() {
+        Some(window) => window.present(),
+        None => match open_core(is_demo) {
+            Ok(client) => MainWindow::open(app, client, !in_background),
+            Err(problem) => window::open_problem(app, &format!("{} {problem}", app::NAME)),
+        },
+    });
+    let mut arguments = vec!["silentsuite"];
+    // The desktop starts it this way for a click on a notification, and then says what to open.
+    if is_given(SERVICE) {
+        arguments.push(SERVICE);
+    }
+    app.run_with_args(&arguments)
 }
 
-/// The core calls this on its own thread; the channel brings the change to the main loop.
-struct Listener(async_channel::Sender<CoreChange>);
-
-impl ChangeListener for Listener {
-    fn changed(&self, change: CoreChange) {
-        // It fails only when the window is gone.
-        let _ = self.0.try_send(change);
-    }
+fn is_given(option: &str) -> bool {
+    std::env::args().any(|argument| argument == option)
 }
 
-fn load_style() {
-    let provider = gtk::CssProvider::new();
-    provider.load_from_string(include_str!("style.css"));
-    if let Some(display) = gdk::Display::default() {
-        gtk::style_context_add_provider_for_display(
-            &display,
-            &provider,
-            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
-        );
+/// Gives what goes wrong after the name of the app.
+fn open_core(is_demo: bool) -> Result<Arc<CoreClient>, &'static str> {
+    const FAILED: &str = "Could Not Start";
+
+    if is_demo {
+        return CoreClient::fake(dates::today()).map_err(|_| FAILED);
     }
+    let folder = glib::user_data_dir().join(app::ID);
+    DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&folder)
+        .map_err(|_| FAILED)?;
+    // Two cores in one folder could spend the same session. GTK already keeps to one copy of the
+    // app for each desktop session; this is for a user who has two.
+    let lock = File::create(folder.join("lock")).map_err(|_| FAILED)?;
+    match lock.try_lock() {
+        // Never closed: the lock lasts until the app ends, also after a crash.
+        Ok(()) => std::mem::forget(lock),
+        Err(TryLockError::WouldBlock) => return Err("Is Already Running"),
+        Err(TryLockError::Error(_)) => return Err(FAILED),
+    }
+    let folder = folder.into_os_string().into_string().map_err(|_| FAILED)?;
+    CoreClient::open(folder, Arc::new(secrets::Keyring)).map_err(|_| FAILED)
 }
