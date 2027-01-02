@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import AppKit
 import XCTest
 
 /// Apple's own check for screen readers, and a walk with the Tab key, in every view and editor. The
@@ -229,6 +230,23 @@ final class KeyboardTests: AppTestCase {
         XCTAssertEqual(problems, [])
     }
 
+    /// The green line left of the control, as on the screen. The accessibility tree only has the focus itself.
+    private func checkMark(around control: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        let deadline = Date().addingTimeInterval(5)
+        repeat {
+            let shot = XCUIScreen.main.screenshot()
+            guard let pixels = NSBitmapImageRep(data: shot.pngRepresentation) else { break }
+            let scale = CGFloat(pixels.pixelsWide) / shot.image.size.width
+            let (edge, middle) = (control.frame.minX, control.frame.midY)
+            // The line is 2 wide and 2 away.
+            let colors = (Int((edge - 6) * scale)...Int(edge * scale)).compactMap {
+                pixels.colorAt(x: $0, y: Int(middle * scale))
+            }
+            if colors.contains(where: { $0.greenComponent - $0.redComponent > 0.3 }) { return }
+        } while Date() < deadline
+        XCTFail("No mark around \(control)", file: file, line: line)
+    }
+
     func testRecurringScopeKeyboardAndCancel() {
         let app = launchDemo()
         event("Stand-up", in: app).click()
@@ -239,13 +257,13 @@ final class KeyboardTests: AppTestCase {
         XCTAssertTrue(cancel.waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["This and all future events"].exists)
         waitForFocus("cancel-series")
-        // The mark is drawn after the focus has moved.
-        Thread.sleep(forTimeInterval: 0.6)
+        checkMark(around: cancel)
         screenshot(app, "series-question-keyboard")
         for id in ["Only This Event", "All Events", "cancel-series"] {
             app.typeKey(.tab, modifierFlags: [])
             XCTAssertTrue(controls().contains { $0.hasFocus && $0.text.contains(id) }, id)
         }
+        checkMark(around: cancel)
         app.typeKey(.space, modifierFlags: [])
         XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
         XCTAssertEqual(titleField(app).value as? String, "Still editing")

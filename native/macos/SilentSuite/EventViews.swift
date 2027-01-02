@@ -71,7 +71,7 @@ extension DayEvent {
     var gridTitle: String { (occurrence.repeats ? "↻ " : "") + title }
 }
 
-struct GridEventStyle: ButtonStyle {
+struct GridEventStyle: FocusButtonStyle {
     let event: DayEvent
     // Schedule-X renders Week's all-day bars as date-grid-event, separate from timed and Month chips.
     enum Kind { case timed, month, allDay, continuation }
@@ -80,7 +80,7 @@ struct GridEventStyle: ButtonStyle {
     @Environment(\.colorScheme) private var scheme
     @State private var hovered = false
 
-    func makeBody(configuration: Configuration) -> some View {
+    func face(_ configuration: ButtonStyleConfiguration) -> some View {
         configuration.label
             .foregroundStyle(Look.foreground)
             .lineLimit(1)
