@@ -40,9 +40,11 @@ class LocalTaskList private constructor(
          * token survived in the app's own cache.
          *
          * Lists marked v1 may hold times resolved with ical4j's 2020 zone rules: the provider keeps
-         * the instant it is given. v2 means every task was stored again with the current rules.
+         * the instant it is given. Lists marked v2 may lack the start of a task due on the same day,
+         * which an edit here would remove from the account too. v3 means every task was stored again
+         * with the current rules.
          */
-        internal const val POPULATED = "silentsuite.tasks.populated.v2"
+        internal const val POPULATED = "silentsuite.tasks.populated.v3"
 
         fun tasksProviderAvailable(context: Context, provider: ProviderName): Boolean =
                 context.packageManager.resolveContentProvider(provider.authority, 0) != null

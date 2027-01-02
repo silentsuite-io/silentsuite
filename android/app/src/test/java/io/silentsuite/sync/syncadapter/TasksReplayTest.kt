@@ -30,13 +30,18 @@ class TasksReplayTest {
         assertFalse(replayKeepsStoredRevision(true, true, true, "a", "a"))
     }
 
-    @Test fun `a list last filled with the old zone rules is stored again once`() {
-        val old = TaskListListing.stored("silentsuite.tasks.populated.v1", "2")
+    @Test fun `a list last filled with older rules is stored again once`() {
+        // v1: old zone rules. v2: no start for tasks due on the same day.
+        for (version in listOf("v1", "v2")) storedAgainOnce("silentsuite.tasks.populated.$version")
+    }
+
+    private fun storedAgainOnce(oldMarker: String) {
+        val old = TaskListListing.stored(oldMarker, "2")
         assertTrue(old.needsReplay("2"))
         assertFalse(replayKeepsStoredRevision(true, old.populated, false, "a", "a"))
 
         // An interrupted listing leaves the old marker, so the next run stores every task again.
-        var marker = "silentsuite.tasks.populated.v1"
+        var marker = oldMarker
         completeAppliedListing(false, "2") { marker = LocalTaskList.POPULATED }
         assertTrue(TaskListListing.stored(marker, "2").needsReplay("2"))
 
