@@ -27,6 +27,7 @@ interface AccountDetails {
 
 export default function AccountPage() {
   const labels = useTranslations('SettingsAccountOptions')
+  const subscription = useTranslations('SubscriptionPage')
   const locale = useLocale()
   const nav = useTranslations('SettingsNavigation')
   const android = useTranslations('AndroidSettings')
@@ -74,7 +75,11 @@ export default function AccountPage() {
           : formatDate(d, dateFormat)
       })()
     : '—'
-  const status = hostedPlan === 'free' ? 'Free' : ownServer ? labels('own') : (account?.provisioningStatus ?? (isAndroidBundle ? android('unavailable') : labels('trial')))
+  const provisioning = account?.provisioningStatus
+  const status = hostedPlan === 'free' ? 'Free' : ownServer ? labels('own')
+    : provisioning && ['active', 'trialing', 'past_due', 'cancelled', 'expired', 'trial_ended'].includes(provisioning)
+      ? subscription('status', { status: provisioning })
+      : (provisioning ?? (isAndroidBundle ? android('unavailable') : labels('trial')))
 
   if (isAndroidBundle) return (
     <AndroidAccount email={email} plan={loading ? '' : status.replace(/_/g, ' ')} createdAt={createdAt} server={connectedServer}

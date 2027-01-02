@@ -597,6 +597,21 @@ describe('EventDialog edit calendar selection', () => {
     })
   })
 
+  it.each([
+    [10080, '1 week before'], [20160, '2 weeks before'], [4320, '3 days before'], [120, '2 hours before'],
+  ])('shows %i minutes in the largest whole unit and keeps custom entry editable', (minutes, label) => {
+    const event = makeEvent({ alarms: [{ action: 'DISPLAY', trigger: `-PT${minutes}M`, description: 'Existing event' }] })
+    renderWithIntl(<EventDialog mode="edit" event={event} onClose={mocks.onClose} />)
+    const select = screen.getByLabelText('Reminder 1')
+    expect(select).toHaveDisplayValue(label)
+    fireEvent.change(select, { target: { value: 'custom' } })
+    const input = screen.getByLabelText('Custom reminder 1 minutes before')
+    fireEvent.change(input, { target: { value: '120' } })
+    expect(input).toBeInTheDocument()
+    fireEvent.blur(input)
+    expect(select).toHaveDisplayValue('2 hours before')
+  })
+
   it('preserves imported custom minute reminders when saving unchanged', async () => {
     const event = makeEvent({
       alarms: [{ action: 'DISPLAY', trigger: '-PT11M', description: 'Existing event' }],

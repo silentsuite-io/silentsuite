@@ -1,5 +1,6 @@
 'use client'
 
+import { reminderLabel } from '@/app/lib/reminder-label'
 import { ToolbarSearch, useToolbarSearch } from '@/app/components/ToolbarSearch'
 import { CreateButton } from '@/app/components/CreateButton'
 import { PrivateLinks } from '@/app/components/PrivateLinks'
@@ -1012,10 +1013,7 @@ function TaskDialog({
                       <option key={option} value={option}>
                         {option === '' ? tp('noReminder')
                           : option === '0' ? tp('atDueTime')
-                            : option === '60' ? tr('hourBefore')
-                              : option === '1440' ? tr('dayBefore')
-                                : Number(option) % 1440 === 0 ? tr('daysBefore', { count: Number(option) / 1440 })
-                                  : tr('minutesBefore', { count: Number(option) })}
+                            : reminderLabel(Number(option), tr)}
                       </option>
                     ))}
                   </select>

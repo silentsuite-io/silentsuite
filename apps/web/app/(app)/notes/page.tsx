@@ -496,6 +496,7 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
 }) {
   const t = useTranslations('Notes')
   const updateNote = useNoteStore((s) => s.updateNote)
+  const copyLocale = useLocale()
   const saveNoteCopy = useNoteStore((s) => s.saveNoteCopy)
   const accountEpoch = useRef(getAccountEpoch()).current
   const titleRef = useRef<HTMLTextAreaElement>(null)
@@ -981,6 +982,7 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
     if (refusal === null && !letGo && copy === 'idle' && !notebookUnusable) setCopyFromFailedSave(true)
     setCopy('running')
     const running = saveNoteCopy(note.id, {
+      copyLocale,
       draft: draftRef.current,
       base: lineageRef.current.base,
       failed: refusal ?? 'error',
