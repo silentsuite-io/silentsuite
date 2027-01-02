@@ -67,6 +67,8 @@ class Contact {
 
     var anniversary: Anniversary? = null
     var birthDay: Birthday? = null
+    /** dates other than birthday and anniversary, [PROPERTY_AB_DATE] in the vCard */
+    val otherDates = LinkedList<OtherDate>()
 
     var photo: ByteArray? = null
 
@@ -76,6 +78,9 @@ class Contact {
 
     /** unknown properties in text VCARD format */
     var unknownProperties: String? = null
+
+    /** @param date as the phone stores it: `yyyy-MM-dd`, or `--MM-dd` without a year */
+    data class OtherDate(val date: String, val label: String?)
 
 
     companion object {
@@ -90,6 +95,8 @@ class Contact {
         const val PROPERTY_PHONETIC_MIDDLE_NAME = "X-PHONETIC-MIDDLE-NAME"
         const val PROPERTY_PHONETIC_LAST_NAME = "X-PHONETIC-LAST-NAME"
         const val PROPERTY_SIP = "X-SIP"
+        /** Apple's property for a labelled date, also written by the web app. */
+        const val PROPERTY_AB_DATE = "X-ABDATE"
 
         /** SilentSuite-owned favorite flag. Canonical wire form is exactly
          *  `X-SILENTSUITE-FAVORITE:1`; any other or absent value is false. */
@@ -292,6 +299,15 @@ class Contact {
 
             // ez-vcard removes all case variants. Only an exact "1" on any of them wins.
             c.favorite = vCard.removeExtendedProperty(PROPERTY_FAVORITE).any { it.value == PROPERTY_FAVORITE_VALUE }
+
+            for (prop in vCard.removeExtendedProperty(PROPERTY_AB_DATE)) {
+                val value = StringUtils.trimToNull(prop.value) ?: continue
+                val omitYear = prop.getParameter(DATE_PARAMETER_OMIT_YEAR)
+                val date = if (omitYear != null && value.startsWith("$omitYear-")) "-" + value.removePrefix(omitYear) else value
+                // Apple wraps its own labels: _$!<Other>!$_
+                val label = findLabel(prop.group)?.removePrefix("_\$!<")?.removeSuffix(">!\$_")
+                c.otherDates += OtherDate(date, StringUtils.trimToNull(label))
+            }
 
             // process extended properties
             val extToRemove = LinkedList<RawProperty>()
@@ -596,6 +612,16 @@ class Contact {
         anniversary?.let { vCard.anniversary = dateOrPartialDate(it) { time -> Anniversary(time, false) } }
         birthDay?.let { vCard.birthday = dateOrPartialDate(it) { time -> Birthday(time, false) } }
 
+        // X-ABDATE
+        for (other in otherDates) {
+            val yearless = other.date.startsWith("--")
+            val date = vCard.addExtendedProperty(PROPERTY_AB_DATE,
+                if (yearless) "$DATE_PARAMETER_OMIT_YEAR_DEFAULT-" + other.date.removePrefix("--") else other.date)
+            if (yearless)
+                date.addParameter(DATE_PARAMETER_OMIT_YEAR, DATE_PARAMETER_OMIT_YEAR_DEFAULT.toString())
+            addLabel(LabeledProperty(date, other.label))
+        }
+
         // RELATED
         relations.forEach { vCard.addRelated(it) }
 
@@ -637,7 +663,7 @@ class Contact {
         organization, jobTitle, jobDescription,
         phoneNumbers, emails, impps, addresses,
         /* categories, */ urls, relations,
-        note, anniversary, birthDay,
+        note, anniversary, birthDay, otherDates,
         photo,
         favorite
         /* unknownProperties */
