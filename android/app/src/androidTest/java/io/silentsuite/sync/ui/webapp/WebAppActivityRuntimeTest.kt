@@ -2590,6 +2590,11 @@ class WebAppActivityRuntimeTest {
         awaitPage(scenario, START_TITLE)
         evaluate(scenario, "location.href = '/calendar/'; 'asked'")
         awaitPage(scenario, SECOND_TITLE)
+        // The title can appear before WebView commits the document. An earlier tap
+        // opens the native fallback instead of sending the event to the web page.
+        await("the calendar document can read navigation") {
+            true.takeIf { settingsCommand(scenario, "readNavigation").optBoolean("ok") }
+        }
         evaluate(scenario, "window.addEventListener('$event', e => { e.preventDefault(); window.openedSettings = true }); true")
         val button = awaitHomeButton(scenario, label)
         onMain { assertTrue(button.performClick()) }
