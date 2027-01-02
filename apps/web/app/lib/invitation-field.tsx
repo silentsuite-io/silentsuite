@@ -29,7 +29,7 @@ export function useInvitationCode(code: string, enabled: boolean, legacy = false
   }, [code, enabled, complete])
   const message = checked?.code === code ? checked.message : undefined
   return { message, invalid: !!code && !old && (!complete || message === 'unknown'),
-    waiting: !!code && !old && complete && (!message || message === 'failed') }
+    waiting: !!code && !old && complete && (!message || (!legacy && message === 'failed')) }
 }
 
 export function InvitationField({ code, setCode, check, disabled }: {

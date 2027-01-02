@@ -174,6 +174,38 @@ describe('email-link seven-day no-card continuation', () => {
     })
   })
 
+  it.each(['limited'] as const)('preserves signup choice on %s', async mode => {
+    window.history.replaceState({}, '', '/signup?via=abcdefgh')
+    if (mode === 'skip') sessionStorage.setItem('silentsuite-signup-invite', JSON.stringify({
+      code: 'ABCDEFGHIJ', expiresAt: Date.now() + 60_000,
+    }))
+    vi.mocked(referralsAvailable).mockResolvedValue(true)
+    if (mode === 'unavailable' || mode === 'skip') vi.mocked(referralsAvailable).mockResolvedValueOnce(null)
+    if (mode === 'pending') vi.mocked(referralsAvailable).mockReturnValueOnce(new Promise(() => {}))
+    const send = vi.fn(async input => String(input).endsWith('/referrals/check')
+      ? Response.json({ months: 3 }, { status: mode === 'limited' ? 429 : 200 })
+      : new Response('{}', { status: 202 }))
+    vi.stubGlobal('fetch', send)
+    render(<SignupPage />)
+    if (mode === 'skip') fireEvent.click(await screen.findByText('Continue without the invitation'))
+    const submit = async (email: string) => {
+      fireEvent.change(await screen.findByLabelText(/^email$/i), { target: { value: email } })
+      const next = screen.getByRole('button', { name: /^continue$/i })
+      await waitFor(() => expect(next).toBeEnabled())
+      fireEvent.click(next)
+      await screen.findByText(/Check your email and open/)
+      const body = JSON.parse(String(vi.mocked(fetch).mock.calls.at(-1)![1]?.body))
+      expect(body.affiliateCode).toBe(mode === 'skip' ? undefined : 'abcdefgh')
+      expect(body.referralCode).toBeUndefined()
+    }
+    await submit('first@example.test')
+    if (mode === 'edit') {
+      fireEvent.click(screen.getByRole('button', { name: 'Wrong address? Edit email' }))
+      await submit('second@example.test')
+    }
+    vi.mocked(referralsAvailable).mockResolvedValue(false)
+  })
+
   it('keeps a linked invitation through a temporary availability failure', async () => {
     sessionStorage.setItem('silentsuite-signup-invite', JSON.stringify({ code: 'ABCDEFGHIJKLMNOP', expiresAt: Date.now() + 60_000 }))
     vi.mocked(referralsAvailable).mockResolvedValueOnce(null).mockResolvedValueOnce(true)
