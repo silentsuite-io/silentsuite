@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Check } from 'lucide-react'
 import FirstCalendar, { primary } from '@/app/components/first-calendar'
-import { useCalendarOpen } from '@/app/components/use-calendar-open'
+import { calendarSyncComplete, useCalendarOpen } from '@/app/components/use-calendar-open'
 import { useCalendarListStore } from '@/app/stores/use-calendar-list-store'
 import { useAndroidOverlayBack } from '@/app/lib/use-android-overlay-back'
 import { AndroidSettingsError, type AndroidAccountSettings, type AndroidSettingsClient } from '@/app/lib/android-settings-channel'
@@ -60,7 +60,7 @@ function CalendarCheck({ client, calendar, busy, error, sync, repair, enableApp,
   const fixing = calendar.availability === 'permissionRequired'
   const active = calendar.mode !== 'webOnly' && calendar.availability === 'ready'
   // Calendar rows exist before the first download has populated them.
-  const settled = !!calendar.status?.lastSuccessAt && ['SYNCED', 'MANUAL'].includes(calendar.status.label)
+  const settled = calendarSyncComplete(calendar.status)
   useEffect(() => {
     if (!settled || !active || title !== undefined) return
     let stopped = false

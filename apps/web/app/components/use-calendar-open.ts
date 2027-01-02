@@ -5,6 +5,11 @@ import type { AndroidServiceStatus } from '@/app/lib/android-settings-channel'
 
 type Step = 'repair' | 'sync'
 
+// Pausing automatic sync does not invalidate a completed manual sync.
+export function calendarSyncComplete(status?: AndroidServiceStatus) {
+  return !!status?.lastSuccessAt && ['SYNCED', 'MANUAL', 'SYNC_PAUSED'].includes(status.label)
+}
+
 /** The bridge acknowledges a launch or enqueue before Android reports the result. */
 export function useCalendarOpen(status: AndroidServiceStatus | undefined, fixing: boolean,
   busy: boolean, failed: boolean, open: () => void, sync: () => void, repair: () => void, ready = true) {
@@ -37,7 +42,7 @@ export function useCalendarOpen(status: AndroidServiceStatus | undefined, fixing
     }
     // The settings refresh immediately after enqueue can still see the previous result.
     if (pending === 'sync' && !fixing && !status.lastSuccessAt && status.label === requested.current?.label) return
-    const succeeded = !fixing && status.lastSuccessAt && (status.label === 'SYNCED' || status.label === 'MANUAL')
+    const succeeded = !fixing && calendarSyncComplete(status)
     // First-use setup also needs a provider baseline before launching the calendar.
     if (succeeded && !ready) return
     setPending(null)

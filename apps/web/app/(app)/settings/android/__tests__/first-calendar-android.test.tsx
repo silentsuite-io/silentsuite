@@ -103,3 +103,15 @@ it('allows retry after a failed sync even when an older sync succeeded', () => {
   expect(sync).toHaveBeenCalledOnce()
   expect(request).not.toHaveBeenCalled()
 })
+
+it('opens after a successful manual sync with Android auto-sync still paused', async () => {
+  const view = (lastSuccessAt: number | null) => <AndroidCalendarSetup {...props}
+    calendar={{ ...calendar, automatic: false, status: { label: 'SYNC_PAUSED', lastSuccessAt } }} />
+  const { rerender } = renderWithIntl(view(null))
+  fireEvent.click(screen.getByText('Sync now'))
+  expect(sync).toHaveBeenCalledOnce()
+  expect(request).not.toHaveBeenCalled()
+  rerender(view(456))
+  await waitFor(() => expect(request).toHaveBeenCalledWith({ operation: 'openSystemApp', args: { type: 'calendar' } }))
+  expect(screen.getByText('Open your calendar app')).toBeEnabled()
+})
