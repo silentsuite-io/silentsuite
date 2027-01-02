@@ -543,7 +543,7 @@ class DemoTests(AppTestCase):
         key('Escape')
         self.see_no('Start at Login')
         key('alt+1')
-        self.press('Add calendar')
+        self.press('New calendar')
         self.see('Not available yet')
         self.press('OK')
         self.see_no('Not available yet')

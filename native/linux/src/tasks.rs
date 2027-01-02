@@ -12,6 +12,7 @@ use silentsuite_core::{
 
 use crate::dates::{near_text, time_text};
 use crate::event::{dim_label, dot, title_label};
+use crate::popup::add_hint;
 use crate::search::Search;
 use crate::task_editor::{day_of, priority_name};
 
@@ -157,6 +158,12 @@ impl TasksView {
             .name(format!("{} done", task.id))
             .build();
         check.update_property(&[accessible::Property::Label(title)]);
+        let what = if check.is_active() {
+            "Mark incomplete"
+        } else {
+            "Mark complete"
+        };
+        add_hint(&check, move || Some(what.to_owned()));
         check.connect_toggled(glib::clone!(
             #[weak(rename_to = this)]
             self,

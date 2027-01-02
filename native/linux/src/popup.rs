@@ -1,9 +1,11 @@
 //! Menus and hints that open at a widget, as the web app draws them.
 
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::Duration;
 
 use gtk::prelude::*;
-use gtk::{accessible, gdk, glib};
+use gtk::{accessible, gdk, glib, pango};
 
 use crate::look::icon;
 
@@ -171,69 +173,207 @@ fn step(items: &gtk::Box, key: gdk::Key) -> glib::Propagation {
     glib::Propagation::Stop
 }
 
-/// Shows a text beside a widget while the pointer or the focus of the keyboard is on it. Without a
-/// text there is none.
-pub fn add_hint(
+/// How long the pointer rests before the text shows, as in the web app.
+const HINT_DELAY: Duration = Duration::from_millis(400);
+
+thread_local! {
+    static KEY_MOVES_FOCUS: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Remembers whether the last thing pressed in the window was a key that moves the focus. Only then
+/// a button that gets it shows its hint, and not when a menu or a dialog gives the focus back.
+pub fn watch_focus_keys(window: &impl IsA<gtk::Widget>) {
+    let keys = gtk::EventControllerKey::builder()
+        .propagation_phase(gtk::PropagationPhase::Capture)
+        .build();
+    keys.connect_key_pressed(|_, key, _, _| {
+        KEY_MOVES_FOCUS.set(matches!(
+            key,
+            gdk::Key::Tab
+                | gdk::Key::ISO_Left_Tab
+                | gdk::Key::Up
+                | gdk::Key::Down
+                | gdk::Key::Left
+                | gdk::Key::Right
+                | gdk::Key::Home
+                | gdk::Key::End
+        ));
+        glib::Propagation::Proceed
+    });
+    window.add_controller(keys);
+    let press = gtk::GestureClick::builder()
+        .button(0)
+        .propagation_phase(gtk::PropagationPhase::Capture)
+        .build();
+    press.connect_pressed(|_, _, _, _| KEY_MOVES_FOCUS.set(false));
+    window.add_controller(press);
+}
+
+/// Names a button that shows only a symbol, for the eye as well as for a screen reader.
+pub fn name_symbol(button: &impl IsA<gtk::Widget>, name: &str) {
+    let button = button.upcast_ref::<gtk::Widget>();
+    button.update_property(&[accessible::Property::Label(name)]);
+    let name = name.to_owned();
+    add_hint(button, move || Some(name.clone()));
+}
+
+/// Shows a text beside a widget while the pointer rests on it or the keyboard has moved the focus
+/// to it, until a key or a button is pressed. Without a text there is none.
+pub fn add_hint(widget: &impl IsA<gtk::Widget>, text: impl Fn() -> Option<String> + 'static) {
+    add_hint_at(widget, gtk::PositionType::Bottom, text);
+}
+
+pub fn add_hint_at(
     widget: &impl IsA<gtk::Widget>,
     position: gtk::PositionType,
-    class: &str,
     text: impl Fn() -> Option<String> + 'static,
 ) {
-    let label = gtk::Label::new(None);
+    let widget = widget.upcast_ref::<gtk::Widget>();
+    let waiting: Rc<Cell<Option<glib::SourceId>>> = Rc::default();
+    let shown: Rc<RefCell<Option<gtk::Popover>>> = Rc::default();
+    let hide = glib::clone!(
+        #[strong]
+        waiting,
+        #[strong]
+        shown,
+        move || {
+            if let Some(timer) = waiting.take() {
+                timer.remove();
+            }
+            if let Some(popover) = shown.take() {
+                popover.unparent();
+            }
+        }
+    );
+    let show = Rc::new(glib::clone!(
+        #[weak]
+        widget,
+        #[strong]
+        hide,
+        move || {
+            hide();
+            let Some(text) = text().filter(|_| widget.is_mapped()) else {
+                return;
+            };
+            let popover = hint(&text, position);
+            popover.set_parent(&widget);
+            popover.popup();
+            let_clicks_through(&popover);
+            shown.replace(Some(popover));
+        }
+    ));
+
+    let pointer = gtk::EventControllerMotion::new();
+    pointer.connect_enter(glib::clone!(
+        #[strong]
+        show,
+        #[strong]
+        hide,
+        move |pointer, _, _| {
+            let source = pointer.current_event_device().map(|device| device.source());
+            if source == Some(gdk::InputSource::Touchscreen) {
+                return;
+            }
+            hide();
+            let timer = glib::timeout_add_local_once(
+                HINT_DELAY,
+                glib::clone!(
+                    #[strong]
+                    show,
+                    #[strong]
+                    waiting,
+                    move || {
+                        waiting.set(None);
+                        show();
+                    }
+                ),
+            );
+            waiting.set(Some(timer));
+        }
+    ));
+    let left = hide.clone();
+    pointer.connect_leave(move |_| left());
+    widget.add_controller(pointer);
+    let press = gtk::GestureClick::builder()
+        .button(0)
+        .propagation_phase(gtk::PropagationPhase::Capture)
+        .build();
+    let pressed = hide.clone();
+    press.connect_pressed(move |_, _, _, _| pressed());
+    widget.add_controller(press);
+    let keys = gtk::EventControllerKey::builder()
+        .propagation_phase(gtk::PropagationPhase::Capture)
+        .build();
+    let pressed = hide.clone();
+    keys.connect_key_pressed(move |_, _, _, _| {
+        pressed();
+        glib::Propagation::Proceed
+    });
+    widget.add_controller(keys);
+    // Before the widget goes, so that nothing is left in it.
+    let gone = hide.clone();
+    widget.connect_unmap(move |_| gone());
+    widget.connect_has_focus_notify(move |widget| {
+        if widget.has_focus() && KEY_MOVES_FOCUS.get() {
+            show();
+        } else {
+            hide();
+        }
+    });
+}
+
+/// The popover has a window of its own, over other buttons. `can_target` is not enough there, and GTK
+/// sets the region anew with each layout.
+fn let_clicks_through(popover: &gtk::Popover) {
+    let Some(surface) = popover.surface() else {
+        return;
+    };
+    let nowhere = gdk::cairo::Region::create();
+    surface.set_input_region(Some(&nowhere));
+    surface.connect_layout(move |surface, _, _| surface.set_input_region(Some(&nowhere)));
+}
+
+fn hint(text: &str, position: gtk::PositionType) -> gtk::Popover {
+    let label = gtk::Label::builder()
+        .label(text)
+        .wrap(true)
+        .wrap_mode(pango::WrapMode::WordChar)
+        .max_width_chars(40)
+        // The widget has this name already.
+        .accessible_role(gtk::AccessibleRole::Presentation)
+        .build();
     let popover = gtk::Popover::builder()
         .autohide(false)
         .has_arrow(false)
+        .can_target(false)
         .position(position)
-        .css_classes(["hint", class])
+        .css_classes(["hint"])
         .child(&label)
         .build();
-    popover.set_can_target(false);
     if position == gtk::PositionType::Right {
-        popover.set_offset(8, 0);
+        popover.set_offset(6, 0);
     } else {
-        // The arrow of GTK is three times as large. In the web app the dot to the left counts as well.
-        let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        let arrow = gtk::Box::builder()
-            .halign(gtk::Align::Center)
-            .css_classes(["hint-arrow"])
-            .build();
-        popover.set_child(gtk::Widget::NONE);
-        content.append(&arrow);
-        content.append(&label);
-        popover.set_child(Some(&content));
-        popover.set_offset(-7, 5);
+        popover.set_offset(0, 6);
     }
-    popover.set_parent(widget);
-    widget.connect_destroy(glib::clone!(
-        #[weak]
-        popover,
-        move |_| popover.unparent()
-    ));
-    let show = Rc::new(glib::clone!(
-        #[weak]
-        popover,
-        move || {
-            if let Some(text) = text() {
-                label.set_label(&text);
-                popover.popup();
+    popover
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    #[test]
+    fn a_button_with_only_a_symbol_has_a_hint() {
+        for file in fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src")).unwrap() {
+            let path = file.unwrap().path();
+            let source = fs::read_to_string(&path).unwrap();
+            for made in source.split("Button::builder()").skip(1) {
+                let (made, after) = made.split_once(".build()").unwrap();
+                let after: String = after.lines().take(7).collect();
+                let is_symbol = made.contains(".icon_name(") || made.contains(".child(&icon(");
+                let has_hint = after.contains("name_symbol(") || after.contains("add_hint(");
+                assert!(!is_symbol || has_hint, "{}: {made}", path.display());
             }
         }
-    ));
-    let pointer = gtk::EventControllerMotion::new();
-    let shown = show.clone();
-    pointer.connect_enter(move |_, _, _| shown());
-    pointer.connect_leave(glib::clone!(
-        #[weak]
-        popover,
-        move |_| popover.popdown()
-    ));
-    widget.add_controller(pointer);
-    widget.connect_has_focus_notify(move |widget| {
-        let by_key = widget.root().and_downcast::<gtk::Window>();
-        if widget.has_focus() && by_key.is_some_and(|window| window.gets_focus_visible()) {
-            show();
-        } else {
-            popover.popdown();
-        }
-    });
+    }
 }

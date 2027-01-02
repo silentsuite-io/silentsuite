@@ -28,6 +28,7 @@ use crate::look::{self, icon, Choices, Theme};
 use crate::model::{discard_problem, message, refusal, Changed, Model};
 use crate::moment_row::name_menu_button;
 use crate::notes_page::NotesPage;
+use crate::popup::{name_symbol, watch_focus_keys};
 use crate::preferences;
 use crate::question::{self, Kind};
 use crate::reminders::Reminders;
@@ -111,14 +112,14 @@ impl Area {
     /// What its lists are called, and what the button for something new says. The calendar has a line
     /// of its own with such a button. The other areas are not there yet.
     fn words(self) -> Option<(Words, &'static str)> {
-        let (title, one, new) = match self {
-            Self::Calendar => ("Calendars", "calendar", ""),
-            Self::Tasks => ("Task Lists", "task list", "New Task"),
-            Self::Contacts => ("Address Books", "address book", "New Contact"),
-            Self::Notes => ("Notebooks", "notebook", "New note"),
+        let (title, one, add, new) = match self {
+            Self::Calendar => ("Calendars", "calendar", "calendar-plus", ""),
+            Self::Tasks => ("Task Lists", "task list", "list-plus", "New Task"),
+            Self::Contacts => ("Address Books", "address book", "book-plus", "New Contact"),
+            Self::Notes => ("Notebooks", "notebook", "folder-plus", "New note"),
             Self::Admin | Self::Settings => return None,
         };
-        Some((Words { title, one }, new))
+        Some((Words { title, one, add }, new))
     }
 
     /// The one whose editor the change belongs to.
@@ -741,11 +742,14 @@ impl MainWindow {
 
         let menu = gtk::MenuButton::builder()
             .icon_name("lucide-menu-symbolic")
-            .tooltip_text("Main Menu")
             .menu_model(&self.app_menu)
             .primary(true)
             .build();
         name_menu_button(&menu, "Main Menu");
+        // The button inside of it gets the focus.
+        if let Some(inner) = menu.first_child() {
+            name_symbol(&inner, "Main Menu");
+        }
         let frame = adw::HeaderBar::builder().css_classes(["frame-bar"]).build();
         frame.pack_start(&menu);
         let content = adw::ToolbarView::builder().content(&self.pages).build();
@@ -762,6 +766,7 @@ impl MainWindow {
             move |_, _, _, _| gtk::prelude::GtkWindowExt::set_focus_visible(&window, false)
         ));
         self.window.add_controller(click);
+        watch_focus_keys(&self.window);
 
         let help = gtk::Builder::from_string(include_str!("shortcuts.ui"));
         self.window

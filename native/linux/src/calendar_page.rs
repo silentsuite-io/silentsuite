@@ -17,6 +17,7 @@ use crate::dates::{
 use crate::event::{title_label, Day};
 use crate::look::fill;
 use crate::month::MonthView;
+use crate::popup::name_symbol;
 use crate::shell::icon_button;
 use crate::week::WeekView;
 
@@ -302,7 +303,7 @@ impl CalendarPage {
             .build();
         // Otherwise it is read as the sign.
         close.reset_relation(gtk::AccessibleRelation::LabelledBy);
-        close.update_property(&[accessible::Property::Label("Dismiss")]);
+        name_symbol(&close, "Dismiss");
         back.connect_clicked(glib::clone!(
             #[weak(rename_to = page)]
             self,

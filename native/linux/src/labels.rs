@@ -4,9 +4,10 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use adw::prelude::*;
-use gtk::{accessible, glib};
+use gtk::glib;
 
 use crate::frame::Frame;
+use crate::popup::name_symbol;
 use crate::sign_in::name_entry;
 
 pub struct Labels {
@@ -83,10 +84,9 @@ impl Labels {
 pub fn remove_button(name: &str) -> gtk::Button {
     let button = gtk::Button::builder()
         .icon_name("lucide-x-symbolic")
-        .tooltip_text(name)
         .valign(gtk::Align::Center)
         .css_classes(["flat"])
         .build();
-    button.update_property(&[accessible::Property::Label(name)]);
+    name_symbol(&button, name);
     button
 }

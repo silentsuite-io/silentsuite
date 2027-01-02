@@ -10,6 +10,7 @@ use silentsuite_core::CivilDate;
 use crate::dates::{add_days, text};
 use crate::event::day_target;
 use crate::look::{fill, icon};
+use crate::popup::name_symbol;
 
 const WEEKDAYS: [&str; 7] = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 const MOST_DOTS: usize = 4;
@@ -51,7 +52,7 @@ impl SmallCalendar {
                 .action_name("win.step-month")
                 .action_target(&steps.to_variant())
                 .build();
-            button.update_property(&[accessible::Property::Label(name)]);
+            name_symbol(&button, name);
             head.append(&button);
         }
         let names = row();

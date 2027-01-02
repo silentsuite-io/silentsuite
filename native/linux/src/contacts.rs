@@ -10,6 +10,7 @@ use silentsuite_core::{Birthday, CivilDate, ContactDraft, ContactEntry, CoreClie
 
 use crate::dates::text;
 use crate::event::{dot, title_label};
+use crate::popup::name_symbol;
 use crate::search::Search;
 use crate::window::find;
 
@@ -323,12 +324,11 @@ impl ContactsView {
             // The name is to find it again when the card is made anew.
             let star = gtk::Button::builder()
                 .icon_name(icon)
-                .tooltip_text(title)
                 .valign(gtk::Align::Center)
                 .css_classes(["flat"])
                 .name(format!("{} favorite", contact.id))
                 .build();
-            star.update_property(&[accessible::Property::Label(title)]);
+            name_symbol(&star, title);
             star.connect_clicked(glib::clone!(
                 #[weak(rename_to = this)]
                 self,
@@ -381,11 +381,10 @@ fn launch_button((scheme, icon, title): (&'static str, &str, &str), value: &str)
     let name = format!("{title} {value}");
     let button = gtk::Button::builder()
         .icon_name(icon)
-        .tooltip_text(title)
         .valign(gtk::Align::Center)
         .css_classes(["flat"])
         .build();
-    button.update_property(&[accessible::Property::Label(&name)]);
+    name_symbol(&button, &name);
     let address: String = if scheme == "tel" {
         value
             .chars()

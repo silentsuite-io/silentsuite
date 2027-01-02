@@ -94,11 +94,34 @@ class Pictures(ui.AppTestCase):
         self.take('app-settings-security')
         self.click_on('Tasks')
         self.click_on('Calendar')
-        self.click_on('Add calendar')
+        self.click_on('New calendar')
         self.see('Not available yet')
         self.take('app-not-yet')
         key('Escape')
         self.see_no('Not available yet')
+
+        for name, button in [
+            ('theme', 'Toggle theme'), ('sync', 'Sync now'), ('new-calendar', 'New calendar'),
+            ('hide', 'Hide Personal'), ('actions', 'Open Personal actions'), ('month', 'Previous month')]:
+            self.point_at(button)
+            self.take(f'hint-{name}', keeps_pointer=True)
+        self.click_on('Notes')
+        self.point_at('New notebook')
+        self.take('hint-new-notebook', keeps_pointer=True)
+        self.click_on('Tasks')
+        self.point_at('New task list')
+        self.take('hint-new-task-list', keeps_pointer=True)
+        self.click_on('Contacts')
+        self.point_at('New address book')
+        self.take('hint-new-address-book', keeps_pointer=True)
+        self.click_on('Calendar')
+        # The keyboard shows it as well, here for the first calendar. It lies over the button below it.
+        key(*['shift+Tab'] * 7)
+        self.take('hint-by-key')
+        self.click_on('Open Work actions')
+        self.see('Change color')
+        key('Escape')
+        self.see_no('Change color')
 
         self.click_on('Collapse sidebar')
         self.see('Expand sidebar')

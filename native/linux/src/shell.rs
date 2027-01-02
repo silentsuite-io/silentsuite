@@ -9,7 +9,7 @@ use gtk::{accessible, glib, pango};
 use silentsuite_core::ItemList;
 
 use crate::look::{fill, icon, Theme};
-use crate::popup::{add_hint, Item, Menu};
+use crate::popup::{add_hint, add_hint_at, name_symbol, Item, Menu};
 use crate::small_calendar::SmallCalendar;
 
 const WIDTH: i32 = 240;
@@ -31,6 +31,8 @@ pub struct Words {
     pub title: &'static str,
     /// "calendar"
     pub one: &'static str,
+    /// The icon to make a new one.
+    pub add: &'static str,
 }
 
 /// What the dot in the bar says.
@@ -72,6 +74,7 @@ pub struct Shell {
 struct Row {
     id: String,
     name: String,
+    is_hidden: Rc<Cell<bool>>,
     show: gtk::Button,
     square: gtk::Box,
     line: gtk::Box,
@@ -104,7 +107,8 @@ impl Shell {
             .css_classes(["nav"])
             .action_name("win.show-sidebar")
             .build();
-        let sync = icon_button("refresh-cw", 14, "Sync now", &["icon-button", "small"]);
+        let sync = symbol("refresh-cw", 14, &["icon-button", "small"]);
+        sync.update_property(&[accessible::Property::Label("Sync now")]);
         sync.set_action_name(Some("win.sync"));
         let (admin, admin_label) = nav(admin, &is_collapsed);
         let this = Rc::new(Self {
@@ -149,6 +153,9 @@ impl Shell {
         });
         this.sidebar
             .update_property(&[accessible::Property::Label("Main navigation")]);
+        let is_collapsed = this.is_collapsed.clone();
+        let text = move || is_collapsed.get().then(|| "Expand sidebar".to_owned());
+        add_hint_at(&this.collapse, gtk::PositionType::Right, text);
 
         let logo = gtk::Image::builder()
             .icon_name("silentsuite-logo")
@@ -219,12 +226,8 @@ impl Shell {
         ] {
             status.append(part);
         }
-        add_hint(
-            &self.sync,
-            gtk::PositionType::Bottom,
-            "sync-hint",
-            move || Some(synced()),
-        );
+        let sync = move || Some(format!("Sync now\n{}", synced()));
+        add_hint(&self.sync, sync);
 
         let lock = gtk::Box::builder()
             .spacing(4)
@@ -233,6 +236,7 @@ impl Shell {
             .build();
         lock.append(&icon("lock", 12));
         lock.append(&gtk::Label::new(Some("E2E Encrypted")));
+        add_hint(&lock, || Some("End-to-end encrypted".to_owned()));
 
         let theme = icon_button("sun-moon", 16, "Toggle theme", &["icon-button"]);
         theme.connect_clicked(glib::clone!(
@@ -248,7 +252,7 @@ impl Shell {
             .valign(gtk::Align::Center)
             .css_classes(["icon-button", "account"])
             .build();
-        account.update_property(&[accessible::Property::Label("User menu")]);
+        name_symbol(&account, "User menu");
         account.connect_clicked(glib::clone!(
             #[weak(rename_to = this)]
             self,
@@ -424,8 +428,8 @@ impl Shell {
             .build();
         title.update_property(&[accessible::Property::Label(words.title)]);
         head.append(&title);
-        let name = format!("Add {}", words.one);
-        let add = icon_button("plus", 14, &name, &["tiny-button", "add"]);
+        let name = format!("New {}", words.one);
+        let add = icon_button(words.add, 14, &name, &["tiny-button", "add"]);
         add.set_action_name(Some("win.not-yet"));
         head.append(&add);
         self.lists.append(&head);
@@ -447,9 +451,10 @@ impl Shell {
     pub fn draw_hidden(&self, is_hidden: impl Fn(&str) -> bool) {
         for row in &*self.rows.borrow() {
             let is_hidden = is_hidden(&row.id);
-            let verb = if is_hidden { "Show" } else { "Hide" };
+            row.is_hidden.set(is_hidden);
+            let name = show_name(&row.name, is_hidden);
             row.show
-                .update_property(&[accessible::Property::Label(&format!("{verb} {}", row.name))]);
+                .update_property(&[accessible::Property::Label(&name)]);
             for widget in [&row.line, &row.square] {
                 if is_hidden {
                     widget.add_css_class("is-hidden");
@@ -483,6 +488,9 @@ impl Row {
             .action_name("win.show-list")
             .action_target(&list.id.to_variant())
             .build();
+        let is_hidden = Rc::new(Cell::new(false));
+        let (title, hidden) = (list.name.clone(), is_hidden.clone());
+        add_hint(&show, move || Some(show_name(&title, hidden.get())));
         let name = gtk::Label::builder()
             .label(list.name.as_str())
             .xalign(0.0)
@@ -538,7 +546,7 @@ impl Row {
             line.append(part);
         }
         if !list.can_write {
-            line.set_tooltip_text(Some("Read-Only"));
+            name.set_tooltip_text(Some("Read-Only"));
             show.update_property(&[accessible::Property::Description("Read-Only")]);
         }
         let can_write = list.can_write;
@@ -550,12 +558,17 @@ impl Row {
         Self {
             id: list.id.clone(),
             name: list.name.clone(),
+            is_hidden,
             show,
             square,
             line,
             count,
         }
     }
+}
+
+fn show_name(list: &str, is_hidden: bool) -> String {
+    format!("{} {list}", if is_hidden { "Show" } else { "Hide" })
 }
 
 /// `how_many` lists there are. The last one and one of somebody else cannot be deleted.
@@ -615,18 +628,21 @@ fn nav(entry: Entry, is_collapsed: &Rc<Cell<bool>>) -> (gtk::ToggleButton, gtk::
         .build();
     button.update_property(&[accessible::Property::Label(entry.title)]);
     let is_collapsed = is_collapsed.clone();
-    add_hint(&button, gtk::PositionType::Right, "nav-hint", move || {
-        is_collapsed.get().then(|| entry.title.to_owned())
-    });
+    let text = move || is_collapsed.get().then(|| entry.title.to_owned());
+    add_hint_at(&button, gtk::PositionType::Right, text);
     (button, label)
 }
 
 pub fn icon_button(image: &str, size: i32, name: &str, classes: &[&str]) -> gtk::Button {
-    let button = gtk::Button::builder()
-        .child(&icon(image, size))
-        .valign(gtk::Align::Center)
-        .css_classes(classes.to_vec())
-        .build();
-    button.update_property(&[accessible::Property::Label(name)]);
+    let button = symbol(image, size, classes);
+    name_symbol(&button, name);
+    button
+}
+
+fn symbol(image: &str, size: i32, classes: &[&str]) -> gtk::Button {
+    let button = gtk::Button::new();
+    button.set_child(Some(&icon(image, size)));
+    button.set_valign(gtk::Align::Center);
+    button.set_css_classes(classes);
     button
 }

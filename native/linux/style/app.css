@@ -1069,40 +1069,16 @@ popover.panel > contents {
 
 /* Hints */
 
-popover.hint > contents {
-  border-radius: $radius-md;
-  $text-xs;
-}
-
-popover.nav-hint > contents {
+popover.hint > contents,
+tooltip.background {
   background: $foreground;
   border: none;
+  border-radius: $radius-md;
   box-shadow: $shadow-lg;
   color: $background;
+  font-weight: 500;
   padding: 4px 8px;
-}
-
-/* The space is for the shadow. */
-popover.sync-hint > contents {
-  background: none;
-  border: none;
-  box-shadow: none;
-  padding: 0 12px 12px;
-}
-
-popover.sync-hint label {
-  background: $background;
-  border: 1px solid $border;
-  border-radius: $radius-md;
-  box-shadow: $shadow-md;
-  padding: 6px 10px;
-}
-
-.hint-arrow {
-  background: linear-gradient(to bottom right, transparent 50%, $border 50%) 0 0 / 3px 3px no-repeat,
-    linear-gradient(to bottom left, transparent 50%, $border 50%) 3px 0 / 3px 3px no-repeat;
-  min-height: 3px;
-  min-width: 6px;
+  $text-[11px];
 }
 
 /* Inside the pages */

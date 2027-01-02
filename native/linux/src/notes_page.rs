@@ -18,7 +18,7 @@ use crate::event::title_label;
 use crate::look::{fill, icon};
 use crate::model::{message, refusal};
 use crate::note_preview;
-use crate::popup::{Item, Menu};
+use crate::popup::{add_hint, Item, Menu};
 use crate::question::{self, Kind};
 use crate::search::Search;
 use crate::shell::icon_button;
@@ -165,12 +165,7 @@ impl NotesPage {
                 .valign(gtk::Align::Center)
                 .css_classes(["note-preview"])
                 .build(),
-            delete: gtk::Button::builder()
-                .child(&icon("trash-2", 16))
-                .tooltip_text("Delete note")
-                .valign(gtk::Align::Center)
-                .css_classes(["icon-button"])
-                .build(),
+            delete: icon_button("trash-2", 16, "Delete note", &["icon-button"]),
             title,
             read_only: gtk::Box::builder()
                 .spacing(6)
@@ -269,10 +264,18 @@ impl NotesPage {
         self.preview.set_child(Some(&eye));
         self.preview
             .update_property(&[accessible::Property::Label("Preview")]);
+        let preview = self.preview.downgrade();
+        add_hint(&self.preview, move || {
+            let is_on = preview.upgrade()?.is_active();
+            let text = if is_on {
+                "Return to editor"
+            } else {
+                "Preview Markdown"
+            };
+            Some(text.to_owned())
+        });
         tools.append(&self.preview);
         tools.append(&self.delete);
-        self.delete
-            .update_property(&[accessible::Property::Label("Delete note")]);
         self.read_only.append(&icon("lock", 14));
         self.read_only.append(&gtk::Label::new(Some("Read-only")));
         self.notice.append(&self.notice_text);

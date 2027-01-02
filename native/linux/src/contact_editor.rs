@@ -18,6 +18,7 @@ use crate::frame::{Fields, Frame, Target};
 use crate::labels::{remove_button, Labels};
 use crate::moment_row::DayRow;
 use crate::notes::Notes;
+use crate::popup::name_symbol;
 use crate::sign_in::name_entry;
 
 /// The kind of a row, for example a phone at home, and the place the core has for the row.
@@ -848,10 +849,9 @@ fn add_button(what: &str) -> gtk::Button {
     let name = format!("Add {what}");
     let button = gtk::Button::builder()
         .icon_name("lucide-plus-symbolic")
-        .tooltip_text(name.as_str())
         .css_classes(["flat"])
         .build();
-    button.update_property(&[accessible::Property::Label(&name)]);
+    name_symbol(&button, &name);
     button
 }
 
