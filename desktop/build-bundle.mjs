@@ -40,6 +40,10 @@ const config = configs[configName]
 const exportDir = path.resolve(values.export ?? path.join(webRoot, 'out'))
 const outDir = path.resolve(output)
 const browserDestinations = JSON.parse(readFileSync(path.join(webRoot, 'app', 'lib', 'desktop-browser-paths.json'), 'utf8'))
+// The release notes link names the version this bundle shows.
+const version = /^export const DISPLAY_VERSION = '([^']+)'$/m.exec(readFileSync(path.join(webRoot, 'app', 'lib', 'constants.ts'), 'utf8'))?.[1]
+if (!version) throw new Error('Missing DISPLAY_VERSION in constants.ts')
+browserDestinations.downloadUrls.push(`https://github.com/silentsuite-io/silentsuite/releases/tag/v${version}`)
 
 if (!values.export) {
   const env = {
