@@ -2,7 +2,6 @@
 
 import { useMemo } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
-import { usePreferencesStore } from '@/app/stores/use-preferences-store'
 import { localDate, holidayYears } from '@/app/lib/public-holidays'
 import { usePublicHolidays } from '@/app/lib/use-public-holidays'
 import { formatLocale } from '@/app/lib/date'
@@ -11,10 +10,6 @@ import { PublicHolidayControls } from '@/app/components/public-holiday-controls'
 export function PublicHolidaysSetting() {
   const t = useTranslations('Navigation')
   const locale = useLocale()
-  const showCalendarControls = usePreferencesStore((s) => s.showCalendarControls) === true
-  const setShowCalendarControls = usePreferencesStore((s) => s.setShowCalendarControls)
-  const highlightHolidays = usePreferencesStore(s => s.highlightHolidays === true)
-  const setHighlightHolidays = usePreferencesStore(s => s.setHighlightHolidays)
   const rows = usePublicHolidays()
   const years = holidayYears(rows)
 
@@ -41,27 +36,6 @@ export function PublicHolidaysSetting() {
         </p>
       )}
       {nextHoliday && <p className="text-sm font-semibold leading-6 text-[rgb(var(--foreground))]">{nextHoliday}</p>}
-      <label className="flex min-h-11 items-center justify-between gap-4 text-sm font-medium">
-        {t('highlightHolidays')}
-        <input type="checkbox" role="switch" className="h-5 w-5 shrink-0 accent-emerald-600"
-          checked={highlightHolidays} onChange={event => setHighlightHolidays(event.target.checked)} />
-      </label>
-      <div className="border-t border-[rgb(var(--border))] pt-3">
-        <label className="flex min-h-11 items-center justify-between gap-4 text-sm font-medium text-[rgb(var(--foreground))]">
-          {t('calendarViewButtons')}
-          <input
-            type="checkbox"
-            role="switch"
-            className="h-5 w-5 shrink-0 accent-emerald-600"
-            checked={showCalendarControls}
-            aria-describedby="calendar-view-buttons-description"
-            onChange={(event) => setShowCalendarControls(event.target.checked)}
-          />
-        </label>
-        <p id="calendar-view-buttons-description" className="max-w-prose text-sm leading-6 text-[rgb(var(--muted))]">
-          {t('calendarViewButtonsDescription')}
-        </p>
-      </div>
     </section>
   )
 }

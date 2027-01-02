@@ -5,6 +5,7 @@
   "/tasks/",
   "/notes/",
   "/settings/",
+  "/settings/calendar/",
   "/settings/security/",
   "/settings/language/",
   "/settings/experimental/"

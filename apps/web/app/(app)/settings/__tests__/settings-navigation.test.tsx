@@ -121,7 +121,7 @@ describe('settings navigation', () => {
     renderWithIntl(<SettingsPage />)
     const links = navLinks()
     expect(links.map(link => link.getAttribute('href'))).toEqual([
-      '/settings/language', '/settings/security', '/settings/experimental',
+      '/settings/language', '/settings/security', '/settings/calendar', '/settings/experimental',
     ])
     expect(links[1]).toHaveTextContent('Account fingerprint')
     expect(screen.queryByTestId('onboarding-checklist')).not.toBeInTheDocument()
@@ -202,8 +202,8 @@ describe('settings navigation', () => {
     renderWithIntl(<SettingsPage />)
     const [account, language] = navLinks()
     const links = within(settingsNav())
-    for (const name of [/^Language and time/, /^Calendar/]) expect(links.getByRole('link', { name })).toHaveAttribute('target', '_blank')
-    for (const name of [/^Extras/, /^Appearance/]) expect(links.getByRole('link', { name })).not.toHaveAttribute('target')
+    for (const name of [/^Language and time/, /^Import/]) expect(links.getByRole('link', { name })).toHaveAttribute('target', '_blank')
+    for (const name of [/^Calendar/, /^Extras/, /^Appearance/]) expect(links.getByRole('link', { name })).not.toHaveAttribute('target')
     expect(account).toHaveTextContent('Profile')
     expect(account).toHaveAttribute('target', '_blank')
     expect(language).toHaveAccessibleName(/^Language/)

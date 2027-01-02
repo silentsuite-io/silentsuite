@@ -99,7 +99,7 @@ export interface UnavailableCollection {
 export interface ListCollectionsOptions {
   pageTimeoutMs?: number;
   /**
-   * Leave collections that fail verification out of the result and report them here once the
+   * Leave collections that fail verification or type decoding out and report them here once the
    * listing is complete, instead of failing it. They are still members on the server: never
    * treat one as removed.
    */
@@ -241,16 +241,28 @@ export async function listCollections(
       // Also when it says it is deleted: that comes from the copy just refused.
       unavailable.set(uid, { uid, accessLevel: collection.accessLevel });
     }
-    options.onUnavailable([...unavailable.values()]);
   } else {
     await admitCollections(account, seen);
+  }
+  // Legacy shares infer their type from metadata. Verification can succeed even
+  // when this SDK cannot decode that metadata. Keep the membership for a retry.
+  const unreadable = Symbol();
+  function readType(collection: Etebase.Collection) {
+    try {
+      return Array.isArray(collectionType) ? collection.getCollectionType() : collection.getCollectionType?.();
+    } catch (error) {
+      if (!options?.onUnavailable || isRequestError(error)) throw error;
+      unavailable.set(collection.uid, { uid: collection.uid, accessLevel: collection.accessLevel });
+      return unreadable;
+    }
   }
   if (Array.isArray(collectionType)) {
     const groups = new Map<string, Etebase.Collection[]>();
     for (const type of collectionType) groups.set(type, []);
     for (const collection of byUid.values()) {
       if (collection.isDeleted) continue;
-      const type = collection.getCollectionType();
+      const type = readType(collection);
+      if (type === unreadable) continue;
       if (INTERNAL_TYPES.has(type)) {
         groups.get(type)?.push(collection);
         continue;
@@ -265,12 +277,16 @@ export async function listCollections(
         group.push(collection);
       }
     }
+    options?.onUnavailable?.([...unavailable.values()]);
     return groups;
   }
-  return [...byUid.values()].filter((collection) => {
-    const type = collection.getCollectionType?.();
-    return !collection.isDeleted && (type === collectionType || !INTERNAL_TYPES.has(type ?? ''));
+  const listed = [...byUid.values()].filter((collection) => {
+    if (collection.isDeleted) return false;
+    const type = readType(collection);
+    return type !== unreadable && (type === collectionType || !INTERNAL_TYPES.has(type ?? ''));
   });
+  options?.onUnavailable?.([...unavailable.values()]);
+  return listed;
 }
 
 /**

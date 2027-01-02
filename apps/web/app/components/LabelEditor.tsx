@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Palette, Tag, X } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import {
@@ -129,6 +129,7 @@ export function LabelEditor({
   disabled = false,
   placeholder,
   source,
+  leadingIcon,
   'aria-label': ariaLabel,
 }: {
   labels: string[]
@@ -136,6 +137,7 @@ export function LabelEditor({
   disabled?: boolean
   placeholder?: string
   source?: LabelIndexSource
+  leadingIcon?: ReactNode
   'aria-label'?: string
 }) {
   const t = useTranslations('Labels')
@@ -198,7 +200,9 @@ export function LabelEditor({
   )
 
   return (
-    <div className="flex flex-1 flex-wrap items-center gap-1.5 rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-2 py-1.5 focus-within:ring-2 focus-within:ring-emerald-500">
+    <div className={`flex min-w-0 flex-1 flex-wrap items-center gap-1.5 rounded-md focus-within:ring-2 focus-within:ring-[rgb(var(--focus-ring))] ${leadingIcon ? '' : 'py-1.5'}`}>
+      {/* The event field supplies its own padding. Keep its icon on the first row as labels wrap. */}
+      {leadingIcon}
       {labels.map((label, index) => (
         <LabelChip
           key={`${label}-${index}`}
@@ -226,7 +230,7 @@ export function LabelEditor({
           placeholder={labels.length === 0 ? (placeholder ?? t('addLabelPlaceholder')) : ''}
           aria-label={ariaLabel ?? t('editorAriaLabel')}
           aria-autocomplete="list"
-          className="min-w-[6rem] flex-1 bg-transparent text-sm text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] focus:outline-none"
+          className="min-w-[min(6rem,100%)] flex-1 bg-transparent text-sm text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] focus:outline-none"
         />
       )}
       {showSuggestions && (

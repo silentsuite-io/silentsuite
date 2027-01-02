@@ -815,11 +815,14 @@ describe('TasksPage search and mobile editor', () => {
     ]
     renderWithIntl(<TasksPage />)
 
-    const search = screen.getByLabelText('Search tasks')
-    expect(search.className).not.toMatch(/(^|\s)hidden(\s|$)/)
-    expect(search.className).not.toContain('md:hidden')
-    expect(search.parentElement).toContainElement(screen.getByRole('button', { name: 'New task' }))
-    expect(search.compareDocumentPosition(screen.getByLabelText('Add a task')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    const button = screen.getByRole('button', { name: 'Search tasks' })
+    expect(button.parentElement).toContainElement(screen.getByRole('button', { name: 'New task' }))
+    const quickAdd = screen.getByLabelText('Add a task')
+    expect(button.parentElement).toContainElement(quickAdd)
+    fireEvent.change(quickAdd, { target: { value: 'Save this draft' } })
+    fireEvent.click(button)
+    const search = screen.getByRole('textbox', { name: 'Search tasks' })
+    expect(search).toHaveFocus()
 
     fireEvent.change(search, { target: { value: 'ALPHA' } })
     expect(screen.getByText('Alpha task')).toBeInTheDocument()
@@ -844,7 +847,9 @@ describe('TasksPage search and mobile editor', () => {
     expect(screen.getByText('No tasks match your search')).toBeInTheDocument()
     expect(screen.queryByText('Review')).not.toBeInTheDocument()
 
-    fireEvent.change(search, { target: { value: '' } })
+    fireEvent.keyDown(search, { key: 'Escape' })
+    expect(quickAdd).toHaveValue('Save this draft')
+    expect(screen.queryByRole('search')).toBeNull()
     expect(screen.queryByText('No tasks match your search')).not.toBeInTheDocument()
     expect(screen.getByText('Alpha task')).toBeInTheDocument()
     expect(screen.queryByText('Secret standup')).not.toBeInTheDocument()
@@ -864,7 +869,8 @@ describe('TasksPage search and mobile editor', () => {
     storeMock.taskState.tasks = [taskFixture({ id: 'alpha', title: 'Alpha task', description: 'Visible note' })]
     renderWithIntl(<TasksPage />)
 
-    fireEvent.change(screen.getByLabelText('Search tasks'), { target: { value: 'alpha' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Search tasks' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search tasks' }), { target: { value: 'alpha' } })
     expect(screen.getByText('Alpha task')).toBeInTheDocument()
     const mobileEdit = screen.queryAllByRole('button', { name: 'Edit task' }).find((button) => button.className.includes('md:hidden'))
     expect(mobileEdit).toBeUndefined()
@@ -1050,8 +1056,12 @@ describe('TasksPage search and mobile editor', () => {
     storeMock.taskState.tasks = [taskFixture({ id: 'alpha', title: 'Alpha task' })]
     renderWithIntl(<TasksPage />)
 
-    // A row click keeps the inline panel.
+    // Older Safari must keep find-in-page working even for rows below the fold.
+    const row = screen.getByText('Alpha task').closest('.group')
+    expect(row).toHaveClass('supports-[anchor-name:--a]:[content-visibility:auto]')
+    expect(row).not.toHaveClass('[content-visibility:auto]')
     fireEvent.click(screen.getByText('Alpha task'))
+    expect(row).not.toHaveClass('supports-[anchor-name:--a]:[content-visibility:auto]')
     expect(screen.getByPlaceholderText('Add a description...')).toBeInTheDocument()
     expect(screen.queryByRole('dialog', { name: 'Edit Task' })).not.toBeInTheDocument()
 
@@ -1245,12 +1255,11 @@ describe('TasksPage mobile row and quick-add containment', () => {
     expect(add).toHaveClass('max-md:hidden')
   })
 
-  it('lets the quick-add input shrink below md without changing desktop', () => {
+  it('lets quick add shrink beside the other controls at all widths', () => {
     renderWithIntl(<TasksPage />)
     const input = screen.getByLabelText('Add a task')
     expect(input.className).toContain('flex-1')
-    expect(input.className).toContain('max-md:min-w-0')
-    expect(input.className).not.toMatch(/(^|\s)min-w-0(\s|$)/)
+    expect(input.className).toMatch(/(^|\s)min-w-0(\s|$)/)
   })
 
   it('tightens the task row and badge group below md and keeps the desktop spacing', () => {
@@ -1874,7 +1883,8 @@ describe('TasksPage due-date headings', () => {
       taskFixture({ id: 'c', title: 'Water plants' }),
     ]
     renderWithIntl(<TasksPage />)
-    fireEvent.change(screen.getByLabelText('Search tasks'), { target: { value: 'call' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Search tasks' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search tasks' }), { target: { value: 'call' } })
     expect(headings()).toEqual(['Overdue · 1', 'Next 7 days · 1'])
     expect(screen.queryByText('Water plants')).not.toBeInTheDocument()
   })
@@ -1961,7 +1971,8 @@ describe('TasksPage Completed and Cancelled sections', () => {
 
   it('counts search matches per section, keeps the search text and leaves out an empty section', () => {
     renderWithIntl(<TasksPage />)
-    const search = screen.getByRole('searchbox', { name: 'Search tasks' })
+    fireEvent.click(screen.getByRole('button', { name: 'Search tasks' }))
+    const search = screen.getByRole('textbox', { name: 'Search tasks' })
 
     fireEvent.change(search, { target: { value: 'invoice' } })
     expect(search).toHaveValue('invoice')

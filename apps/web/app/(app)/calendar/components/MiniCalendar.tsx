@@ -270,12 +270,12 @@ export function MiniCalendar() {
           >
             {cell.date.getDate()}
             {cell.eventDotColors.length > 0 && (
-              <span className="absolute bottom-0.5 left-1/2 flex max-w-[22px] -translate-x-1/2 gap-0.5 overflow-hidden" aria-hidden="true">
+              <span className="absolute inset-x-0 bottom-0.5 flex justify-center gap-0.5" aria-hidden="true">
                 {cell.eventDotColors.slice(0, MAX_DOTS_PER_DAY).map((color, index) => (
                   <span
                     key={`${color}-${index}`}
-                    className="h-1 w-1 shrink-0 rounded-full ring-[0.5px] ring-[rgb(var(--background))]"
-                    style={{ backgroundColor: color }}
+                    className={`h-1 w-1 shrink-0 rounded-full ${cell.isToday ? 'calendar-dot-today' : 'calendar-dot'}`}
+                    style={{ color }}
                   />
                 ))}
               </span>

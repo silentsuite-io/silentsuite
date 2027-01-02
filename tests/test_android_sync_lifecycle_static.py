@@ -479,7 +479,7 @@ def test_fresh_emulator_runtime_shards_are_ledger_derived_and_preserve_remaining
             for method in re.findall(r"@Test\s+fun\s+(\w+)", source.read_text(encoding="utf-8"))
         )
     ledger_size = sum(len(methods) for methods in ledger["classes"].values())
-    assert len(canonical) == len(runtime_methods) == ledger_size == 445
+    assert len(canonical) == len(runtime_methods) == ledger_size == 446
     assert canonical == runtime_methods
     # Every instrumentation test class must run somewhere: the ledger, or a dedicated runner script.
     # Without this, a new class that nobody adds to the ledger compiles but never executes.
@@ -501,7 +501,7 @@ def test_fresh_emulator_runtime_shards_are_ledger_derived_and_preserve_remaining
         sum(len(ledger["classes"][class_name]) for class_name in ledger["shards"][key])
         for key in api36
     )
-    assert tuple(len(api36[key]) for key in api36) == (22, 42, 8, 235, 138)
+    assert tuple(len(api36[key]) for key in api36) == (22, 42, 8, 236, 138)
     linked_calendar_methods = {
         "anAppliedLinkedEditProjectsOnceAndLaterProviderRefreshesStayClean",
         "aCreateReceiptPreservesANewerDeviceEditWithoutDuplicatingTheNativeEvent",
@@ -550,7 +550,7 @@ def test_fresh_emulator_runtime_shards_are_ledger_derived_and_preserve_remaining
         "29:status-routes": api36["36:status-routes"],
         "29:sibling-routes": api36["36:sibling-routes"],
     }
-    assert tuple(len(part) for part in api29.values()) == (30, 42, 235, 138)
+    assert tuple(len(part) for part in api29.values()) == (30, 42, 236, 138)
     assert sum(len(part) for part in api29.values()) == len(set().union(*api29.values())) == len(canonical)
     assert set().union(*api29.values()) == canonical
     wrapper_pairs = {tuple(wrapper.split("#", 1)) for wrapper in wrappers}
@@ -602,7 +602,7 @@ def test_fresh_emulator_runtime_shards_are_ledger_derived_and_preserve_remaining
     assert "focused-runtime-ledger-v1.json" in assertion
     assert "object_pairs_hook=reject_duplicate_keys" in assertion
     assert "canonical={(class_name,method)" in assertion
-    assert "expected_sizes={'29:account-dashboard':30,'29:first-run-setup':42,'29:status-routes':235,'29:sibling-routes':138,'35:all':445,'36:account-dashboard':22,'36:first-run-setup':42,'36:launcher-recovery':8,'36:sibling-routes':138,'36:status-routes':235}" in assertion
+    assert "expected_sizes={'29:account-dashboard':30,'29:first-run-setup':42,'29:status-routes':236,'29:sibling-routes':138,'35:all':446,'36:account-dashboard':22,'36:first-run-setup':42,'36:launcher-recovery':8,'36:sibling-routes':138,'36:status-routes':236}" in assertion
     assert "API 29 execution shards are not a disjoint cover of the canonical runtime ledger" in assertion
     assert '"29:account-dashboard": 30' in script
     assert "io.silentsuite.sync.ui.ColorParityRuntimeTest" in ledger["shards"]["36:status-routes"]

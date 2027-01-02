@@ -508,9 +508,16 @@ describe('ContactsPage mobile reachability', () => {
     expect(createButton).toHaveTextContent('New contact')
   })
 
-  it('exposes search on mobile', () => {
+  it('opens search from the desktop toolbar and cancels pending input on Escape', async () => {
     renderWithIntl(<ContactsPage />)
-    expect(screen.getByLabelText('Search contacts')).toBeInTheDocument()
+    const button = screen.getByRole('button', { name: 'Search contacts' })
+    fireEvent.click(button)
+    const input = screen.getByRole('textbox', { name: 'Search contacts' })
+    expect(input).toHaveFocus()
+    fireEvent.change(input, { target: { value: 'Ada' } })
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect(screen.queryByRole('search')).toBeNull()
+    await waitFor(() => expect(button).toHaveFocus())
   })
 
   it('opens the sheet from the side menu without a second header trigger', () => {

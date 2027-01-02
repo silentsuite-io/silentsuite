@@ -55,8 +55,15 @@ export default function AuthenticatedShell({ children }: { children: React.React
     if (!isAndroidBundle) return
     const root = document.documentElement
     root.dataset.androidInsets = '1'
+    let width = window.innerWidth
+    let height = window.innerHeight
     // Rotating with the keyboard open can leave the caret outside a dialog's scroll area.
     function revealEditor() {
+      // Dismissing the keyboard adds room. Don't scroll back to a field the user scrolled past.
+      const gainedHeight = window.innerWidth === width && window.innerHeight > height
+      width = window.innerWidth
+      height = window.innerHeight
+      if (gainedHeight) return
       const field = document.activeElement
       if (field?.matches('[role="dialog"] textarea, [role="dialog"] input')) {
         field.scrollIntoView({ block: 'nearest', inline: 'nearest' })

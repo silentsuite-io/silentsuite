@@ -1,5 +1,6 @@
 'use client'
 
+import { ToolbarSearch, useToolbarSearch } from '@/app/components/ToolbarSearch'
 import { CreateButton } from '@/app/components/CreateButton'
 import { PrivateLinks } from '@/app/components/PrivateLinks'
 
@@ -265,6 +266,7 @@ function localIsoDay(offset: number): string {
  * `value` follows TaskDateInput: '' no date, an ISO day, or null while the typed text is invalid.
  */
 function QuickDueControl({
+  focusTitle,
   value,
   onChange,
   typing,
@@ -272,6 +274,7 @@ function QuickDueControl({
   disabled,
   readOnly,
 }: {
+  focusTitle: () => void
   value: string | null
   onChange: (isoDate: string | null) => void
   typing: boolean
@@ -318,6 +321,8 @@ function QuickDueControl({
   }
 
   const clear = () => {
+    // Keep :focus-within while the clear button unmounts so Due stays focusable.
+    focusTitle()
     onChange('')
     onTypingChange(false)
     requestAnimationFrame(() => buttonRef.current?.focus())
@@ -389,6 +394,8 @@ function QuickDueControl({
       <button
         ref={buttonRef}
         type="button"
+        // Safari blurs the empty title before the click without focusing the button.
+        onMouseDown={(e) => e.preventDefault()}
         onClick={() => setOpen((o) => !o)}
         disabled={disabled || readOnly}
         aria-label={label}
@@ -493,8 +500,11 @@ function TaskQuickAdd() {
   )
 
   return (
-    <div>
-      <form onSubmit={handleSubmit} className="flex items-start gap-2 max-md:flex-wrap">
+    <div className="min-w-0 flex-1">
+      <form
+        onSubmit={handleSubmit}
+        className={`flex items-start gap-2 max-md:flex-wrap ${!title && dueDate === '' && !typingDue ? 'md:[&:not(:focus-within)>:not(input)]:hidden' : ''}`}
+      >
         <input
           ref={inputRef}
           type="text"
@@ -504,10 +514,11 @@ function TaskQuickAdd() {
           aria-label={t('addTask')}
           disabled={!canWrite}
           readOnly={pending}
-          className={`flex-1 max-md:min-w-0 max-md:min-h-[44px] rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-2 text-sm text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] focus:outline-none focus:ring-1 focus:ring-emerald-500 focus:border-transparent ${!canWrite ? 'opacity-50 cursor-not-allowed' : ''}`}
+          className={`min-w-0 flex-1 max-md:min-h-[44px] rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-2 text-sm text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] focus:outline-none focus:ring-1 focus:ring-emerald-500 focus:border-transparent ${!canWrite ? 'opacity-50 cursor-not-allowed' : ''}`}
           title={!canWrite ? readOnlyTitle : undefined}
         />
         <QuickDueControl
+          focusTitle={() => inputRef.current?.focus()}
           value={dueDate}
           onChange={setDueDate}
           typing={typingDue}
@@ -525,10 +536,10 @@ function TaskQuickAdd() {
         </button>
       </form>
       {error && (
-        <>
+        <div className="visible">
           <p role="alert" className="mt-2 rounded-md bg-red-500/10 px-3 py-2 text-sm text-red-400">{error}</p>
           <ReportFailureLink code="task_save_failed" newTab />
-        </>
+        </div>
       )}
     </div>
   )
@@ -1370,8 +1381,15 @@ function TaskItem({ task, onEdit, now, onUndo }: { onUndo: (undo: UndoTick) => v
     }
   }, [canWrite, descValue, task.description, saveText, forgetText])
 
+  const dueText = !expanded && task.due_date ? dueLabel(tp, task, timeFormat, closed, now) : null
+
   return (
-    <div className="group rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] transition-colors hover:border-[rgb(var(--muted))]/30">
+    <div
+      // As in Notes, older Safari cannot find text in skipped rows. Keep expanded editors fully laid out.
+      className={`group rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] transition-colors hover:border-[rgb(var(--muted))]/30 ${
+        expanded ? '' : 'supports-[anchor-name:--a]:[content-visibility:auto] [contain-intrinsic-height:auto_64px] md:[contain-intrinsic-height:auto_44px]'
+      }`}
+    >
       {/* Main row */}
       <div className="flex items-center gap-3 max-md:gap-1.5 px-3 py-2.5">
         {/* Checkbox */}
@@ -1448,7 +1466,7 @@ function TaskItem({ task, onEdit, now, onUndo }: { onUndo: (undo: UndoTick) => v
             <div className="mt-0.5 flex items-center gap-2 md:hidden">
               {task.due_date && (
                 <span className={`text-xs ${dueDateColor(task.due_date, closed, now)}`}>
-                  {dueLabel(tp, task, timeFormat, closed, now)}
+                  {dueText}
                 </span>
               )}
               {task.priority && (
@@ -1465,7 +1483,7 @@ function TaskItem({ task, onEdit, now, onUndo }: { onUndo: (undo: UndoTick) => v
         <div className="flex items-center gap-2 shrink-0 max-md:gap-1.5 max-md:min-w-0">
           {task.due_date && !expanded && (
             <span className={`text-xs max-md:hidden ${dueDateColor(task.due_date, closed, now)}`}>
-              {dueLabel(tp, task, timeFormat, closed, now)}
+              {dueText}
             </span>
           )}
           {!expanded && task.priority && (
@@ -1626,6 +1644,7 @@ export default function TasksPage() {
   const phone = usePhoneLayout()
   const createTitle = listsLoading ? undefined : !canWriteAccount ? tp('subscriptionRequired') : !hasWritableList ? tp('listReadOnly') : undefined
   const [taskQuery, setTaskQuery] = useState('')
+  const search = useToolbarSearch(taskQuery, setTaskQuery)
   useEffect(() => { if (phone) setTaskQuery('') }, [phone])
 
   // Visible lists first, then local search, then the existing sort.
@@ -1660,6 +1679,7 @@ export default function TasksPage() {
   const cancelledExpanded = usePreferencesStore((s) => s.tasksCancelledExpanded)
   const setSectionExpanded = usePreferencesStore((s) => s.setTaskSectionExpanded)
   const isEmpty = tasks.length === 0 && !isLoading
+  const canSearch = !phone && !isAndroidBundle && !isLoading && !isEmpty
   const loadFailed = isEmpty && !tasksLoaded
 
   return (
@@ -1672,18 +1692,9 @@ export default function TasksPage() {
         </div>
       )}
 
-      {/* Header */}
-      <div className="flex items-center justify-end gap-2 empty:hidden">
-        {!phone && !isAndroidBundle && !isLoading && !isEmpty && (
-          <input
-            type="search"
-            value={taskQuery}
-            onChange={(e) => setTaskQuery(e.target.value)}
-            aria-label={taskText('search')}
-            placeholder={taskText('search')}
-            className="min-w-0 flex-1 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-2 text-sm text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] focus:outline-none focus:ring-2 focus:ring-emerald-500"
-          />
-        )}
+      <div className={`relative flex items-center justify-end gap-2 ${canSearch && search.open ? 'invisible' : ''}`}>
+        <TaskQuickAdd />
+        {canSearch && <ToolbarSearch search={search} label={taskText('search')} />}
         {phone ? (
           <MobileAddButton
             label={taskText('newTask')}
@@ -1711,9 +1722,6 @@ export default function TasksPage() {
         </div>
       )}
 
-      {/* Quick add */}
-      <TaskQuickAdd />
-
       {/* Content */}
       {isLoading ? (
         <TaskSkeleton />
@@ -1733,7 +1741,7 @@ export default function TasksPage() {
           {/* Headings and rows are keyed siblings of one parent, not nested per heading, so a row
               that moves heading (at midnight or after a due-date edit) keeps its open editor and
               unsaved draft instead of remounting. */}
-          <div className="space-y-1.5 max-md:pb-20">
+          <div className="grid grid-cols-1 gap-1.5 max-md:pb-20">
             {taskGroups.flatMap((group, index) => {
               const headingClass = `px-1 pb-0.5 text-xs font-medium text-[rgb(var(--muted))] ${index > 0 ? 'pt-3' : ''}`
               const rows = group.tasks.map((task) => (

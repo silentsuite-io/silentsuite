@@ -90,7 +90,7 @@ function AffiliateSettings({ account, epoch }: { account: string; epoch: number 
 
   return <div className="space-y-4">
     <h2 className="text-lg font-semibold">{t('title')}</h2>
-    <section className={card}>
+    {(!summary.reward || link) && <section className={card}>
       <fieldset disabled={busy} className="space-y-3">
         <legend className="font-semibold">{t('choose')}</legend>
         <p className={muted}>{t('onlyYou')}</p>
@@ -124,8 +124,8 @@ function AffiliateSettings({ account, epoch }: { account: string; epoch: number 
         <p className={muted}>{t('tell')}</p>
       </div>}
       {message && <p role="status" className="text-sm">{message}</p>}
-    </section>
-    {link && <AffiliateRewards summary={summary} />}
+    </section>}
+    {summary.reward && <AffiliateRewards summary={summary} />}
     <details className="text-sm">
       <summary className="cursor-pointer font-medium">{t('how')}</summary>
       <p className={muted}>{t('howText')}</p>

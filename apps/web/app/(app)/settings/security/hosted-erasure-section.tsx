@@ -2,7 +2,7 @@
 
 import { ErasureStatus } from '@/app/components/erasure-status'
 import { useEffect, useRef, useState } from 'react'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { Button, Input } from '@silentsuite/ui'
 import { ModalDialog } from '@/app/components/modal-dialog'
 import { MfaCodeField, mfaFactor, useMfaErrorText } from '@/app/components/mfa-code-field'
@@ -11,6 +11,14 @@ import type { MfaMethod } from '@/app/lib/mfa'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { captureAccountOwner, classifyAccountMode, isAccountOwner } from './account-mode'
 import { captureErasureOwner, confirmErasure, requestErasureCode, type ErasureResult } from './hosted-erasure'
+
+export function usePaymentHoldMessage() {
+  const locale = useLocale()
+  const t = useTranslations('Erasure')
+  return (date: Date) => t('bitcoin_retry', {
+    date: date.toLocaleString(locale, { dateStyle: 'long', timeStyle: 'short' }),
+  })
+}
 
 export function HostedErasure({ mfaEnabled }: { mfaEnabled?: boolean }) {
   const t = useTranslations('Erasure')
@@ -62,6 +70,7 @@ function Confirmation({ owner, mfaEnabled, close }: {
 }) {
   const t = useTranslations('Erasure')
   const mfaText = useMfaErrorText()
+  const paymentHoldMessage = usePaymentHoldMessage()
   const [challenge, setChallenge] = useState<Extract<ErasureResult, { operationId: string }> | null>(null)
   const [password, setPassword] = useState('')
   const [code, setCode] = useState('')
@@ -102,7 +111,7 @@ function Confirmation({ owner, mfaEnabled, close }: {
     if (!mounted.current) return
     setBusy(false)
     setFactorCode('')
-    if (typeof result === 'object') {
+    if (typeof result === 'object' && !(result instanceof Date)) {
       if ('operationId' in result) setChallenge(result)
       else {
         setAsked(true)
@@ -110,7 +119,7 @@ function Confirmation({ owner, mfaEnabled, close }: {
       }
       return
     }
-    setError(t(result))
+    setError(result instanceof Date ? paymentHoldMessage(result) : t(result))
     setPassword('')
     if (result !== 'passwordError') {
       setCode('')

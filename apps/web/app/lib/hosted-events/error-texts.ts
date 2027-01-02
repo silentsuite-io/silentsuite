@@ -3,6 +3,7 @@
 const CONNECTED_EVENT_ERRORS = {
   'Choose a single event without reminders or labels.': 'single',
   'This event is read-only.': 'readOnly',
+  'Nothing was saved. To change the dates or times of this series, edit it in the original calendar.': 'seriesTime',
   'Only the whole series can be deleted here.': 'series',
   'No supported fields changed.': 'noFields',
   'Unlock encrypted storage to save this change.': 'storage',

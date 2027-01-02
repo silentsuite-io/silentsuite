@@ -22,6 +22,8 @@ This re-pulls the image already pinned in `.env`, recreates the containers, and 
 
 ## Upgrading to a New Version
 
+If you manually enabled external calendar sharing on `v0.5.24-beta`, update the server first, then the app. The older server rejects the longer availability window the newer app sends. Until the app publishes again, people booking time with you may see every slot as busy.
+
 If you use the optional backup worker, stop it before upgrading with `docker compose stop cloud-backup`. After a successful upgrade, restart it with `docker compose --profile cloud-backup up -d`.
 
 The updater supports standard Compose installations from `v0.5.21-beta.2`,

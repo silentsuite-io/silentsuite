@@ -1,5 +1,6 @@
 'use client'
 
+import { CalendarDisplaySettings } from './display-settings'
 import { useMemo } from 'react'
 import { useTranslations } from 'next-intl'
 import type { DayBoundaryHour, DefaultReminder } from '@silentsuite/core'
@@ -104,6 +105,9 @@ export default function CalendarPage() {
           <option value="60">{reminders('hourBefore')}</option>
           <option value="1440">{reminders('dayBefore')}</option>
         </select>
+      </div>
+      <div className="-mx-4 border-t border-[rgb(var(--border))] pt-2">
+        <CalendarDisplaySettings />
       </div>
     </section>
   )

@@ -95,13 +95,14 @@ function SignupSuccessInner() {
   }, [isStripeRedirect, redirectStatus, recoverSession, restoreSignupStateFromRedirect])
 
   const handleVaultComplete = useCallback(() => {
-    if (!useAuthStore.getState().pendingSignup?.provisionedUser) {
+    const pending = useAuthStore.getState().pendingSignup
+    if (!pending?.provisionedUser) {
       setState('recovery')
       return
     }
-    recordSignupStep('completed')
-    recordSignupStep(completedPlanStep(useAuthStore.getState().pendingSignup))
     completeSignup(!returnTo)
+    recordSignupStep('signed_in')
+    recordSignupStep(completedPlanStep(pending))
     if (returnTo) {
       setShowReturnFallback(false)
       window.location.href = returnTo

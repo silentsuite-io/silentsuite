@@ -70,9 +70,9 @@ describe('public analytics privacy contract', () => {
   })
 
   it.each([
-    ['free', 'none', 'completed_free'],
-    ['early_annual', 'active', 'completed_premium'],
-    ['standard_annual', 'active', 'completed_premium'],
+    ['free', 'none', 'signed_in_free'],
+    ['early_annual', 'active', 'signed_in_premium'],
+    ['standard_annual', 'active', 'signed_in_premium'],
     ['early_annual', 'trialing_with_card', null],
     [null, 'trialing_no_card', null],
     ['self-hosted', 'active', null],

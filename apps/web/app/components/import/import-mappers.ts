@@ -43,9 +43,10 @@ export function isProviderImportVEvent(event: VEvent): event is ProviderImportVE
   return typeof (event as Partial<ProviderImportVEvent>).sourceKey === 'string'
 }
 
-function addDays(date: Date, days: number): Date {
+function allDayEnd(date: Date, days: number): Date {
   const next = new Date(date)
   next.setDate(next.getDate() + days)
+  next.setHours(0, 0, 0, 0)
   return next
 }
 
@@ -61,7 +62,7 @@ function addICalDuration(start: Date, duration: string, allDay: boolean): Date |
   if (weeks + days + hours + minutes + seconds === 0) return null
 
   if (allDay) {
-    return hours + minutes + seconds === 0 ? addDays(start, weeks * 7 + days) : null
+    return hours + minutes + seconds === 0 ? allDayEnd(start, weeks * 7 + days) : null
   }
 
   const ms = (((weeks * 7 + days) * 24 + hours) * 60 + minutes) * 60 * 1000 + seconds * 1000
@@ -69,7 +70,7 @@ function addICalDuration(start: Date, duration: string, allDay: boolean): Date |
 }
 
 function defaultEndDate(start: Date, allDay: boolean): Date {
-  return allDay ? addDays(start, 1) : new Date(start.getTime() + 60 * 60 * 1000)
+  return allDay ? allDayEnd(start, 1) : new Date(start.getTime() + 60 * 60 * 1000)
 }
 
 // DTEND TZID note: when DTSTART and DTEND carry different TZIDs the per-side

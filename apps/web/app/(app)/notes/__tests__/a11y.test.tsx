@@ -517,11 +517,25 @@ describe('Notes announcements', () => {
       expect(screen.getByTestId('offline-live-region')).toHaveTextContent(words)
     })
 
+    it('keeps offline details accessible from the save line', async () => {
+      storeMock.syncState.isOnline = false
+      setSessionScope('device')
+      await queueAnEdit()
+      const summary = screen.getByRole('button', { name: 'Saved offline. Connect to create or move notes.' })
+      expect(summary).toHaveAttribute('aria-expanded', 'false')
+      fireEvent.click(summary)
+      expect(summary).toHaveAttribute('aria-expanded', 'true')
+      expect(document.getElementById(summary.getAttribute('aria-controls')!)).toHaveTextContent('New notes and moves need a connection')
+      fireEvent.click(summary)
+      expect(summary).toHaveAttribute('aria-expanded', 'false')
+    })
+
     it('follows the scope while the note is open', async () => {
       storeMock.syncState.isOnline = false
       setSessionScope('device')
       const state = await queueAnEdit()
       act(() => setSessionScope('tab'))
+      expect(screen.getByRole('button', { name: /Offline. Keep this tab open/ })).toBeInTheDocument()
       expect(state.textContent).toBe('Not synced yet. Keep this tab open until you are back online.')
     })
   })

@@ -68,7 +68,7 @@ afterEach(() => {
   else Reflect.deleteProperty(navigator, 'onLine')
 })
 
-async function discover(file = 'editable-event.ics') {
+async function discover(file = 'editable-event.ics', raw = readFileSync(resolve(fixtures, file))) {
   const { account } = await makeSavedNote('Synthetic', '')
   const cm = account.getCollectionManager()
   const collection = await cm.create(EXTERNAL_CALDAV_TYPE, { name: 'Work fixture' }, '')
@@ -76,7 +76,6 @@ async function discover(file = 'editable-event.ics') {
   const control = await im.create({}, encodeReplicaFrame(controlVector.meta, Buffer.from(controlVector.body.text)))
   const header = { ...vectors.collection.decoded, controlUid: control.uid }
   await collection.setContent(JSON.stringify(header))
-  const raw = readFileSync(resolve(fixtures, file))
   const event = await im.create({}, encodeReplicaFrame(eventMeta, raw))
   server.seed(collection, [control, event])
   useEtebaseStore.setState({ account, accountFingerprint: FINGERPRINT, syncEngine: null })
@@ -185,6 +184,20 @@ it('creates an atomic pending event and intent, then submits a whole-event delet
   expect(records.find(r => r?.uid === created.id.split(':').at(-1))?.meta).toMatchObject({ visibility: 'pending' })
 })
 
+it('does not reapply a time change after the provider turns the event into a series', async () => {
+  const { opened, im, event, raw } = await discover()
+  await native().updateEvent(opened.id, { startDate: new Date(+opened.startDate - 3600000) }, opened)
+  const peer = await im.fetch(event.uid)
+  const series = raw.toString().replace('SUMMARY:', 'RRULE:FREQ=WEEKLY\r\nSUMMARY:')
+  await peer.setContent(encodeReplicaFrame({ ...eventMeta, providerVersion: crypto.randomUUID() }, Buffer.from(series)))
+  await im.transaction([peer])
+  expect(await useSyncStore.getState().replayOfflineQueue()).toBe(1)
+  await refreshConnectedCalendars()
+  const conflict = read().proposals[0]!
+  expect(conflict.body.state).toBe('conflict')
+  expect(conflict.reviewed).toBeNull()
+})
+
 it('preserves both edits on a changed provider version and only reapplies the reviewed edit to that version', async () => {
   const { opened, im, event, raw, header } = await discover()
   await native().updateEvent(opened.id, { title: 'Mine' }, opened)
@@ -220,6 +233,25 @@ it('keeps meeting participants and status visible and refuses writes, moves and 
   await expect(enqueue({ collectionType: 'calendar', type: 'move', itemUid: opened.id }, queueGuard())).rejects.toThrow()
   expect(await getAll(queueGuard())).toEqual([])
   expect(server.transactions).toEqual([])
+})
+
+it('keeps a Wednesday-to-Thursday edit open without queuing a partial series move', async () => {
+  const file = 'editable-event.ics'
+  const series = readFileSync(resolve(fixtures, file), 'utf8').replaceAll('20260324T', '20260323T')
+    .replace('SUMMARY:', 'RRULE:FREQ=WEEKLY;BYDAY=MO,WE,FR\r\nSUMMARY:')
+  const { opened } = await discover(file, Buffer.from(series))
+  const close = vi.fn()
+  const view = renderWithIntl(<EventDialog mode="edit" event={opened} onClose={close}
+    instanceDate={new Date('2026-03-25T14:00Z')}
+    startDate={new Date('2026-03-26T14:00Z')} endDate={new Date('2026-03-26T14:30Z')} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+  const dialog = await screen.findByRole('dialog', { name: 'Edit recurring event' })
+  fireEvent.click(within(dialog).getByRole('button', { name: /All events/ }))
+  expect(await screen.findByText(/edit it in the original calendar/)).toBeInTheDocument()
+  expect(await getAll(queueGuard())).toEqual([])
+  expect(close).not.toHaveBeenCalled()
+  expect(server.transactions).toEqual([])
+  view.unmount()
 })
 
 it('sends an occurrence title edit using its original TZID recurrence identifier', async () => {

@@ -18,6 +18,8 @@ export function middleware(request: NextRequest) {
     const locale = resolveLocale(hints.length === 1 ? hints[0] : undefined)
     if (locale !== DEFAULT_LOCALE) {
       const response = NextResponse.next()
+      // The service worker cannot read Set-Cookie. Signal only a newly adopted language.
+      response.headers.set('X-SilentSuite-Refresh-Shell', '1')
       response.cookies.set(LOCALE_COOKIE, locale, {
         path: '/', maxAge: LOCALE_COOKIE_MAX_AGE, sameSite: 'lax', secure: true,
       })

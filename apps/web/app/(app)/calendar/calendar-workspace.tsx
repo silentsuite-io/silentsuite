@@ -1,11 +1,12 @@
 'use client'
 
+import { ToolbarSearch, useToolbarSearch } from '@/app/components/ToolbarSearch'
 import { usePhoneLayout } from '@/app/hooks/use-match-media'
 import { CreateButton } from '@/app/components/CreateButton'
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { useShallow } from 'zustand/react/shallow'
-import { ChevronDown, ChevronLeft, ChevronRight, PanelRightOpen, Search as SearchIcon, WifiOff, X } from 'lucide-react'
+import { ChevronDown, ChevronLeft, ChevronRight, PanelRightOpen, WifiOff } from 'lucide-react'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
 import { useTimeFormat } from '@/app/hooks/use-time-format'
 import { addMonths, formatDate, formatLocale, startOfWeek, getWeekNumber } from '@/app/lib/date'
@@ -419,15 +420,8 @@ function CalendarPageBody() {
   // Search
   const searchQuery = useCalendarStore((s) => s.searchQuery)
   const setSearchQuery = useCalendarStore((s) => s.setSearchQuery)
-  // Restore search on return, but keep it open independently of edits to the query.
-  const [searchOpen, setSearchOpen] = useState(searchQuery !== '')
-  const searchButton = useRef<HTMLButtonElement>(null)
-  const showSearch = !compactLayout && searchOpen
-  function closeSearch() {
-    setSearchOpen(false)
-    setSearchQuery('')
-    requestAnimationFrame(() => searchButton.current?.focus())
-  }
+  const search = useToolbarSearch(searchQuery, setSearchQuery)
+  const showSearch = !compactLayout && search.open
 
   // getFilteredEvents builds a new array for a non-empty query; shallow comparison keeps the
   // selected snapshot stable while its events are unchanged, so typing a search cannot loop.
@@ -582,7 +576,7 @@ function CalendarPageBody() {
             type="button"
             onClick={() => {
               useCalendarStore.getState().setCurrentDate(startDate)
-              closeSearch()
+              search.close()
             }}
             className="w-full text-left rounded-md px-3 py-2 hover:bg-[rgb(var(--surface))]"
           >
@@ -640,13 +634,7 @@ function CalendarPageBody() {
 
       {/* Desktop toolbar */}
       <div
-        className="relative hidden flex-wrap items-center justify-between gap-2 md:flex"
-        onKeyDown={event => {
-          if (showSearch && event.key === 'Escape' && !event.nativeEvent.isComposing) {
-            event.stopPropagation()
-            closeSearch()
-          }
-        }}
+        className="relative z-30 hidden flex-wrap items-center justify-between gap-2 [container-type:inline-size] md:flex"
       >
         {/* Keep the navigation in layout so opening search never moves the grid. */}
         <div className={`relative flex min-w-0 flex-wrap items-center gap-2 ${showSearch ? 'invisible' : ''}`}>
@@ -679,26 +667,19 @@ function CalendarPageBody() {
           />
           {!custom && weekNumber !== null && (
             <span
-              className="rounded-md bg-[rgb(var(--surface))] px-2 py-0.5 text-xs font-medium text-[rgb(var(--muted))]"
+              className="[@container(max-width:61rem)]:sr-only rounded-md bg-[rgb(var(--surface))] px-2 py-0.5 text-xs font-medium text-[rgb(var(--muted))]"
               title={calendarText('calendarWeek')}
             >
               {calendarText('week', { number: weekNumber })}
             </span>
           )}
-          <CalendarTimezoneNote displayTz={userTz} refDate={currentDateForNote} />
+          <CalendarTimezoneNote displayTz={userTz} refDate={currentDateForNote} collapseLocal />
         </div>
         <div className={`flex flex-wrap items-center gap-2 ${showSearch ? 'invisible' : ''}`}>
           {!compactLayout && (
-            <button
-              ref={searchButton}
-              type="button"
-              aria-expanded={showSearch}
-              aria-label={calendarText('search')}
-              className="no-min-size grid h-10 w-10 place-items-center rounded-xl text-[rgb(var(--muted))] hover:bg-[rgb(var(--surface))] focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))]"
-              onClick={() => setSearchOpen(true)}
-            >
-              <SearchIcon size={18} aria-hidden />
-            </button>
+            <ToolbarSearch search={search} label={calendarText('search')} placeholder={calendarText('searchPlaceholder')}>
+              {searchResults}
+            </ToolbarSearch>
           )}
           <CalendarViewSwitcher customActive={!!custom} onSelect={() => setSelectedView('')}>
             {hasCustomViews && (
@@ -734,25 +715,6 @@ function CalendarPageBody() {
             />
           )}
         </div>
-        {showSearch && (
-          <div role="search" className="absolute inset-x-0 top-0 flex items-center gap-2">
-            <SearchIcon aria-hidden className="absolute left-3 h-4 w-4 text-[rgb(var(--muted))]" />
-            <input
-              autoFocus={searchQuery === ''}
-              type="text"
-              value={searchQuery}
-              onChange={event => setSearchQuery(event.target.value)}
-              placeholder={calendarText('searchPlaceholder')}
-              aria-label={calendarText('search')}
-              className="h-10 min-w-0 flex-1 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] pl-9 pr-3 text-sm focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))]"
-            />
-            <button type="button" aria-label={navigation('closeSearch')} onClick={closeSearch}
-              className="no-min-size grid h-10 w-10 place-items-center rounded-xl hover:bg-[rgb(var(--surface))] focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))]">
-              <X size={18} aria-hidden />
-            </button>
-            {searchResults}
-          </div>
-        )}
       </div>
 
       {/* Mobile toolbar */}

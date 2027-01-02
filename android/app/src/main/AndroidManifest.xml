@@ -11,6 +11,19 @@
           xmlns:tools="http://schemas.android.com/tools"
           android:installLocation="internalOnly">
     <queries>
+        <!-- The calendar launch routes and reminder receivers, including apps without a launcher. -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.APP_CALENDAR" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="content" android:host="com.android.calendar" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.EVENT_REMINDER" />
+            <data android:scheme="content" android:host="com.android.calendar" />
+        </intent>
         <provider android:authorities="com.android.calendar;com.android.contacts" />
         <package android:name="org.dmfs.tasks" />
         <package android:name="org.tasks" />

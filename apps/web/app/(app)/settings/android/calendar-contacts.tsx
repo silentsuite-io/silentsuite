@@ -1,5 +1,6 @@
 'use client'
 
+import { CalendarDisplaySettings } from '../calendar/display-settings'
 import { useMemo, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { SYSTEM_TIMEZONE, type DateFormat, type DayBoundaryHour, type DefaultReminder, type FirstDayOfWeek, type TimeFormat } from '@silentsuite/core'
@@ -42,6 +43,7 @@ export function CalendarSettings() {
       <ChoiceRow label={t('dayStart')} value={dayStartHour} options={hours.filter(hour => hour < dayEndHour)} labels={hourLabels(timeFormat)} onChange={hour => preferences.setDayBounds(hour, dayEndHour)} />
       <ChoiceRow label={t('dayEnd')} value={dayEndHour} options={hours.filter(hour => hour > dayStartHour)} labels={hourLabels(timeFormat)} onChange={hour => preferences.setDayBounds(dayStartHour, hour)} />
       <ChoiceRow label={t('defaultReminder')} value={preferences.defaultReminder} options={reminders} labels={reminderLabels} onChange={preferences.setDefaultReminder} />
+      <CalendarDisplaySettings />
     </Group>
   )
 }

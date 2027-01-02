@@ -437,6 +437,17 @@ describe('Security page account action when hosted (control)', () => {
     expect(mocks.logout).not.toHaveBeenCalled()
   })
 
+  it('shows the dated Bitcoin refusal without signing out', async () => {
+    fetchMock.mockResolvedValueOnce(Response.json({
+      type: 'https://api.silentsuite.io/errors/account-deletion-incomplete',
+      retryAt: '2031-01-26T12:00:00.001Z', detail: 'fallback',
+    }, { status: 503 }))
+    renderWithIntl(<SecurityPage />)
+    await confirmDelete()
+    expect(await screen.findByText(/Try again.*2031/)).toBeInTheDocument()
+    expect(mocks.logout).not.toHaveBeenCalled()
+  })
+
   it('explains what account deletion leaves behind and keeps typed DELETE confirmation', async () => {
     renderWithIntl(<SecurityPage />)
 
@@ -1058,6 +1069,15 @@ describe('paired hosted erasure in Settings', () => {
     fireEvent.change(screen.getAllByLabelText('Current password').at(-1)!, { target: { value: 'typed' } })
     return button
   }
+
+  it.each(['bitcoin_24_days', 'bitcoin_48_days', 'payment_review'])('dates only timed holds for %s', async error => {
+    fetchMock.mockResolvedValueOnce(reply(409, { error, retryAt: '2031-01-26T12:00:00.001Z' }))
+    renderWithIntl(<SecurityPage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete my account' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Email me a code' }))
+    expect(await screen.findByText(error === 'payment_review' ? messages.Erasure.payment_review : /Try again.*2031/)).toBeInTheDocument()
+    expect(mocks.logout).not.toHaveBeenCalled()
+  })
 
   it('does not request a code for a different Billing session', async () => {
     renderWithIntl(<SecurityPage />)

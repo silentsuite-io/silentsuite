@@ -1324,6 +1324,7 @@ describe('Android Settings', () => {
           <AndroidSettingsTopicPage />
         </NextIntlClientProvider>,
       )
+      if (hash === '#calendar') expect(screen.getByRole('switch', { name: 'Show view buttons on Calendar' })).toBeVisible()
       if (target.startsWith('/')) expect(replace).toHaveBeenCalledWith(target)
       else {
         expect(screen.getByRole('button', { name: target })).toBeInTheDocument()
@@ -1795,4 +1796,30 @@ it('keeps the saved reminder switch reachable through enable and disable on the 
   fireEvent.click(disable)
   expect(await screen.findByLabelText(label)).not.toBeChecked()
   expect(saved).toBe(false)
+})
+
+it.each([
+  ['androidOnly', 'ready', 'missing', 'No calendar app found for reminders.'],
+  ['androidOnly', 'ready', 'uncertain', 'Calendar reminders may not appear.'],
+  ['both', 'ready', 'uncertain', 'Calendar reminders may not appear.'],
+  ['webOnly', 'ready', 'uncertain', null],
+  ['both', 'ready', 'blocked', 'Turn on notifications for your calendar app.'],
+  ['webOnly', 'ready', 'missing', null],
+  ['both', 'waiting', 'blocked', null],
+  ['both', 'ready', undefined, null],
+] as const)('shows calendar reminder warnings for %s / %s / %s', async (mode, availability, warning, expected) => {
+  const bridge = new FakeBridge(command => {
+    const result = command.operation === 'readReminders'
+      ? { enabled: false, calendar: '', tasks: '', permitted: false, exact: true, limited: false, retrying: false }
+      : command.operation === 'readDeviceSettings' ? device
+      : command.operation === 'readAccountSettings' ? { ...account, useWebHome: true, calendarReminderWarning: warning,
+          integrations: { ...account.integrations, calendar: { ...integration, mode, availability } } }
+      : null
+    bridge.reply({ version: 1, id: command.id, ok: true, result })
+  })
+  install(bridge)
+  renderSettings('appearance')
+  expect(await screen.findByLabelText('Notify me in SilentSuite')).not.toBeChecked()
+  if (expected) expect(screen.getByText(expected)).toBeInTheDocument()
+  else expect(screen.queryByText(/calendar app|calendar reminders may/i)).toBeNull()
 })

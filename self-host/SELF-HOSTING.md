@@ -576,6 +576,8 @@ SilentSuite versions — the digest in `.env` is immutable by design.
 
 ## Upgrading to a new version
 
+If you manually enabled external calendar sharing on `v0.5.24-beta`, update the server first, then the app. The older server rejects the longer availability window the newer app sends. Until the app publishes again, people booking time with you may see every slot as busy.
+
 The updater supports standard Compose installations from `v0.5.21-beta.2`,
 `v0.5.22-beta`, `v0.5.23-beta`, and later compatible releases. It requires
 Docker Compose v2, `jq`, and `flock`. The two named volumes and the installer’s

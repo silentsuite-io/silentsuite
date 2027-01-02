@@ -14,6 +14,19 @@ import {
 describe('tz helpers', () => {
   afterEach(() => vi.useRealTimers())
 
+  it('reuses one formatter across zone validation and wall-clock reads without caching the offset', () => {
+    const zone = 'America/Denver'
+    const formatter = vi.spyOn(Intl, 'DateTimeFormat')
+    try {
+      expect(resolveUserTimezone(zone)).toBe(zone)
+      expect(formatTimeForInputInZone(new Date('2026-01-15T07:00:00Z'), zone)).toBe('00:00')
+      expect(formatTimeForInputInZone(new Date('2026-07-15T07:00:00Z'), zone)).toBe('01:00')
+      expect(formatter.mock.calls.filter(([, options]) => options?.timeZone === zone).length).toBeLessThanOrEqual(1)
+    } finally {
+      formatter.mockRestore()
+    }
+  })
+
   it('reads wall-clock parts in the requested zone', () => {
     // 2025-06-15 12:00 UTC = 14:00 Europe/Berlin (CEST)
     const utcInstant = new Date(Date.UTC(2025, 5, 15, 12, 0, 0))

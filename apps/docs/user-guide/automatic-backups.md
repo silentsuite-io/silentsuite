@@ -81,7 +81,7 @@ The ZIP contains one `.ics` file with all events, one with all tasks, a `.vcf` f
 
 The tool changes nothing in your account. To put events, tasks and contacts back, import the files under **Settings → Import**. They come back without their division into calendars, task lists and address books.
 
-To restore notes, unzip the archive first. In the web app, turn on **Settings → Experimental → Import Markdown notes**. Open **Settings → Import → Notes**, choose a destination notebook and [import one notebook folder at a time](./import-notes.md). Select **Restore SilentSuite export headers** to recover the original titles and modification dates.
+To restore notes, unzip the archive first. In the web app, open **Settings → Import** and turn on **Import Markdown notes**. Under **Notes**, choose a destination notebook and [import one notebook folder at a time](./import-notes.md). Select **Restore SilentSuite export headers** to recover the original titles and modification dates.
 
 Use a computer for this, not a phone. A file close to 256 MiB can need more than 3 GB of free memory.
 

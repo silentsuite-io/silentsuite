@@ -1,16 +1,11 @@
 import 'temporal-polyfill/global'
-import { SYSTEM_TIMEZONE } from '@silentsuite/core'
+import { isKnownTimeZone, partsInZone, SYSTEM_TIMEZONE } from '@silentsuite/core'
+
+export { partsInZone }
 
 /** Return the IANA TZ name to use for the calendar grid: the chosen zone, else the device's. */
 export function resolveUserTimezone(preferred: string | undefined): string {
-  if (preferred && preferred !== SYSTEM_TIMEZONE) {
-    try {
-      new Intl.DateTimeFormat('en-US', { timeZone: preferred })
-      return preferred
-    } catch {
-      // fall through
-    }
-  }
+  if (preferred && preferred !== SYSTEM_TIMEZONE && isKnownTimeZone(preferred)) return preferred
   return deviceTimezone()
 }
 
@@ -35,39 +30,6 @@ export function timezoneOptions(current?: string): string[] {
   const head = ['UTC']
   if (current && current !== 'UTC' && !rest.includes(current)) head.unshift(current)
   return [...head, ...rest]
-}
-
-/** Wall-clock components of `date` as observed in `tz`. */
-export function partsInZone(date: Date, tz: string): {
-  year: number
-  month: number
-  day: number
-  hour: number
-  minute: number
-  second: number
-} {
-  const fmt = new Intl.DateTimeFormat('en-US', {
-    timeZone: tz,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
-  })
-  const parts = fmt.formatToParts(date)
-  const get = (type: string) => parseInt(parts.find((p) => p.type === type)?.value ?? '0', 10)
-  let hour = get('hour')
-  if (hour === 24) hour = 0 // Intl midnight edge case
-  return {
-    year: get('year'),
-    month: get('month'),
-    day: get('day'),
-    hour,
-    minute: get('minute'),
-    second: get('second'),
-  }
 }
 
 /** YYYY-MM-DD wall-clock date in `tz`, suitable for <input type="date">. */
