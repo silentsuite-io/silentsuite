@@ -75,6 +75,9 @@ pub struct NotesPage {
     holds: Cell<u32>,
     timer: RefCell<Option<glib::SourceId>>,
     sign_in: OnceCell<Box<dyn Fn()>>,
+    /// Why there is no first notebook yet.
+    setup_text: gtk::Label,
+    retry: gtk::Button,
 }
 
 impl NotesPage {
@@ -177,6 +180,17 @@ impl NotesPage {
             holds: Cell::default(),
             timer: RefCell::default(),
             sign_in: OnceCell::new(),
+            setup_text: gtk::Label::builder()
+                .wrap(true)
+                .justify(gtk::Justification::Center)
+                .css_classes(["dim-label"])
+                .accessible_role(gtk::AccessibleRole::Alert)
+                .build(),
+            retry: gtk::Button::builder()
+                .label("Retry")
+                .halign(gtk::Align::Center)
+                .css_classes(["compact"])
+                .build(),
         });
         page.build();
         page.connect();
@@ -190,6 +204,16 @@ impl NotesPage {
             .build();
         self.lists.add_named(&scroller, Some("list"));
         self.lists.add_named(&self.search.empty, Some("empty"));
+        let setup = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .valign(gtk::Align::Center)
+            .spacing(12)
+            .margin_start(12)
+            .margin_end(12)
+            .build();
+        setup.append(&self.setup_text);
+        setup.append(&self.retry);
+        self.lists.add_named(&setup, Some("setup"));
         let side = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .width_request(320)
@@ -344,12 +368,34 @@ impl NotesPage {
             self.list.append(&row(note, book.filter(|_| is_mixed)));
         }
         self.search.draw_empty();
-        let page = if notes.is_empty() { "empty" } else { "list" };
-        self.lists.set_visible_child_name(page);
+        self.choose_list();
         self.search
             .entry
             .set_visible(!notes.is_empty() || !self.search.text().is_empty());
         self.mark();
+    }
+
+    fn choose_list(&self) {
+        let page = if !self.rows.borrow().is_empty() {
+            "list"
+        } else if self.setup_text.text().is_empty() {
+            "empty"
+        } else {
+            "setup"
+        };
+        self.lists.set_visible_child_name(page);
+    }
+
+    pub fn connect_retry(&self, retry: impl Fn() + 'static) {
+        self.retry.connect_clicked(move |_| retry());
+    }
+
+    /// Why there is no notebook, if the app could not make one.
+    pub fn show_setup(&self, message: Option<&str>, has_retry: bool, can_retry: bool) {
+        self.setup_text.set_text(message.unwrap_or_default());
+        self.retry.set_visible(has_retry);
+        self.retry.set_sensitive(can_retry);
+        self.choose_list();
     }
 
     /// Shows which note of the list is open.
@@ -387,6 +433,7 @@ impl NotesPage {
         self.stop_timer();
         self.open.take();
         self.notebooks.take();
+        self.setup_text.set_text("");
         self.search.entry.set_text("");
         self.fill(&NoteDraft {
             notebook_id: String::new(),

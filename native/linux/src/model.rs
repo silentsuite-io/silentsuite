@@ -46,6 +46,7 @@ pub struct Model {
     contacts: RefCell<Vec<ContactEntry>>,
     contacts_failed: Cell<bool>,
     notebooks: RefCell<Vec<ItemList>>,
+    notebooks_read: Cell<bool>,
     /// Those the search finds.
     notes: RefCell<Vec<NoteEntry>>,
     notes_failed: Cell<bool>,
@@ -77,6 +78,7 @@ impl Model {
             contacts: RefCell::default(),
             contacts_failed: Cell::default(),
             notebooks: RefCell::default(),
+            notebooks_read: Cell::default(),
             notes: RefCell::default(),
             notes_failed: Cell::default(),
             task_search: RefCell::default(),
@@ -157,6 +159,11 @@ impl Model {
 
     pub fn notebooks(&self) -> Vec<ItemList> {
         self.notebooks.borrow().clone()
+    }
+
+    /// Otherwise an empty list of notebooks means nothing.
+    pub fn notebooks_read(&self) -> bool {
+        self.notebooks_read.get()
     }
 
     pub fn notes(&self) -> Vec<NoteEntry> {
@@ -333,6 +340,8 @@ impl Model {
             return;
         }
         self.notes_failed.set(read.is_err());
+        let has_answer = read.is_ok() && self.username().is_some();
+        self.notebooks_read.set(has_answer);
         if let Ok((notebooks, notes)) = read {
             self.notebooks.replace(notebooks);
             self.notes.replace(notes);

@@ -7,6 +7,7 @@ accessibility bus and presses real keys, so what a test uses is named and reacha
 The app reads again only when the core's listener tells it to, so every check for a changed event,
 calendar or session also covers the listener.
 """
+import contextlib
 import datetime
 import json
 import os
@@ -1147,6 +1148,53 @@ class DemoTests(AppTestCase):
             self.wait(lambda: self.field('Email or Username'), 'not signed out')
 
 
+class Line:
+    """Between the app and the server. While it is cut, nothing gets through, and nobody is told."""
+
+    def __init__(self):
+        self.is_cut = False
+        self.listener = socket.create_server(('127.0.0.1', 0))
+        self.address = f'http://127.0.0.1:{self.listener.getsockname()[1]}'
+        threading.Thread(target=self.listen, daemon=True).start()
+
+    def listen(self):
+        while True:
+            try:
+                near, _ = self.listener.accept()
+            except OSError:
+                return  # It is closed.
+            threading.Thread(target=self.connect, args=[near], daemon=True).start()
+
+    def connect(self, near):
+        with near, contextlib.suppress(OSError):
+            request = b''
+            while b'\r\n\r\n' not in request:
+                part = near.recv(4096)
+                if not part:
+                    return
+                request += part
+            if self.is_cut:
+                return
+            host, port = request.split()[1].decode().rsplit(':', 1)
+            with socket.create_connection((host, int(port))) as far:
+                near.sendall(b'HTTP/1.1 200 OK\r\n\r\n')
+                back = threading.Thread(target=self.carry, args=[far, near], daemon=True)
+                back.start()
+                self.carry(near, far)
+                back.join()
+
+    def carry(self, source, target):
+        with contextlib.suppress(OSError):
+            while part := source.recv(65536):
+                if not self.is_cut:
+                    target.sendall(part)
+        with contextlib.suppress(OSError):
+            target.shutdown(socket.SHUT_WR)
+
+    def close(self):
+        self.listener.close()
+
+
 class NoteTests(AppTestCase):
     """The notes of the core's made-up account."""
 
@@ -2258,6 +2306,54 @@ class RealTests(AppTestCase):
             self.assertEqual(contents.count(f'SUMMARY:{title}\r\n'), count, title)
         self.sign_out()
         self.wait(lambda: self.field('Email or Username'), 'not signed out', 30)
+
+    @unittest.skipUnless('SS_FIXTURE_SERVER' in os.environ, 'run.mjs starts the server')
+    def test_first_notebook(self):
+        """It is made when the notes are opened, but only after the server said that there is none."""
+        password = self.new_account('linux-first-notebook@example.test')
+        self.addCleanup(KEYRING.forget_the_session)
+        line = Line()
+        self.addCleanup(line.close)
+        self.launch(HTTPS_PROXY=line.address, has_lists=True)
+        self.sign_in(password)
+        self.see('First,', timeout=30)
+
+        line.is_cut = True
+        key('alt+4')
+        self.see('Your first notebook was not created', timeout=90)
+        self.screenshot('first-notebook-failed')
+        self.assertFalse(self.nodes('Hide Personal Notes'))
+        # It asks the user, also after a restart.
+        line.is_cut = False
+        self.start_again()
+        self.see('First,', timeout=30)
+        key('alt+4')
+        self.see('Your first notebook was not created', timeout=30)
+        self.press('Retry')
+        self.see('Hide Personal Notes', timeout=30)
+        self.see_no('Your first notebook was not created')
+        key('ctrl+n')
+        self.wait(lambda: self.field('Note title'), 'no new note')
+        self.screenshot('first-notebook')
+        self.start_again()
+        self.see('First,', timeout=30)
+        key('alt+4')
+        self.see('Untitled,', timeout=30)
+        self.assertEqual(len(self.nodes('Hide Personal Notes')), 1)
+        # The next account starts on the same page.
+        key('alt+1')
+        self.sign_out()
+        self.wait(lambda: self.field('Email or Username'), 'not signed out', 30)
+
+        # Another device was first.
+        password = self.new_account('linux-second-device@example.test')
+        self.sign_in(password)
+        self.see('First,', timeout=30)
+        self.other_client('notes', 'make')
+        key('alt+4')
+        self.see('Hide Fixture notes', timeout=60)
+        time.sleep(3)
+        self.assertFalse(self.nodes('Hide Personal Notes'))
 
     @unittest.skipUnless('SS_FIXTURE_SERVER' in os.environ, 'run.mjs starts the server')
     def test_note_that_the_fields_cannot_show(self):

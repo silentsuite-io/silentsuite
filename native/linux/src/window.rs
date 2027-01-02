@@ -21,6 +21,7 @@ use crate::dates::{
 };
 use crate::editor::Editor;
 use crate::event::{arrange, DayEvent};
+use crate::first_notebook::FirstNotebook;
 use crate::frame::{Frame, Problem, Target};
 use crate::look::{self, icon, Choices, Theme};
 use crate::model::{discard_problem, message, refusal, Changed, Model};
@@ -153,6 +154,7 @@ pub struct MainWindow {
     tasks: Rc<TasksView>,
     contacts: Rc<ContactsView>,
     notes: Rc<NotesPage>,
+    first_notebook: Rc<FirstNotebook>,
     new: gio::SimpleAction,
     new_button: gtk::Button,
     new_event: gtk::Button,
@@ -229,6 +231,7 @@ impl MainWindow {
             tasks: TasksView::new(),
             contacts: ContactsView::new(client.clone()),
             notes: NotesPage::new(client),
+            first_notebook: FirstNotebook::new(model.clone()),
             reminders: Reminders::new(app, model.clone()),
             model,
             window: adw::ApplicationWindow::builder()
@@ -320,6 +323,7 @@ impl MainWindow {
             }
             Changed::Sync => {
                 watcher.draw_sync();
+                watcher.first_notebook.check(false);
                 if watcher.locked.get() != watcher.model.is_locked() {
                     watcher.draw();
                 }
@@ -882,6 +886,7 @@ impl MainWindow {
                 glib::spawn_future_local(async move { main.model.find_notes(search).await });
             }
         ));
+        self.first_notebook.connect(&self.notes);
         self.notes.connect_sign_in(glib::clone!(
             #[weak(rename_to = main)]
             self,
@@ -1088,6 +1093,7 @@ impl MainWindow {
             glib::spawn_future_local(async move { notes.save().await });
         }
         self.area_action.set_state(&area.name().to_variant());
+        self.first_notebook.set_open(area == Area::Notes);
         self.draw();
     }
 
@@ -1298,6 +1304,7 @@ impl MainWindow {
             self.tasks.search.entry.set_text("");
             self.contacts.search.entry.set_text("");
             self.notes.forget();
+            self.first_notebook.forget();
         }
         let area = self.area.get();
         self.new.set_enabled(self.can_create(area));
@@ -1382,6 +1389,7 @@ impl MainWindow {
                 let mut notes = self.model.notes();
                 notes.retain(|note| !is_hidden(&note.notebook_id));
                 self.notes.draw(&notes, &lists);
+                self.first_notebook.check(false);
                 self.views.set_visible_child_name(area.name());
             }
             Area::Admin | Area::Settings => {}
