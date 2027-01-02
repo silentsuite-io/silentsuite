@@ -272,6 +272,25 @@ def test_hosted_access_limits_what_is_included(alice, bob, user_factory, monkeyp
     assert uids(backup(alice)[0]) == [own.uid, other.uid]
 
 
+def test_backup_leaves_out_the_share_of_an_undecided_owner(alice, bob, monkeypatch):
+    own = _add_collection(alice)
+    _add_member(_add_collection(bob), alice, models.AccessLevels.READ_WRITE)
+    failure = hosted.Undecided
+
+    def lookup(pk):
+        if pk == bob.pk:
+            raise failure()
+        return "premium"
+
+    monkeypatch.setattr(hosted, "enabled", lambda: True)
+    monkeypatch.setattr(hosted, "plan", lookup)
+    assert uids(backup(alice)[0]) == [own.uid]
+    failure = hosted.unavailable
+    with pytest.raises(hosted.HttpError) as error:
+        backup(alice)
+    assert error.value.status_code == 503
+
+
 def test_inactive_share_owner_needs_no_plan_for_backup(alice, bob, monkeypatch):
     own = _add_collection(alice)
     _add_member(_add_collection(bob), alice, models.AccessLevels.READ_WRITE)

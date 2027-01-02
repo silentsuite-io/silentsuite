@@ -77,6 +77,34 @@ def test_internal_access_contract(monkeypatch):
         with pytest.raises(HttpError) as error:
             hosted._lookup(7)
         assert error.value.status_code == 503
+        assert not isinstance(error.value, hosted.Undecided)
+
+
+def test_only_the_exact_answer_means_undecided(monkeypatch):
+    monkeypatch.setenv("ETEBASE_HOSTED_PLAN_URL", "http://billing/internal/hosted-access")
+    monkeypatch.setenv("ETEBASE_HOSTED_PLAN_TOKEN", "a" * 64)
+    peer = Mock()
+    monkeypatch.setattr(hosted, "HTTPConnection", Mock(return_value=peer))
+    reply = peer.getresponse.return_value
+    undecided = b'{"allowed":false,"undecided":true}'
+    for status, body, expected in [
+        (503, undecided, True),
+        (503, b'{"allowed":false}', False),
+        (503, b'{"undecided":true}', False),
+        (503, b'{"allowed":false,"undecided":false}', False),
+        (503, undecided + b"x", False),
+        (503, b"<html>Service Unavailable</html>", False),
+        (200, undecided, False),
+        (502, undecided, False),
+        (429, undecided, False),
+    ]:
+        reply.status = status
+        reply.read.return_value = body
+        with pytest.raises(HttpError) as error:
+            hosted._lookup(7)
+        # Everything that does not handle it on purpose treats it as an outage.
+        assert (error.value.status_code, error.value.code) == (503, "hosted_unavailable")
+        assert isinstance(error.value, hosted.Undecided) is expected
 
 
 @pytest.mark.parametrize("route", ["batch", "transaction"])
@@ -175,6 +203,86 @@ def test_incoming_limit_and_suspension_without_removal(client, account, user_fac
     assert not models.CollectionMemberRemoved.objects.filter(user=user).exists()
     plans[owner.pk] = "premium"
     assert client.get(f"{COLLECTION_PREFIX}/{first.uid}/", headers=headers).status_code == 200
+
+
+@pytest.fixture
+def shared(client, account, user_factory):
+    """A paid-up member with a collection of their own and one shared by another Premium owner."""
+    user, headers, plans = account
+    owner = user_factory("sender", "sender@example.com")
+    models.HostedAccount.objects.create(user=owner, legacy=False)
+    plans[user.pk] = plans[owner.pk] = "premium"
+    own, share = _add_collection(user), _add_collection(owner)
+    invitation = _invite(share.members.get(user=owner), user)
+    accepted = msgpack_post(client, f"/api/v1/invitation/incoming/{invitation.uid}/accept/",
+                            {"collectionType": b"opaque", "encryptionKey": b"key"}, headers=headers)
+    assert accepted.status_code == 201
+    return user, headers, plans, owner, own, share
+
+
+def lists(client, headers, stoken=None):
+    query = f"?stoken={stoken}" if stoken else ""
+    return [
+        client.get(f"{COLLECTION_PREFIX}/{query}", headers=headers),
+        msgpack_post(client, f"{COLLECTION_PREFIX}/list_multi/{query}", {"collectionTypes": [b"opaque"]}, headers=headers),
+    ]
+
+
+def undecided_for(plans, pk, error):
+    def lookup(principal):
+        if principal == pk:
+            raise error()
+        return plans[principal]
+
+    return lookup
+
+
+def test_owner_without_a_decision_pauses_only_their_share(client, shared, monkeypatch):
+    user, headers, plans, owner, own, share = shared
+    stoken = decode_response(lists(client, headers)[0])["stoken"]
+    edit = [item(_uid("item"))]
+    monkeypatch.setattr(hosted, "_lookup", undecided_for(plans, owner.pk, hosted.Undecided))
+
+    for response in lists(client, headers):
+        assert response.status_code == 200
+        assert [entry["item"]["uid"] for entry in decode_response(response)["data"]] == [own.uid]
+    # An incremental listing must not report the paused share as removed either.
+    for response in lists(client, headers, stoken):
+        assert response.status_code == 200
+        assert decode_response(response).get("removedMemberships", []) == []
+    assert share.members.filter(user=user).exists()
+    assert not models.CollectionMemberRemoved.objects.filter(user=user).exists()
+
+    # The same answers as for a share whose owner is on Free.
+    limited(client.get(f"{COLLECTION_PREFIX}/{share.uid}/", headers=headers))
+    limited(batch(client, headers, share.uid, edit))
+    assert client.get(f"{COLLECTION_PREFIX}/{own.uid}/", headers=headers).status_code == 200
+    assert batch(client, headers, own.uid, [item(_uid("item"))]).status_code == 200
+
+    monkeypatch.setattr(hosted, "_lookup", plans.__getitem__)
+    listed = decode_response(lists(client, headers)[0])["data"]
+    assert {entry["item"]["uid"] for entry in listed} == {own.uid, share.uid}
+    assert batch(client, headers, share.uid, edit).status_code == 200
+
+
+def test_billing_outage_still_fails_the_list(client, shared, monkeypatch):
+    user, headers, plans, owner, _, share = shared
+    monkeypatch.setattr(hosted, "_lookup", undecided_for(plans, owner.pk, hosted.unavailable))
+    for response in lists(client, headers):
+        assert response.status_code == 503
+    assert client.get(f"{COLLECTION_PREFIX}/{share.uid}/", headers=headers).status_code == 503
+    assert share.members.filter(user=user).exists()
+
+
+def test_undecided_account_gets_no_plan_of_its_own(client, shared, monkeypatch):
+    _, _, plans, owner, _, share = shared
+    headers = {"Authorization": f"Token {_token(owner)}"}
+    monkeypatch.setattr(hosted, "_lookup", undecided_for(plans, owner.pk, hosted.Undecided))
+    for response in lists(client, headers):
+        assert [entry["item"]["uid"] for entry in decode_response(response)["data"]] == [share.uid]
+    status = client.get(PLAN, headers=headers)
+    assert status.status_code == 503
+    assert batch(client, headers, share.uid, [item(_uid("item"))]).status_code == 503
 
 
 @pytest.mark.postgres_only
