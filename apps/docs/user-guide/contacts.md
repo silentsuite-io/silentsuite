@@ -9,7 +9,7 @@ Contacts can be organized into multiple address books. Each address book is a se
 ## Add a Contact
 
 1. Open the Contacts view.
-2. Tap or click "Add Contact."
+2. Tap or click **New contact**.
 3. Enter the contact details (name, email, phone, address, notes).
 4. Save. The contact is encrypted on your device and synced.
 
@@ -21,7 +21,7 @@ Contacts can be organized into multiple address books. Each address book is a se
 
 ## Search
 
-The search box at the top of the contact list filters by name, email, phone number, organization, job title or address. Search runs on the contacts already decrypted on your device, so it works offline.
+Select the magnifier above the contact list and type. The search covers name, email, phone number, organization, job title or address. Search runs on the contacts already decrypted on your device, so it works offline.
 
 ## Favorites
 

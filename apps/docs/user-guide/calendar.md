@@ -6,7 +6,7 @@ Your calendar events are end-to-end encrypted by default. If you use [External s
 
 In the web app your calendar is at [app.silentsuite.io/calendar](https://app.silentsuite.io/calendar). For calendars you create in SilentSuite, your device encrypts titles, locations, descriptions, guests and alarms before sync.
 
-The view switcher in the calendar header offers **Week** and **Month** views. On narrow screens the calendar shows a vertical agenda of upcoming events instead. The sidebar includes a mini calendar for quick navigation and a calendar list where you can toggle visibility of individual calendars.
+The view switcher in the calendar header offers **Week** and **Month** views. On a phone, a menu offers **Agenda**, **Week**, **Month**, **3 days** and **7 days**, and starts with the agenda of upcoming events. The sidebar includes a mini calendar for quick navigation and a calendar list where you can toggle visibility of individual calendars.
 
 You can create multiple calendars. Each calendar is a separate encrypted collection with its own name, color, items, and DAV collection URL.
 
@@ -49,13 +49,15 @@ You can import events from `.ics` files in **Settings → Import**. This is usef
 
 When you select several `.ics` files at once, SilentSuite asks whether to create one calendar per file or import every file into a single calendar. Calendar names are suggested from the file metadata or filename before anything is imported.
 
+If you import a file again, SilentSuite finds the events you already have and asks whether to skip them, add copies or update them.
+
 If you imported into the wrong place, use **Settings → Import → Clear or delete lists** to clear a calendar's events or delete an extra calendar and everything inside it.
 
 ## Export
 
 **Settings → Export** offers:
 
-- **Export Calendar**: saves all calendar events as a single iCalendar `.ics` file
+- **Export Calendar**: saves your events as a single iCalendar `.ics` file. Choose one calendar or all of them
 - **Export All Data (.zip)**: saves calendars, contacts and tasks together, plus your notebooks as Markdown files when you have any ([Notes](./notes.md#export))
 
 Both are built from the data already decrypted on your device, so they work offline once your data is loaded. When your account has notebooks, **Export All Data (.zip)** also lists your notes from the server again, so it then needs a connection.
@@ -89,7 +91,7 @@ A calendar you created yourself and named "Birthdays" is an ordinary calendar. T
 
 ## Sharing
 
-You can share a calendar with another SilentSuite account from **Settings → Sharing** in the web app. The same page shares task lists, address books, and notebooks.
+You can share a calendar with another SilentSuite account from **Settings → Sharing** in the web app. The same page shares task lists, address books, and notebooks. On the hosted service, you need Premium to share. A Free account can accept one share.
 
 1. Select **+ Share** and enter the other person's username or email address.
 2. Pick an access level: **Read-only**, **Read/write**, or **Admin**. Read-only members can see events but cannot change them. Only admins can invite accounts or manage members.

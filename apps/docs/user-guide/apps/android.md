@@ -185,7 +185,7 @@ Only SilentSuite calendars sync. If your events are in a calendar that was alrea
 1. In the SilentSuite app, open **Settings → Import and export** and tap **Import** beside the calendar you want the events in.
 2. Tap **From an account on this phone** to copy the events from the other calendar, or pick an `.ics` file you exported from it. Only accounts that share their data with Android are listed, so some setups, such as some Outlook accounts, may be missing; for those, export an `.ics` file.
 3. Let the app sync, then check that the events show up in the web app.
-4. Delete the old calendar from the phone, or hide it in your calendar app.
+4. Hide the old calendar in your calendar app. Keep the originals until you are sure everything arrived.
 
 After that, every calendar app on the phone shows the same SilentSuite events. When you add an event, check that a SilentSuite calendar is selected, not the old one.
 

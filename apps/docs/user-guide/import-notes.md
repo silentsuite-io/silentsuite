@@ -2,7 +2,7 @@
 
 In the web app, open **Settings → Import** and turn on **Import Markdown notes**. The switch starts off for each account in this browser.
 
-1. Open **Settings → Import → Notes** and choose a notebook. Anyone who can read that notebook can read the notes you add.
+1. Open **Notes** once if you have no notebook yet; this creates one. Then open **Settings → Import → Notes** and choose a notebook. Anyone who can read that notebook can read the notes you add.
 2. Choose one or more UTF-8 `.md` files, or use **Choose folder** for an Obsidian vault. For a [SilentSuite export](./notes.md#export), unzip it first and choose one notebook folder at a time.
 3. Check the titles and the list of files left out. For your own export, select **Restore SilentSuite export headers** to recover the original titles and modification dates and remove the export headers from the text. All selected files go into the one notebook you chose.
 4. Select **Import notes**. If a title already exists in this notebook, choose how to handle matches for this import.
