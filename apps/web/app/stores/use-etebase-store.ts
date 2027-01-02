@@ -3470,7 +3470,7 @@ export type IncomingInvitationView = Readonly<{
   hasSenderKey: boolean
   /** False when the invitation is for a collection type the app does not use; it can only be declined. */
   supported: boolean
-  /** Read from the encrypted invitation, so the server cannot choose it. */
+  /** Read from the encrypted invitation; trustworthy only once the fingerprint is compared. */
   type: VisibleCollectionTypeKey | null
 }>
 
