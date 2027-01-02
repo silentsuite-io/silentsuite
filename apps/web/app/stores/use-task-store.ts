@@ -1,6 +1,9 @@
 'use client'
 
-import { nextTaskOccurrence } from '@silentsuite/core'
+import {
+  nextTaskOccurrence, startTaskTimer, stopTaskTimer, taskAncestors, taskDescendants,
+  taskParentUid, taskTree, withTaskParent,
+} from '@silentsuite/core'
 import { isRepeatingTask } from '@/app/lib/task-dates'
 import { create } from 'zustand'
 import { itemKey, storedItemKey } from '@silentsuite/core/utils/ical-parser'
@@ -19,7 +22,8 @@ import { useLabelSuggestionsStore } from '@/app/stores/use-label-suggestions-sto
 import { assertCurrentAccountEpoch, getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { findItemCollection } from '@/app/lib/collection-access'
-import { hasTaskRelation, listTakesMoves } from '@/app/lib/task-move'
+import { blocksTaskMove, listTakesMoves } from '@/app/lib/task-move'
+import { subtasksOn } from '@/app/lib/subtasks-on'
 
 interface NewTask {
   title: string
@@ -37,6 +41,8 @@ interface NewTask {
   url?: string
   categories?: string[]
   listId?: string
+  /** UID of the task this becomes a subtask of; that task must be in the same list. */
+  parentUid?: string
   /** Subcomponents such as the reminder (VALARM), as unfolded lines. */
   unknownComponents?: string[][]
 }
@@ -73,7 +79,19 @@ export class TaskSaveError extends Error {
   }
 }
 
+interface TaskWriteOptions {
+  /** This task only: its subtasks and parents are already taken care of. */
+  alone?: boolean
+  /** When a tree was finished, the same for each of its tasks. */
+  finishedAt?: Date
+  /** Add a timer stretch that is too long to be added unasked. */
+  addLongStretch?: boolean
+  /** Say nothing when the save fails; the caller tries again or says it. */
+  quiet?: boolean
+}
+
 interface RepeatActions {
+  addLongStretch?: boolean
   confirmEnd?: () => boolean
   onUndo?: (undo: () => Promise<TaskSyncOutcome>) => void
 }
@@ -89,9 +107,14 @@ interface TaskActions {
    * is held in the offline queue, false when it was not saved (including a refusal). A change that
    * was not saved is taken back and said. `onChangedElsewhere`: it was refused because another
    * device changed the task; the list then shows that version.
+   * With subtasks on, finishing a task finishes its open subtasks first and reopening it reopens
+   * those finished with it, so a save that fails leaves the task itself as it was, for another try.
    */
-  updateTask: (id: string, patch: Partial<Task>, onChangedElsewhere?: () => void) => Promise<TaskSyncOutcome>
-  deleteTask: (id: string) => Promise<TaskSyncOutcome>
+  updateTask: (id: string, patch: Partial<Task>, onChangedElsewhere?: () => void, options?: TaskWriteOptions) => Promise<TaskSyncOutcome>
+  /** With subtasks on, the subtasks are deleted first, and the task only once they all are. */
+  deleteTask: (id: string, options?: Pick<TaskWriteOptions, 'alone'>) => Promise<TaskSyncOutcome>
+  /** Starts or stops the timer. False when the change was not saved. */
+  changeTimer: (id: string, step: 'start' | 'stop', addLongStretch?: boolean) => Promise<boolean>
   /**
    * Moves a task to another list, with `patch` applied to the copy. The original is deleted only
    * after the server confirmed the copy, and only if it is still what this list shows.
@@ -113,14 +136,46 @@ function temporalSources(task: NewTask): Pick<Task, 'start_ical' | 'due_ical'> {
 }
 
 /** A date patched without its source no longer matches the old source, so that source is dropped. */
-function applyTaskPatch(task: Task, patch: Partial<Task>): Task {
+function applyTaskPatch(task: Task, patch: Partial<Task>, { finishedAt, addLongStretch }: TaskWriteOptions = {}): Task {
   const updated = { ...task, ...patch, updated_at: new Date() }
   if ('start_date' in patch && !('start_ical' in patch)) delete updated.start_ical
   if ('due_date' in patch && !('due_ical' in patch)) delete updated.due_ical
   // Dated once, when the task is finished: a later edit keeps the date, reopening drops it.
-  if (updated.completed !== task.completed) updated.completed_at = updated.completed ? updated.updated_at : undefined
+  if (updated.completed !== task.completed) {
+    updated.completed_at = updated.completed ? finishedAt ?? updated.updated_at : undefined
+    // A timer ends with the task, also one that another app left running when it finished the task.
+    const lines = stopTaskTimer({ ...task, unknownProperties: updated.unknownProperties }, updated.updated_at, addLongStretch)
+    if (lines) updated.unknownProperties = lines
+  }
   return updated
 }
+
+// A second tap while the subtasks are being saved must not finish the task on its own.
+const savingTrees = new Set<string>()
+
+const inSeconds = (date: Date) => Math.floor(date.getTime() / 1000)
+
+/**
+ * The other tasks that change when `task` is finished or reopened. Repeating and cancelled subtasks
+ * are left alone. Reopening reaches the parents and only those subtasks that were finished with it,
+ * so work finished earlier stays finished. COMPLETED is saved in whole seconds.
+ */
+function finishedTogether(task: Task, tasks: readonly Task[], finishing: boolean): Task[] {
+  const tree = taskTree(tasks)
+  const below = taskDescendants(tree, task.id)
+  if (finishing) return below.filter((t) => !t.completed && t.status !== 'cancelled' && !isRepeatingTask(t))
+  const at = task.completed_at
+  return [
+    ...below.filter((t) => t.completed && at && t.completed_at && inSeconds(t.completed_at) === inSeconds(at)),
+    ...taskAncestors(tree, task.id).filter((t) => t.completed),
+  ]
+}
+
+const completionPatch = (completed: boolean) => ({
+  completed,
+  status: completed ? 'completed' as const : 'needs-action' as const,
+  percent_complete: completed ? 100 : 0,
+})
 
 function defaultTaskListId(): string | undefined {
   const { lists, activeListId } = useTaskListStore.getState()
@@ -195,8 +250,9 @@ async function refreshAfterConflict(accountEpoch: number): Promise<void> {
 }
 
 async function syncTaskEdit(
-  id: string, updated: Task, accountEpoch: number, previous: Task, copyGeneration?: string, onChangedElsewhere?: () => void,
+  id: string, updated: Task, accountEpoch: number, previous: Task, copyGeneration?: string, onChangedElsewhere?: () => void, quiet = false,
 ): Promise<TaskSyncOutcome> {
+  const sayFailed = (message: string) => { if (!quiet) showErrorToast(message) }
   // One write at a time: an edit made on top of an earlier one would otherwise conflict with it.
   // It holds that edit too, so when that one did not get through, both are sent here.
   const pending = savingTaskEdits.get(previous)
@@ -211,7 +267,7 @@ async function syncTaskEdit(
   // A completion waiting for an earlier save must never fall through to
   // an unconditional write after the user removes or replaces the copy.
   if (copyGeneration && etebase.offlineCopy?.generation !== copyGeneration) {
-    showErrorToast('Failed to save task. Sync and try again.')
+    sayFailed('Failed to save task. Sync and try again.')
     return false
   }
   if (etebase.account) {
@@ -227,7 +283,7 @@ async function syncTaskEdit(
         let changed = false
         const outcome = await etebase.updateItem('tasks', targetId, content, {
           taskBase: serializeTask(beforeRefusedEdits(previous)),
-          ...(copyGeneration ? { suppressErrorToast: true } : {}),
+          ...(copyGeneration || quiet ? { suppressErrorToast: true } : {}),
           onRefused: (reason) => { changed = reason === 'changed' },
         })
         if (!isCurrentAccountEpoch(accountEpoch)) return false
@@ -235,12 +291,12 @@ async function syncTaskEdit(
           onChangedElsewhere?.()
           return false
         }
-        if (copyGeneration && !outcome) showErrorToast('Failed to save task. Sync and try again.')
+        if (copyGeneration && !outcome) sayFailed('Failed to save task. Sync and try again.')
         void useLabelSuggestionsStore.getState().recordUsage('tasks', updated.categories ?? [])
         return outcome
       } catch (err) {
         console.error('[task-store] Failed to sync task update to Etebase', getSafeErrorDetails(err))
-        showErrorToast('Failed to save task. Please try again.')
+        sayFailed('Failed to save task. Please try again.')
         return false
       }
     } else {
@@ -268,12 +324,12 @@ async function syncTaskEdit(
         // The queue did not take the edit (a full disk): said, as for a send that failed.
         try { assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState()) } catch { return false }
         console.error('[task-store] Failed to queue task update', getSafeErrorDetails(error))
-        showErrorToast('Failed to save task. Please try again.')
+        sayFailed('Failed to save task. Please try again.')
         return false
       }
     }
   }
-  showErrorToast('Failed to save task. Please try again.')
+  sayFailed('Failed to save task. Please try again.')
   return false
 }
 
@@ -355,6 +411,7 @@ export const useTaskStore = create<TaskState & TaskActions>()(
           categories: newTask.categories ?? [],
           listId: newTask.listId ?? defaultTaskListId(),
           ...(newTask.unknownComponents?.length ? { unknownComponents: newTask.unknownComponents } : {}),
+          ...(newTask.parentUid ? { unknownProperties: withTaskParent({}, newTask.parentUid) } : {}),
           created_at: now,
           updated_at: now,
         }
@@ -419,22 +476,39 @@ export const useTaskStore = create<TaskState & TaskActions>()(
         }
       },
 
-      updateTask: async (id: string, patch: Partial<Task>, onChangedElsewhere) => {
+      updateTask: async (id, patch, onChangedElsewhere, options = {}) => {
         if (!useAuthStore.getState().canWrite()) throw new Error('Your subscription has ended. Upgrade to make changes.')
         const accountEpoch = getAccountEpoch()
         const pendingCreate = isAndroidBundle ? savingCreates.get(id) : undefined
         if (pendingCreate) {
           // Edit the acknowledged task so an ID change cannot strand the rollback.
           const itemUid = await pendingCreate
-          return itemUid && isCurrentAccountEpoch(accountEpoch) ? get().updateTask(itemUid, patch, onChangedElsewhere) : false
+          return itemUid && isCurrentAccountEpoch(accountEpoch) ? get().updateTask(itemUid, patch, onChangedElsewhere, options) : false
         }
         const { tasks } = get()
         const index = tasks.findIndex((t) => t.id === id)
         if (index === -1) return false
 
-        const { offlineCopy } = useEtebaseStore.getState()
         const previous = tasks[index]!
-        const updated = applyTaskPatch(previous, patch)
+        if (!options.alone && savingTrees.has(id)) return false
+        if (!options.alone && patch.completed !== undefined && patch.completed !== previous.completed && subtasksOn()) {
+          const finishing = patch.completed
+          const others = finishedTogether(previous, tasks, finishing)
+          if (others.length > 0) {
+            const finishedAt = new Date()
+            savingTrees.add(id)
+            try {
+              const saved = await Promise.all(others.map((other) =>
+                get().updateTask(other.id, completionPatch(finishing), undefined, { alone: true, finishedAt })))
+              if (!saved.every(Boolean) || !isCurrentAccountEpoch(accountEpoch)) return false
+            } finally {
+              savingTrees.delete(id)
+            }
+            return get().updateTask(id, patch, onChangedElsewhere, { ...options, alone: true, finishedAt })
+          }
+        }
+        const { offlineCopy } = useEtebaseStore.getState()
+        const updated = applyTaskPatch(previous, patch, options)
         const next = [...tasks]
         next[index] = updated
         set({ tasks: next })
@@ -442,12 +516,12 @@ export const useTaskStore = create<TaskState & TaskActions>()(
         let outcome: TaskSyncOutcome = false
         let changed = false
         try {
-          const saving = syncTaskEdit(id, updated, accountEpoch, previous, offlineCopy?.generation, () => { changed = true })
+          const saving = syncTaskEdit(id, updated, accountEpoch, previous, offlineCopy?.generation, () => { changed = true }, options.quiet)
           savingTaskEdits.set(updated, saving)
           outcome = await saving
         } catch (error) {
           if (!isAndroidBundle) throw error
-          if (isCurrentAccountEpoch(accountEpoch)) showErrorToast('Failed to save task. Please try again.')
+          if (isCurrentAccountEpoch(accountEpoch) && !options.quiet) showErrorToast('Failed to save task. Please try again.')
         } finally {
           savingTaskEdits.delete(updated)
           if (!outcome && isCurrentAccountEpoch(accountEpoch)) {
@@ -469,8 +543,34 @@ export const useTaskStore = create<TaskState & TaskActions>()(
         return outcome
       },
 
-      deleteTask: async (id: string) => {
+      changeTimer: async (id, step, addLongStretch) => {
+        const accountEpoch = getAccountEpoch()
+        const now = new Date()
+        // Worked out again for each try: a timer another device started or stopped meanwhile is
+        // neither started twice nor counted twice.
+        const save = async (quiet: boolean): Promise<boolean> => {
+          const task = get().tasks.find((t) => t.id === id)
+          if (!task) return false
+          const lines = step === 'start' ? startTaskTimer(task, now) : stopTaskTimer(task, now, addLongStretch)
+          return !lines || Boolean(await get().updateTask(id, { unknownProperties: lines }, () => { refreshed = true }, { quiet }))
+        }
+        let refreshed = false
+        if (await save(true)) return true
+        if (!isCurrentAccountEpoch(accountEpoch)) return false
+        // With an offline copy a task changed elsewhere is refused without being read again.
+        if (!refreshed) await refreshAfterConflict(accountEpoch)
+        return isCurrentAccountEpoch(accountEpoch) && save(false)
+      },
+
+      deleteTask: async (id, options) => {
         if (!useAuthStore.getState().canWrite()) throw new Error('Your subscription has ended. Upgrade to make changes.')
+        if (!options?.alone && subtasksOn()) {
+          const startedFor = getAccountEpoch()
+          // One after the other, deepest first: whatever fails, no subtask is left without its parent.
+          for (const subtask of taskDescendants(taskTree(get().tasks), id)) {
+            if (!await get().deleteTask(subtask.id, { alone: true }) || !isCurrentAccountEpoch(startedFor)) return false
+          }
+        }
         const shown = get().tasks.find((t) => t.id === id)
         set((state) => ({ tasks: state.tasks.filter((t) => t.id !== id) }))
 
@@ -544,7 +644,7 @@ export const useTaskStore = create<TaskState & TaskActions>()(
         const target = lists.find((list) => list.id === listId)
         if (!shown || !source || source.id === listId) return 'failed'
         if (!listTakesMoves(source, hostedPlan) || !listTakesMoves(target, hostedPlan)) return 'failed'
-        if (hasTaskRelation(shown, get().tasks)) return 'linked'
+        if (blocksTaskMove(shown, get().tasks, subtasksOn())) return 'linked'
         // Not queued: a queued move would delete the original without checking that it is unchanged.
         if (!navigator.onLine) return 'offline'
 
@@ -566,8 +666,10 @@ export const useTaskStore = create<TaskState & TaskActions>()(
             || useEtebaseStore.getState().itemCache.get(id) !== item) return 'failed'
 
           // A move alone is not an edit: the content travels as it is.
-          const edited = Object.keys(patch).length > 0
-          const moving = edited ? applyTaskPatch(current, patch) : current
+          const edited = Object.keys(patch).length > 0 || taskParentUid(current) !== undefined
+          const patched = edited ? applyTaskPatch(current, patch) : current
+          // Its parent stays behind, and parents are only looked up in the same list.
+          const moving = taskParentUid(patched) === undefined ? patched : { ...patched, unknownProperties: withTaskParent(patched, null) }
           const movedId = await etebase.moveItem('tasks', id, edited ? core.serializeTask(moving) : saved, listId, source.id, undefined, {
             sourceRevision: revision,
             keepBothOnNetworkError: true,
@@ -607,24 +709,45 @@ export const useTaskStore = create<TaskState & TaskActions>()(
         if (index === -1) return
 
         const task = tasks[index]!
+        if (savingTrees.has(id)) return
         const nextCompleted = !task.completed
-        const completion = {
-          completed: nextCompleted,
-          status: nextCompleted ? 'completed' as const : 'needs-action' as const,
-          percent_complete: nextCompleted ? 100 : 0,
-        }
+        const completion = completionPatch(nextCompleted)
+        const addLongStretch = actions?.addLongStretch
         if (!nextCompleted || !isRepeatingTask(task)) {
-          await get().updateTask(id, completion)
+          await get().updateTask(id, completion, undefined, { addLongStretch })
           return
         }
 
         const next = nextTaskOccurrence(task)
         if (next === 'confirm' && !actions?.confirmEnd?.()) return
         const epoch = getAccountEpoch()
-        const saving = get().updateTask(id, typeof next === 'string' ? completion : next)
+        const subtasks = subtasksOn() ? taskDescendants(taskTree(tasks), id) : []
+        if (typeof next === 'string') {
+          if (subtasks.length > 0) {
+            await get().updateTask(id, completion, undefined, { addLongStretch })
+            return
+          }
+        } else {
+          // The next date starts with every subtask open again. The task itself moves on last.
+          const finished = subtasks.filter((t) => t.completed)
+          if (finished.length > 0) {
+            savingTrees.add(id)
+            try {
+              const reopened = await Promise.all(finished.map((t) => get().updateTask(t.id, completionPatch(false), undefined, { alone: true })))
+              // Changed meanwhile, the task has another next date: ticking it again works that out.
+              if (!reopened.every(Boolean) || !isCurrentAccountEpoch(epoch) || !get().tasks.includes(task)) return
+            } finally {
+              savingTrees.delete(id)
+            }
+          }
+          const lines = stopTaskTimer({ ...task, ...next }, new Date(), addLongStretch)
+          if (lines) next.unknownProperties = lines
+        }
+        const saving = get().updateTask(id, typeof next === 'string' ? completion : next, undefined, { addLongStretch })
         // Capture the optimistic object before awaiting sync. Undo must never replace a newer edit.
         const saved = get().tasks.find(entry => entry.id === id)
-        if (await saving && saved && isCurrentAccountEpoch(epoch)) {
+        // No Undo with subtasks: it could not bring back which of them were finished, and when.
+        if (await saving && saved && subtasks.length === 0 && isCurrentAccountEpoch(epoch)) {
           actions?.onUndo?.(async () => {
             if (!isCurrentAccountEpoch(epoch) || !get().tasks.includes(saved)) return false
             return get().updateTask(id, task)

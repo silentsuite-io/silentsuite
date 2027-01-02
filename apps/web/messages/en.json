@@ -894,6 +894,8 @@
     "signup": "Sign up"
   },
   "Experiments": {
+    "subtasks": "Subtasks",
+    "timeTracking": "Time tracking for tasks",
     "iosFiles": "File imports and contact sharing",
     "iosFilesDescription": "Import calendar events (.ics) or contacts (.vcf) from Files. In Contacts, share a name, phone numbers and email addresses as a vCard.",
     "iosFilesFailed": "Couldn’t save this setting.",
@@ -2394,6 +2396,18 @@
     "cancel": "Cancel"
   },
   "TasksPage": {
+    "addSubtask": "Add subtask",
+    "parentTask": "Parent task",
+    "noParent": "None",
+    "showSubtasks": "Show subtasks",
+    "hideSubtasks": "Hide subtasks",
+    "subtasksDone": "{done} of {total} subtasks done",
+    "startTimer": "Start timer",
+    "stopTimer": "Stop timer",
+    "timeSpent": "Time spent",
+    "addLongTime": "The timer ran for {time}. Add this time?",
+    "moveWithSubtasks": "Tasks with subtasks can't be moved.",
+    "deleteSubtasksMessage": "\"{title}\" and {count, plural, one {# subtask} other {# subtasks}} will be permanently deleted. This cannot be undone.",
     "today": "Today",
     "tomorrow": "Tomorrow",
     "yesterday": "Yesterday",

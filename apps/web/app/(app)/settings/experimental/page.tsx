@@ -22,6 +22,7 @@ import { PrivateLinksSetting } from './private-links-setting'
 import { GoogleImportSetting } from './google-import-setting'
 import { EventInvitationsSetting } from './event-invitations-setting'
 import { CloudBackupSetting } from './cloud-backup-setting'
+import { TaskFeaturesSetting } from './task-features-setting'
 import { PluginsSetting } from './plugins-setting'
 
 export default function ExperimentalSettingsPage() {
@@ -63,6 +64,7 @@ function ExperimentalSettings() {
       {isIOSStore && <IOSFileSetting />}
       <SecurityKeysExperiment />
       {isIOSStore && <CalendarViewsSetting />}
+      <TaskFeaturesSetting />
       <PublicHolidaysSetting />
       <EventInvitationsSetting />
       <CloudBackupSetting />

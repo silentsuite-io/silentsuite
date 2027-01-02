@@ -894,6 +894,8 @@
     "signup": "Registrieren"
   },
   "Experiments": {
+    "subtasks": "Unteraufgaben",
+    "timeTracking": "Zeiterfassung für Aufgaben",
     "iosFiles": "Dateiimport und Kontakte teilen",
     "iosFilesDescription": "Importiere Termine (.ics) oder Kontakte (.vcf) aus der Dateien-App. In Kontakte kannst du Namen, Telefonnummern und E-Mail-Adressen als vCard teilen.",
     "iosFilesFailed": "Einstellung konnte nicht gespeichert werden.",
@@ -2394,6 +2396,18 @@
     "cancel": "Abbrechen"
   },
   "TasksPage": {
+    "addSubtask": "Unteraufgabe hinzufügen",
+    "parentTask": "Übergeordnete Aufgabe",
+    "noParent": "Keine",
+    "showSubtasks": "Unteraufgaben anzeigen",
+    "hideSubtasks": "Unteraufgaben ausblenden",
+    "subtasksDone": "{done} von {total} Unteraufgaben erledigt",
+    "startTimer": "Zeit starten",
+    "stopTimer": "Zeit stoppen",
+    "timeSpent": "Aufgewendete Zeit",
+    "addLongTime": "Die Zeit lief {time}. Soll sie dazugezählt werden?",
+    "moveWithSubtasks": "Aufgaben mit Unteraufgaben können nicht verschoben werden.",
+    "deleteSubtasksMessage": "„{title}“ und {count, plural, one {# Unteraufgabe} other {# Unteraufgaben}} werden endgültig gelöscht. Das kann nicht rückgängig gemacht werden.",
     "today": "Heute",
     "tomorrow": "Morgen",
     "yesterday": "Gestern",

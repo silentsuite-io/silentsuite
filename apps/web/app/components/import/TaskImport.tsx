@@ -22,9 +22,10 @@ import { assignImportUids, hasUid, copyTask } from './import-identity'
 import { useImportChoice } from './use-import-choice'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { taskToImportTask } from './import-mappers'
-import { isKnownTimeZone, parseTodoistDate, taskFromVTodo, tasksFromFile } from '@silentsuite/core'
+import { isKnownTimeZone, parseTodoistDate, taskFromVTodo, tasksFromFile, withTaskParent } from '@silentsuite/core'
 import type { Task } from '@silentsuite/core'
 import { useTaskStore, type TaskImportMatch } from '@/app/stores/use-task-store'
+import { subtasksOn } from '@/app/lib/subtasks-on'
 import { useTaskListStore } from '@/app/stores/use-task-list-store'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import type { ImportIncompleteError } from '@/app/lib/import-outcome'
@@ -74,7 +75,7 @@ function hasTodoistRepeat(date: string): boolean {
 }
 
 /** Simple Todoist CSV parser (fallback — the core csv-parser is being built separately) */
-function parseTodoistCsv(csv: string): { todo: VTodo; incomplete: boolean }[] {
+function parseTodoistCsv(csv: string): { todo: VTodo; incomplete: boolean; parent?: number }[] {
   const lines = splitCSVRecords(csv)
   if (lines.length < 2) return []
 
@@ -88,11 +89,14 @@ function parseTodoistCsv(csv: string): { todo: VTodo; incomplete: boolean }[] {
   const typeIdx = header.findIndex((h) => h.toUpperCase() === 'TYPE')
   const durationIdx = header.findIndex((h) => h.toUpperCase() === 'DURATION')
   const deadlineIdx = header.findIndex((h) => h.toUpperCase() === 'DEADLINE')
+  const indentIdx = header.findIndex((h) => h.toUpperCase() === 'INDENT')
 
   if (contentIdx === -1) return []
 
-  const todos: { todo: VTodo; incomplete: boolean }[] = []
+  const todos: { todo: VTodo; incomplete: boolean; parent?: number }[] = []
   let commented: VTodo | undefined
+  // The task above and those it is indented under, outermost first.
+  let above: { indent: number; position: number }[] = []
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i]!.trim()
     if (!line) continue
@@ -103,6 +107,7 @@ function parseTodoistCsv(csv: string): { todo: VTodo; incomplete: boolean }[] {
     const type = typeIdx !== -1 ? cols[typeIdx]?.toLowerCase() : ''
     if (type === 'section' || type === 'meta') {
       commented = undefined
+      above = []
       continue
     }
     if (!content) continue
@@ -153,7 +158,10 @@ function parseTodoistCsv(csv: string): { todo: VTodo; incomplete: boolean }[] {
     const date = cols[dateIdx]?.trim() ?? ''
     const incomplete = (date !== '' && (!todo.due || hasTodoistRepeat(date) || (date.includes(':') && !todo.due.includes('T'))))
       || [durationIdx, deadlineIdx].some((idx) => /\d/.test(cols[idx] ?? ''))
-    todos.push({ todo, incomplete })
+    const indent = parseInt(cols[indentIdx] ?? '', 10) || 1
+    above = above.filter((task) => task.indent < indent)
+    todos.push({ todo, incomplete, parent: above.at(-1)?.position })
+    above.push({ indent, position: todos.length - 1 })
     commented = todo
   }
 
@@ -285,7 +293,7 @@ function ImportForm({ onImportComplete, heading, destination, google, source }: 
     setFileSelection(token)
     const current = () => token === selection.current && isCurrentAccountEpoch(epoch)
     try {
-      const found: { item: Task; text: string }[] = []
+      const found: { item: Task; text: string; parent?: number }[] = []
       const texts = new Set<string>()
       const sources = new Map<string, Set<string>>()
       let separated = 0
@@ -302,8 +310,8 @@ function ImportForm({ onImportComplete, heading, destination, google, source }: 
         if (texts.has(text)) continue
         texts.add(text)
         const entries = file.name.endsWith('.csv')
-          ? parseTodoistCsv(text).map(({ todo, incomplete }) => ({ item: taskFromVTodo(todo), text: JSON.stringify(todo), separated: false, incomplete }))
-          : tasksFromFile(text).map(({ task, text, separated, incomplete }) => ({ item: task, text, separated, incomplete }))
+          ? parseTodoistCsv(text).map(({ todo, incomplete, parent }) => ({ item: taskFromVTodo(todo), text: JSON.stringify(todo), separated: false, incomplete, parent }))
+          : tasksFromFile(text).map(({ task, text, separated, incomplete }) => ({ item: task, text, separated, incomplete, parent: undefined }))
         // Only a task with its own ID can be the same one in another file. Todoist's have none,
         // so equal tasks of two projects are two tasks.
         const fresh = entries.filter(({ item, text }) => !hasUid(item) || !sources.get(itemKey(item))?.has(text))
@@ -311,16 +319,24 @@ function ImportForm({ onImportComplete, heading, destination, google, source }: 
           setError(t('conflict'))
           return
         }
-        for (const { item, text, separated: split, incomplete: lost } of fresh) {
+        // Positions in this file. Only Todoist gives a parent, and none of its tasks are left out above.
+        const first = found.length
+        for (const { item, text, separated: split, incomplete: lost, parent } of fresh) {
           if (split) separated++
           if (lost) incomplete++
-          found.push({ item, text })
+          found.push({ item, text, parent: parent === undefined ? undefined : first + parent })
         }
         for (const { item, text } of fresh) if (hasUid(item)) {
           sources.set(itemKey(item), (sources.get(itemKey(item)) ?? new Set()).add(text))
         }
       }
-      const allTasks = await assignImportUids(found)
+      const unlinked = await assignImportUids(found)
+      // Linked only now: the UIDs come from the text of the tasks, so they stay the same as in
+      // an import without subtasks, and importing the file again still finds its tasks.
+      const allTasks = unlinked.map((task, index) => {
+        const parent = found[index]!.parent
+        return parent === undefined || !subtasksOn() ? task : { ...task, unknownProperties: withTaskParent(task, unlinked[parent]!.uid) }
+      })
       if (!current()) return
       if (allTasks.length === 0) {
         setError(t('empty'))

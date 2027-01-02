@@ -8,6 +8,7 @@ import type { Task } from '@silentsuite/core'
 import { storedItemKey } from '@silentsuite/core/utils/ical-parser'
 import type { NewTask } from '@/app/stores/use-task-store'
 import { ImportIncompleteError } from '@/app/lib/import-outcome'
+import { useExperimentalStore } from '@/app/stores/use-experimental-store'
 
 const mocks = vi.hoisted(() => ({
   loadGoogleTasks: vi.fn(),
@@ -805,5 +806,53 @@ describe('TaskImport file size limit', () => {
   it('refuses a file over 50 MB', async () => {
     await choose(51)
     expect(await screen.findByText('File is too large. Maximum size is 50 MB.')).toBeVisible()
+  })
+})
+
+describe('TaskImport Todoist subtasks', () => {
+  const csv = ['TYPE,CONTENT,INDENT', 'task,Trip,1', 'task,Pack,2', 'note,Warm things,', 'task,Socks,3', 'task,Tickets,2', 'section,Later,', 'task,Alone,2', 'task,Call,1'].join('\n')
+  type Imported = { title: string; uid: string; unknownProperties?: string[] }
+  async function run(subtasks: boolean, copy = false): Promise<Imported[]> {
+    mocks.importTasks.mockReset().mockResolvedValue(6)
+    useExperimentalStore.setState({ hydrated: true, subtasksAccounts: subtasks ? ['account-a'] : [] })
+    const view = renderWithIntl(<TaskImport onImportComplete={mocks.onImportComplete} />)
+    fireEvent.change(view.container.querySelector('input[type="file"]')!, { target: { files: [new File([csv], 'todoist.csv', { type: 'text/csv' })] } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Import 6 tasks' }))
+    if (copy) {
+      fireEvent.click(await screen.findByRole('radio', { name: /^Add copies/ }))
+      fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    }
+    await waitFor(() => expect(mocks.importTasks).toHaveBeenCalledOnce())
+    view.unmount()
+    return mocks.importTasks.mock.calls[0]![0] as Imported[]
+  }
+  const parents = (tasks: Imported[]) => Object.fromEntries(tasks.map((task) => {
+    const link = task.unknownProperties?.find((line) => line.startsWith('RELATED-TO:'))?.slice('RELATED-TO:'.length)
+    return [task.title, link && (tasks.find(({ uid }) => uid === link)?.title ?? 'missing')]
+  }))
+
+  beforeEach(async () => {
+    const { useEtebaseStore } = await import('@/app/stores/use-etebase-store')
+    Object.assign(useEtebaseStore.getState(), { accountFingerprint: 'account-a' })
+    onTestFinished(() => { useExperimentalStore.setState({ hydrated: false, subtasksAccounts: [] }) })
+  })
+
+  it('links them by indent only while subtasks are on, under the same UIDs', async () => {
+    const off = await run(false)
+    expect(Object.values(parents(off)).filter(Boolean)).toEqual([])
+    const on = await run(true)
+    expect(parents(on)).toEqual({ Trip: undefined, Pack: 'Trip', Socks: 'Pack', Tickets: 'Trip', Alone: undefined, Call: undefined })
+    expect(on.map(({ uid }) => uid)).toEqual(off.map(({ uid }) => uid))
+  })
+
+  it('links copies to the copied parent', async () => {
+    const first = await run(true)
+    mocks.readCollectionUids.mockImplementationOnce(async (_type, _listId, _facts, match) => {
+      for (const { uid } of first) match(uid, 'item-' + uid, 'etag')
+      return new Set(first.map(({ uid }) => uid))
+    })
+    const copies = await run(true, true)
+    expect(copies.some(({ uid }) => first.some((task) => task.uid === uid))).toBe(false)
+    expect(parents(copies)).toEqual(parents(first))
   })
 })
