@@ -41,6 +41,8 @@ pub(crate) struct View {
     pub(crate) sync: SyncStatus,
     /// Those on this device, as soon as they were read.
     pub(crate) settings: Option<KeptSettings>,
+    /// The choices on this device, as they were last read or saved.
+    pub(crate) device: Option<BTreeMap<String, String>>,
     /// The changes the server does not have, oldest first. See [`View::set_waiting`].
     waiting: Vec<Change>,
     /// What those that still wait make of items, by the UIDs of the collection and the item. `None`
@@ -180,6 +182,7 @@ impl Default for View {
                 copy_state: OfflineCopy::NotKept,
             },
             settings: None,
+            device: None,
             waiting: Vec::new(),
             changed: BTreeMap::new(),
             collections: BTreeMap::new(),
@@ -198,6 +201,14 @@ impl View {
             return Err(CoreError::AccessUnconfirmed);
         }
         self.settings.clone().ok_or(CoreError::NotSignedIn)
+    }
+
+    /// The outer `None` if only the account can tell, or say why not.
+    pub(crate) fn device_value(&self, name: &str) -> Option<Option<String>> {
+        if self.is_locked || !matches!(self.session, SessionState::SignedIn { .. }) {
+            return None;
+        }
+        Some(self.device.as_ref()?.get(name).cloned())
     }
 
     /// Before anything of the account is read.

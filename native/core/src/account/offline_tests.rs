@@ -807,6 +807,29 @@ fn device_choices_are_sealed_survive_restart_and_go_at_sign_out() {
 }
 
 #[test]
+fn device_choices_are_there_before_anything_is_asked() {
+    let device = Device::new(false);
+    device.sync_once();
+    let key = "hidden.event";
+    let mut account = device.start();
+    account
+        .set_device_value(key.into(), Some("[]".into()))
+        .unwrap();
+    drop(account);
+    let mut account = device.start_offline();
+    let known = |account: &RealAccount, key: &str| lock(&account.view).device_value(key);
+    assert_eq!(known(&account, key), Some(Some("[]".to_owned())));
+    assert_eq!(known(&account, "default.event"), Some(None));
+    account.set_device_value(key.into(), None).unwrap();
+    assert_eq!(known(&account, key), Some(None));
+    lock(&account.view).is_locked = true;
+    assert_eq!(known(&account, key), None);
+    lock(&account.view).is_locked = false;
+    account.sign_out(false).unwrap();
+    assert_eq!(known(&account, key), None);
+}
+
+#[test]
 fn kept_settings_are_there_before_anything_is_asked() {
     let device = Device::new(false);
     device.sync_once();

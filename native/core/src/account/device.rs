@@ -40,7 +40,9 @@ impl RealAccount {
     }
 
     pub(crate) fn device_value(&self, name: &str) -> Result<Option<String>> {
-        Ok(self.choices()?.remove(name))
+        let mut choices = self.choices()?;
+        lock(&self.view).device = Some(choices.clone());
+        Ok(choices.remove(name))
     }
 
     pub(crate) fn set_device_value(&mut self, name: String, value: Option<String>) -> Result<()> {
@@ -48,7 +50,8 @@ impl RealAccount {
         crate::set_choice(&mut choices, name, value);
         let open = self.open.as_mut().ok_or(CoreError::NotSignedIn)?;
         if !open.kept.is_saved.get() {
-            open.device = choices;
+            open.device = choices.clone();
+            lock(&self.view).device = Some(choices);
             return Ok(());
         }
         let content = serde_json::to_vec(&choices).map_err(|_| unavailable())?;
@@ -62,7 +65,9 @@ impl RealAccount {
             .and_then(|bytes| etebase::utils::to_base64(&bytes))
             .map_err(|_| unavailable())?;
         let path = open.copy.file().with_extension("device");
-        files::replace(&path, &record).map_err(|_| unavailable())
+        files::replace(&path, &record).map_err(|_| unavailable())?;
+        lock(&self.view).device = Some(choices);
+        Ok(())
     }
 }
 

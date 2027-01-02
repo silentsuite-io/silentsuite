@@ -745,6 +745,12 @@ impl CoreClient {
 
     /// Local to this account and device. An unremembered session keeps choices in memory.
     pub async fn device_value(&self, name: String) -> Result<Option<String>> {
+        // The lists of an app wait for some of them, and the other thread can wait for the server.
+        let wanted = name.clone();
+        let known = self.read(|_| Ok(None), move |view| Ok(view.device_value(&wanted)));
+        if let Some(value) = known.await? {
+            return Ok(value);
+        }
         self.save(move |account| match account {
             Account::Fake(account) => Ok(account.device()?.get(&name).cloned()),
             Account::Real(account) => account.device_value(&name),
