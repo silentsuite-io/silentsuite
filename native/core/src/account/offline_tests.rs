@@ -807,6 +807,23 @@ fn device_choices_are_sealed_survive_restart_and_go_at_sign_out() {
 }
 
 #[test]
+fn kept_settings_are_there_before_anything_is_asked() {
+    let device = Device::new(false);
+    device.sync_once();
+    let mut account = device.start();
+    let change = account.change_setting("defaultReminder", "60".into());
+    assert!(change.unwrap().unsent);
+    drop(account);
+    let account = device.start_offline();
+    let kept = || lock(&account.view).kept_settings();
+    let now = kept().unwrap();
+    assert_eq!(now.settings.default_reminder, "60");
+    assert_eq!(now.chosen, ["defaultReminder"]);
+    lock(&account.view).is_locked = true;
+    assert_eq!(kept(), Err(CoreError::AccessUnconfirmed));
+}
+
+#[test]
 fn a_refill_keeps_earlier_items_when_a_later_page_advances_the_cursor() {
     for unreadable in [true, false] {
         let device = Device::new(false);

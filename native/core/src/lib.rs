@@ -1792,13 +1792,10 @@ pub struct KeptSettings {
 
 /// Only for apps in Rust.
 impl CoreClient {
-    /// Does not ask the server, which `settings` does.
+    /// Does not ask the server, which `settings` does, and does not wait for it either.
     pub async fn kept_settings(&self) -> Result<KeptSettings> {
-        self.save(|account| match account {
-            Account::Fake(account) => account.kept_settings(),
-            Account::Real(account) => account.kept_settings(),
-        })
-        .await
+        self.read(|fake| fake.kept_settings(), |view| view.kept_settings())
+            .await
     }
 }
 

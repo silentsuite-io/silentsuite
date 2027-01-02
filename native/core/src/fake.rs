@@ -256,11 +256,16 @@ impl FakeAccount {
         Ok(self.is_online)
     }
 
-    pub(crate) fn device(&mut self) -> Result<&mut BTreeMap<String, String>> {
+    pub(crate) fn kept_device(&self) -> Result<&BTreeMap<String, String>> {
         self.require_session()?;
         if self.is_locked() {
             return Err(CoreError::AccessUnconfirmed);
         }
+        Ok(&self.device)
+    }
+
+    pub(crate) fn device(&mut self) -> Result<&mut BTreeMap<String, String>> {
+        self.kept_device()?;
         Ok(&mut self.device)
     }
 

@@ -89,8 +89,8 @@ impl Local {
 }
 
 impl FakeAccount {
-    fn local_settings(&mut self) -> Result<Local> {
-        Local::read(self.device()?.get(LOCAL).map(String::as_str))
+    fn local_settings(&self) -> Result<Local> {
+        Local::read(self.kept_device()?.get(LOCAL).map(String::as_str))
     }
 
     pub(crate) fn settings(&mut self) -> Result<DesktopSettings> {
@@ -104,7 +104,7 @@ impl FakeAccount {
         Ok(local.show(true))
     }
 
-    pub(crate) fn kept_settings(&mut self) -> Result<KeptSettings> {
+    pub(crate) fn kept_settings(&self) -> Result<KeptSettings> {
         Ok(self.local_settings()?.kept())
     }
 
@@ -154,11 +154,25 @@ impl RealAccount {
     }
 
     fn local_settings(&self) -> Result<Local> {
-        Local::read(self.device_value(LOCAL)?.as_deref())
+        let local = Local::read(self.device_value(LOCAL)?.as_deref())?;
+        self.show_settings(&local);
+        Ok(local)
     }
 
-    pub(crate) fn kept_settings(&self) -> Result<KeptSettings> {
-        Ok(self.local_settings()?.kept())
+    fn keep_settings(&mut self, local: &Local) -> Result<()> {
+        self.set_device_value(LOCAL.into(), Some(local.text()?))?;
+        self.show_settings(local);
+        Ok(())
+    }
+
+    /// The apps read them from the view, because this thread can be waiting for the server.
+    fn show_settings(&self, local: &Local) {
+        lock(&self.view).settings = Some(local.kept());
+    }
+
+    /// If they cannot be read, the apps do without them.
+    pub(super) fn open_settings(&self) {
+        let _ = self.local_settings();
     }
 
     pub(crate) fn settings(&mut self) -> Result<DesktopSettings> {
@@ -181,7 +195,7 @@ impl RealAccount {
         let merged = remote.merge(&local);
         if merged != local.record {
             local.record = merged;
-            self.set_device_value(LOCAL.into(), Some(local.text()?))?;
+            self.keep_settings(&local)?;
         }
         Ok(local.show(true))
     }
@@ -189,7 +203,7 @@ impl RealAccount {
     pub(crate) fn change_setting(&mut self, key: &str, value: String) -> Result<DesktopSettings> {
         let mut local = self.local_settings()?;
         local.change(key, value)?;
-        self.set_device_value(LOCAL.into(), Some(local.text()?))?;
+        self.keep_settings(&local)?;
         Ok(local.show(false))
     }
 
@@ -219,7 +233,7 @@ impl RealAccount {
             }
             if status == ListStatus::Done {
                 local.unsent = false;
-                self.set_device_value(LOCAL.into(), Some(local.text()?))?;
+                self.keep_settings(&local)?;
             }
             return Ok(status);
         }

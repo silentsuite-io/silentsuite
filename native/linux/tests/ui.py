@@ -2454,9 +2454,13 @@ class RealTests(AppTestCase):
         self.choose('Default reminder for new events,', -2)
         key('alt+1')
         self.see('First,')
+        self.keep_an_offline_copy()
 
+        # The app shows what is on this device, and the user does not wait for the server either.
         line.is_held = True
         self.addCleanup(setattr, line, 'is_held', False)
+        self.start_again()
+        self.see('First,', timeout=30)
         self.create('Concert')
         self.press('Save')
         time.sleep(2)

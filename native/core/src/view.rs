@@ -17,7 +17,7 @@ use crate::queue::Change;
 use crate::reminders::{Mark, LATE_MS};
 use crate::types::*;
 use crate::zones::{civil_at, wall_time_to_instant, DAY_MS};
-use crate::Result;
+use crate::{KeptSettings, Result};
 
 pub(crate) mod items;
 
@@ -39,6 +39,8 @@ pub(crate) struct View {
     pub(crate) trial: Option<(i64, u32)>,
     pub(crate) ended: Option<EndedNotice>,
     pub(crate) sync: SyncStatus,
+    /// Those on this device, as soon as they were read.
+    pub(crate) settings: Option<KeptSettings>,
     /// The changes the server does not have, oldest first. See [`View::set_waiting`].
     waiting: Vec<Change>,
     /// What those that still wait make of items, by the UIDs of the collection and the item. `None`
@@ -177,6 +179,7 @@ impl Default for View {
                 waiting_changes: 0,
                 copy_state: OfflineCopy::NotKept,
             },
+            settings: None,
             waiting: Vec::new(),
             changed: BTreeMap::new(),
             collections: BTreeMap::new(),
@@ -190,6 +193,13 @@ impl Default for View {
 }
 
 impl View {
+    pub(crate) fn kept_settings(&self) -> Result<KeptSettings> {
+        if self.is_locked {
+            return Err(CoreError::AccessUnconfirmed);
+        }
+        self.settings.clone().ok_or(CoreError::NotSignedIn)
+    }
+
     /// Before anything of the account is read.
     pub(crate) fn of(session: SessionState) -> Self {
         Self {

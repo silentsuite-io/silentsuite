@@ -572,6 +572,7 @@ impl RealAccount {
         show(&open.queue, &mut view);
         *lock(&self.view) = view;
         self.open = Some(open);
+        self.open_settings();
         replaced
     }
 
