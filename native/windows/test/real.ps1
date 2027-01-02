@@ -1851,6 +1851,7 @@ Check 'a note with a NUL character keeps all its text' {
     $box = Wait-Id 'BodyBox'
     $isReadOnly = (Get-Pattern $box ([Windows.Automation.ValuePattern]::Pattern)).Current.IsReadOnly
     Write-Host "The box has $((Get-Text 'BodyBox').Length) characters, read-only: $isReadOnly"
+    Wait-Name 'Read-only: this note has a character that this app cannot show.' | Out-Null
     $box.SetFocus()
     Send '^{END}'
     Send 'more'
@@ -1860,6 +1861,18 @@ Check 'a note with a NUL character keeps all its text' {
     Wait-Synced
     $stored = node $otherClient notes show | ConvertFrom-Json | ForEach-Object { $_ } | Where-Object uid -eq $uid
     Assert ($stored.content.StartsWith("One`0two", [StringComparison]::Ordinal)) 'nothing after the NUL character was lost'
+
+    Open-Line 'fixture' 'NoteBody'
+    Invoke-Element (Wait-Name 'Edit note' $types::Button)
+    Invoke-Element (Wait-Id 'DeleteButton')
+    Wait-Name 'Delete note' $types::MenuItem | Out-Null
+    Assert (-not (Find-Name 'Save' $types::MenuItem)) 'nothing to save'
+    Invoke-Element (Wait-Name 'Delete note' $types::MenuItem)
+    Invoke-Element (Wait-Name 'Delete note' $types::Button)
+    Wait-Synced
+    Wait-For 'the note to be deleted on the server' {
+        -not (node $otherClient notes show | ConvertFrom-Json | ForEach-Object { $_ } | Where-Object uid -eq $uid)
+    } | Out-Null
 }
 
 Check 'move an event to a second owned calendar on the isolated server' {

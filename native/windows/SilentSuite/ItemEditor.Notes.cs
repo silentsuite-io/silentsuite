@@ -50,8 +50,8 @@ public sealed partial class ItemEditor
             else if (IsLoaded && !BlockingNoteResult)
                 Tell(InfoBarSeverity.Warning, "The note could not be deleted. Review your edits and try again.");
         };
-        menu.Items.Add(save);
-        if (notePage is { IsDemo: false, TaskSession: SessionState.SignedIn { Hosted: false } } page &&
+        if (note.CanWrite) menu.Items.Add(save);
+        if (note.CanWrite && notePage is { IsDemo: false, TaskSession: SessionState.SignedIn { Hosted: false } } page &&
             note.Stored is not null && replaces is null && !note.NeedsCopy)
         {
             var link = new MenuItem

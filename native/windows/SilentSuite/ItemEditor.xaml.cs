@@ -130,6 +130,11 @@ public sealed partial class ItemEditor : UserControl
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(DeleteButton, "Note actions");
             ToolTipService.SetToolTip(DeleteButton, "Note actions");
             if (note.NeedsCopy) OfferCopy(note);
+            else if (note.IsCut)
+            {
+                DeleteButton.Visibility = Visibility.Visible;
+                Tell(InfoBarSeverity.Informational, "Read-only: this note has a character that this app cannot show.");
+            }
         }
         else if (!form.IsNew && form.HasChanges(isKept: false))
         {

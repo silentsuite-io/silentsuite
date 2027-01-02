@@ -122,6 +122,8 @@ public sealed partial class NoteForm : EditorForm
     internal override string Kind => "note";
     internal override bool IsNew => opened is null;
     internal override bool CanWrite => NeedsCopy || (!isCut && (opened?.CanWrite ?? books.Any(b => b.CanWrite)));
+    // Its text cannot be shown whole, so it can only be read and deleted.
+    internal bool IsCut => isCut && !NeedsCopy && opened is { CanWrite: true };
     internal override string? Revision => opened?.Revision;
     internal override Control FirstField => TitleBox;
     internal override string? Mistake => Notebook.Id is null ? "Choose a notebook." : null;
