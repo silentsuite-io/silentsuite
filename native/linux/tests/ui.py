@@ -1974,7 +1974,7 @@ class RealTests(AppTestCase):
         self.wait(lambda: self.field('Email or Username'), 'still signed in', 30)
 
     @unittest.skipUnless('SS_FIXTURE_SERVER' in os.environ, 'run.mjs starts the server')
-    def test_this_and_all_future_events(self):
+    def test_series_this_and_all_future_events(self):
         password = self.new_account('linux-future@example.test')
         # From the first day that the month shows, so that all ten are on screen.
         first = datetime.datetime.now(datetime.timezone.utc).replace(day=1)
