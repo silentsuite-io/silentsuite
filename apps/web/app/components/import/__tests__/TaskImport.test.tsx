@@ -845,6 +845,22 @@ describe('TaskImport Todoist subtasks', () => {
     expect(on.map(({ uid }) => uid)).toEqual(off.map(({ uid }) => uid))
   })
 
+  it('links equal tasks of two projects each to the parent of their own file', async () => {
+    mocks.importTasks.mockReset().mockResolvedValue(5)
+    useExperimentalStore.setState({ hydrated: true, subtasksAccounts: ['account-a'] })
+    const { container } = renderWithIntl(<TaskImport onImportComplete={mocks.onImportComplete} />)
+    const files = [['task,Trip,1', 'task,Pack,2'], ['task,Call,1', 'task,Trip,1', 'task,Pack,2']]
+      .map((rows, index) => new File([['TYPE,CONTENT,INDENT', ...rows].join('\n')], `project-${index}.csv`, { type: 'text/csv' }))
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Import 5 tasks' }))
+    await waitFor(() => expect(mocks.importTasks).toHaveBeenCalledOnce())
+    const [trip, pack, call, otherTrip, otherPack] = mocks.importTasks.mock.calls[0]![0] as Imported[]
+    expect(otherTrip!.uid).not.toBe(trip!.uid)
+    expect(pack!.unknownProperties).toContain('RELATED-TO:' + trip!.uid)
+    expect(otherPack!.unknownProperties).toContain('RELATED-TO:' + otherTrip!.uid)
+    for (const task of [trip, call, otherTrip]) expect(task!.unknownProperties ?? []).toEqual([])
+  })
+
   it('links copies to the copied parent', async () => {
     const first = await run(true)
     mocks.readCollectionUids.mockImplementationOnce(async (_type, _listId, _facts, match) => {
