@@ -1973,6 +1973,8 @@
     "confirmDeleteMessage": "Eliminare “{title}”? Questa azione è irreversibile.",
     "deleteEventHeading": "Elimina evento",
     "deleteEventDescription": "Rimuovi questo evento dal calendario selezionato.",
+    "duplicateEvent": "Duplica evento",
+    "duplicateEventDescription": "Inizia un nuovo evento con questi dettagli. La ripetizione e gli invitati non vengono copiati.",
     "deleteEvent": "Elimina evento",
     "unsafeSplit": "Nessuna modifica salvata. Dividere questa serie potrebbe modificare o nascondere un appuntamento. Modifica i singoli eventi o annulla per lasciare la serie invariata.",
     "reopenToEdit": "Evento non salvato. Copia le modifiche, poi chiudi e riapri l’evento prima di modificarlo di nuovo.",

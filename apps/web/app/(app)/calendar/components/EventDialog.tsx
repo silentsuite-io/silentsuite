@@ -5,7 +5,7 @@ import { PrivateLinks } from '@/app/components/PrivateLinks'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import Link from 'next/link'
-import { Trash2, MapPin, Clock, AlignLeft, Repeat, Pencil, Bell, X, CalendarDays, Tag } from 'lucide-react'
+import { Copy, Trash2, MapPin, Clock, AlignLeft, Repeat, Pencil, Bell, X, CalendarDays, Tag } from 'lucide-react'
 import { useLocale, useTranslations } from 'next-intl'
 import { connectedEventErrorKey } from '@/app/lib/hosted-events/error-texts'
 import { LabelEditor } from '@/app/components/LabelEditor'
@@ -118,6 +118,10 @@ interface EventDialogProps {
   allDay?: boolean
   /** Existing event for edit mode */
   event?: StoredCalendarEvent
+  /** Create mode only: prefill the new event from this one. Recurrence and guests are not copied. */
+  duplicateOf?: StoredCalendarEvent
+  /** Edit mode only: start duplicating this event. */
+  onDuplicate?: () => void
   /** Instance date for recurring event operations */
   instanceDate?: Date
   /** Close handler */
@@ -325,6 +329,8 @@ export function EventDialog({
   endDate: initialEndDate,
   allDay: initialAllDay = false,
   event: openedEvent,
+  duplicateOf,
+  onDuplicate,
   instanceDate,
   onClose,
 }: EventDialogProps) {
@@ -410,7 +416,7 @@ export function EventDialog({
     delete shifted.startWallClock
     return shifted
   }, [isEdit, isRecurring, isManagedEvent, event, instanceDate, overridden])
-  const formEvent = isEdit ? (occurrence ?? event) : undefined
+  const formEvent = isEdit ? (occurrence ?? event) : duplicateOf
   // A moved occurrence keeps its own time form, which can differ from the series' (timed in an
   // all-day series): the form opens, and compares its all-day flag and zone, in that form.
   const floatingZone = formEvent?.floating && !formEvent.allDay ? deviceTimezone() : undefined
@@ -476,6 +482,7 @@ export function EventDialog({
   )
   const [alarms, setAlarms] = useState<AlarmRow[]>(() => {
     if (isEdit) return openedAlarms.map((alarm) => alarmRow(alarm, initialIsAllDay))
+    if (duplicateOf) return (duplicateOf.alarms ?? NO_ALARMS).map((alarm) => alarmRow(alarm, initialIsAllDay))
     if (defaultReminder === 'none') return []
     const value = initialIsAllDay ? switchAllDay(defaultReminder, true) : defaultReminder
     return [{ value, initial: value }]
@@ -532,14 +539,21 @@ export function EventDialog({
     ? listedCalendars.find((calendar) => calendar.id === event?.calendarId)
     : undefined
   const defaultCalendarId = useCalendarListStore((s) => s.defaultCalendarId)
-  const [selectedCalendarId, setSelectedCalendarId] = useState(
-    isEdit ? (event.calendarId ?? defaultCalendarId) : defaultCalendarId,
-  )
-
   // Only calendars that take new events are offered as targets; an edited
   // event's own calendar stays listed so it always shows.
   const takesWrites = useTakesWrites()
   const writableCalendars = useMemo(() => calendarLists.filter(takesWrites), [calendarLists, takesWrites])
+  // A duplicate starts in the original's calendar only when that calendar is one the
+  // picker offers for a new event, exactly as a new event starts in the default one.
+  // A read-only, paused or connected original therefore lands in the default calendar,
+  // with a calendar always shown selected, as in the main form.
+  const duplicateCalendarId = duplicateOf?.calendarId
+    && writableCalendars.some((calendar) => calendar.id === duplicateOf.calendarId && !isConnectedId(calendar.id))
+    ? duplicateOf.calendarId
+    : defaultCalendarId
+  const [selectedCalendarId, setSelectedCalendarId] = useState(
+    isEdit ? (event.calendarId ?? defaultCalendarId) : duplicateCalendarId,
+  )
   const eventCalendar = isEdit ? findItemCollection(calendarLists, event.calendarId) : undefined
   const pickerCalendars = isConnected ? (eventCalendar ? [eventCalendar] : []) : eventCalendar && !writableCalendars.includes(eventCalendar)
     ? [eventCalendar, ...writableCalendars]
@@ -669,6 +683,8 @@ export function EventDialog({
   const [openedDraft] = useState(draft)
   const typed = !sendPlan && (draft !== openedDraft || !!startDateError || !!endDateError)
   const [confirmDiscard, setConfirmDiscard] = useState(false)
+  // Duplicating leaves this form too, so unsaved edits get the same question as closing it.
+  const [discardForDuplicate, setDiscardForDuplicate] = useState(false)
   // Escape, a click beside the form and Android Back are easily meant for something else.
   const leave = useCallback(() => {
     if (typed && !saving) {
@@ -1001,6 +1017,18 @@ export function EventDialog({
           setSaveError(ti('organizerNeeded'))
           return
         }
+        if (needsTimeZone) {
+          setSaveError(ti('chooseTimeZone'))
+          return
+        }
+        // A duplicate keeps the original's time form: a floating event stays floating until
+        // its zone is chosen, and a DST-gap start keeps its wall clock, as in the edit form.
+        const keepFloating = !!duplicateOf?.floating && !allDay && !zoneChosen
+          && timezone === (duplicateOf.timezone ?? defaultTimezone)
+        const duplicateStartWallClock = duplicateOf && !allDay && !keepFloating
+          && timezone === (duplicateOf.timezone ?? defaultTimezone)
+          ? gapWallClock(timezone, `${typed.startDate.replace(/-/g, '')}T${typed.startTime.replace(':', '')}00`)
+          : undefined
         const revision = invitingNew ? nextRevision(NO_INVITATION, organizer!, guests, false) : null
         let created: StoredCalendarEvent
         try {
@@ -1013,7 +1041,9 @@ export function EventDialog({
             allDay,
             recurrenceRule,
             categories,
-            timezone,
+            timezone: keepFloating ? undefined : timezone,
+            ...(keepFloating ? { floating: true as const } : {}),
+            ...(duplicateStartWallClock ? { startWallClock: duplicateStartWallClock } : {}),
             calendarId: selectedCalendarId,
             alarms: hostedCreate ? [] : alarms
               .map((row) => rowAlarm(row, title, allDay))
@@ -1077,6 +1107,7 @@ export function EventDialog({
     ownForm,
     instanceDate,
     formEvent,
+    duplicateOf,
     initialInputs,
     initialFormTz,
     startFromInputs,
@@ -1504,12 +1535,12 @@ export function EventDialog({
   const focusRing = 'focus:outline-none focus:ring-1 focus:ring-[rgb(var(--focus-ring))]'
   // Buttons ring for keyboard focus only; fields keep their ring on any focus.
   const buttonFocusRing = 'focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))]/[var(--accent-soft-alpha)] focus-visible:ring-offset-2 focus-visible:ring-offset-[rgb(var(--background))]'
-  const fieldClass = `min-h-11 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3.5 py-2.5 text-sm text-[rgb(var(--foreground))] shadow-sm shadow-black/5 transition-colors placeholder:text-[rgb(var(--muted))] hover:border-[rgb(var(--primary))]/50 focus:border-[rgb(var(--primary))] ${focusRing}`
-  const compactFieldClass = `min-h-10 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-2 text-sm text-[rgb(var(--foreground))] shadow-sm shadow-black/5 transition-colors hover:border-[rgb(var(--primary))]/50 focus:border-[rgb(var(--primary))] ${focusRing}`
+  const fieldClass = `min-h-12 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-4 py-3 text-base leading-6 text-[rgb(var(--foreground))] shadow-sm shadow-black/5 transition-colors placeholder:text-[rgb(var(--muted))] hover:border-[rgb(var(--primary))]/50 focus:border-[rgb(var(--primary))] ${focusRing}`
+  const compactFieldClass = `min-h-11 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3.5 py-2.5 text-base leading-6 text-[rgb(var(--foreground))] shadow-sm shadow-black/5 transition-colors hover:border-[rgb(var(--primary))]/50 focus:border-[rgb(var(--primary))] ${focusRing}`
   const disabledClass = !canWrite ? 'opacity-60 cursor-not-allowed' : ''
-  const sectionClass = 'rounded-2xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))]/55 p-4 shadow-sm shadow-black/5 dark:bg-white/[0.03]'
-  const sectionTitleClass = 'text-[11px] font-semibold uppercase tracking-[0.16em] text-[rgb(var(--muted))]'
-  const iconClass = 'h-4 w-4 shrink-0 text-[rgb(var(--primary-text))]'
+  const sectionClass = 'rounded-[1.25rem] border border-[rgb(var(--border))] bg-[rgb(var(--surface))]/55 p-4 shadow-sm shadow-black/5 dark:bg-white/[0.03] sm:p-5'
+  const sectionTitleClass = 'text-xs font-bold uppercase tracking-[0.14em] text-[rgb(var(--muted))]'
+  const iconClass = 'h-5 w-5 shrink-0 text-[rgb(var(--primary-text))]'
 
   if (typeof document === 'undefined') return null
 
@@ -1529,7 +1560,7 @@ export function EventDialog({
         <div
           ref={dialogRef}
           role="dialog"
-          aria-label={isManagedEvent ? te('birthday') : isEdit ? te('editEvent') : te('newEvent')}
+          aria-label={isManagedEvent ? te('birthday') : isEdit ? te('editEvent') : duplicateOf ? te('duplicateEvent') : te('newEvent')}
           aria-modal="true"
           tabIndex={-1}
           className="flex h-full w-full flex-col overflow-hidden focus:outline-none bg-[rgb(var(--background))] text-[rgb(var(--foreground))] shadow-2xl shadow-black/25 pb-[var(--android-bottom,env(safe-area-inset-bottom))] sm:h-auto sm:max-h-[88vh] sm:w-full sm:max-w-2xl sm:rounded-3xl sm:border sm:border-[rgb(var(--border))] dark:shadow-black/60"
@@ -1541,22 +1572,17 @@ export function EventDialog({
 
           {/* Header */}
           <div className="sticky top-0 z-10 shrink-0 border-b border-[rgb(var(--border))] bg-[rgb(var(--background))]/95 px-4 py-4 pt-[max(1rem,env(safe-area-inset-top))] backdrop-blur sm:px-6">
-            <div className="flex items-center justify-between gap-3">
+            <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 sm:gap-x-3">
               <button
                 onClick={onClose}
-                className={`shrink-0 rounded-full border border-transparent px-3 py-2 text-sm font-medium text-[rgb(var(--muted))] transition-colors hover:border-[rgb(var(--border))] hover:bg-[rgb(var(--surface))] hover:text-[rgb(var(--foreground))] ${buttonFocusRing}`}
+                className={`inline-flex min-h-11 shrink-0 items-center rounded-full border border-transparent px-3 py-2.5 text-base font-medium leading-6 sm:px-4 text-[rgb(var(--muted))] transition-colors hover:border-[rgb(var(--border))] hover:bg-[rgb(var(--surface))] hover:text-[rgb(var(--foreground))] ${buttonFocusRing}`}
               >
                 {isManagedEvent || sendPlan ? te('close') : te('cancel')}
               </button>
 
-              <div className="flex min-w-0 flex-1 flex-col items-center px-1 text-center">
-                <span className="text-base font-semibold tracking-tight text-[rgb(var(--foreground))]">
-                  {isManagedEvent ? te('birthday') : isEdit ? te('editEvent') : te('newEvent')}
-                </span>
-                <span className="mt-0.5 max-w-full truncate text-xs text-[rgb(var(--muted))] sm:text-sm">
-                  {subtitle}
-                </span>
-              </div>
+              <span className="min-w-0 truncate px-0.5 text-center text-[15px] font-bold leading-6 tracking-tight text-[rgb(var(--foreground))] min-[360px]:text-base sm:px-1 sm:text-lg">
+                {isManagedEvent ? te('birthday') : isEdit ? te('editEvent') : duplicateOf ? te('duplicateEvent') : te('newEvent')}
+              </span>
 
               {isManagedEvent || sendPlan ? (
                 <span className="w-[4.25rem] shrink-0" aria-hidden="true" />
@@ -1564,16 +1590,19 @@ export function EventDialog({
               <button
                 onClick={() => void handleSave()}
                 disabled={!canSave || saving || !canWrite}
-                className={`shrink-0 rounded-full bg-[rgb(var(--primary-strong))] px-4 py-2 text-sm font-semibold text-white shadow-sm shadow-black/15 transition-colors motion-reduce:transition-none hover:bg-[rgb(var(--primary-strong-hover))] disabled:cursor-not-allowed disabled:opacity-50 ${buttonFocusRing}`}
+                className={`inline-flex min-h-11 shrink-0 items-center rounded-full bg-[rgb(var(--primary-strong))] px-4 py-2.5 text-base font-semibold leading-6 sm:px-5 text-white shadow-sm shadow-black/15 transition-colors motion-reduce:transition-none hover:bg-[rgb(var(--primary-strong-hover))] disabled:cursor-not-allowed disabled:opacity-50 ${buttonFocusRing}`}
                 title={!canWriteAccount ? te('subscriptionRequired') : !calendarWritable || paused ? te('calendarReadOnly') : undefined}
               >
                 {saving ? te('saving') : te('done')}
               </button>
               )}
+              <span className="col-span-3 mt-1.5 truncate text-center text-sm font-medium leading-5 text-[rgb(var(--muted))]">
+                {subtitle}
+              </span>
             </div>
             {saveError && (
               <>
-                <p className="mt-2 text-center text-xs text-red-500" role="alert">
+                <p className="mt-2 text-center text-sm font-medium leading-6 text-red-500" role="alert">
                   {saveError}
                 </p>
                 {/* Being offline, or another device's change, is not a failure to report. */}
@@ -1629,13 +1658,13 @@ export function EventDialog({
                   placeholder={te('eventTitle')}
                   aria-label={te('eventTitle')}
                   readOnly={!canWrite}
-                  className={`w-full ${fieldClass} text-base font-medium ${disabledClass}`}
+                  className={`w-full ${fieldClass} text-lg font-semibold leading-7 ${disabledClass}`}
                 />
 
                 {event && !isConnected && !isManagedEvent && <PrivateLinks kind="calendar" id={event.id} collection={event.calendarId} disabled={saving} beforeOpen={leave} />}
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:items-start">
-                  <div className="flex items-center gap-2 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--background))]/60 px-3 py-2.5">
+                  <div className="flex min-h-[3.875rem] items-center gap-2.5 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--background))]/60 px-3.5 py-2.5">
                     <MapPin className={iconClass} />
                     <input
                       type="text"
@@ -1644,7 +1673,7 @@ export function EventDialog({
                       placeholder={te('addLocation')}
                       aria-label={te('eventLocation')}
                       readOnly={!canWrite}
-                      className={`min-w-0 flex-1 bg-transparent text-sm text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] ${focusRing} ${disabledClass}`}
+                      className={`min-w-0 flex-1 bg-transparent text-base leading-6 text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] ${focusRing} ${disabledClass}`}
                     />
                   </div>
 
@@ -1690,11 +1719,11 @@ export function EventDialog({
                   <div className="flex flex-col gap-2 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--background))]/60 px-3 py-3">
                     <div className="flex items-center gap-2">
                       <CalendarDays className={iconClass} />
-                      <span className="text-sm font-medium text-[rgb(var(--foreground))]">{te('calendar')}</span>
+                      <span className="text-base font-semibold leading-6 text-[rgb(var(--foreground))]">{te('calendar')}</span>
                     </div>
                     <div className="flex flex-wrap gap-2 pl-0 sm:pl-6">
                       <span
-                        className="inline-flex min-h-9 items-center gap-2 rounded-full border border-transparent px-3 py-1.5 text-xs font-semibold text-white shadow-sm shadow-black/10"
+                        className="inline-flex min-h-11 items-center gap-2 rounded-full border border-transparent px-4 py-2 text-sm font-semibold text-white shadow-sm shadow-black/10"
                         style={{ backgroundColor: managedCalendar.color }}
                       >
                         <span className="h-2.5 w-2.5 rounded-full ring-1 ring-white/40" style={{ backgroundColor: managedCalendar.color }} />
@@ -1708,7 +1737,7 @@ export function EventDialog({
                   <div className="flex flex-col gap-2 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--background))]/60 px-3 py-3">
                     <div className="flex items-center gap-2">
                       <CalendarDays className={iconClass} />
-                      <span className="text-sm font-medium text-[rgb(var(--foreground))]">{te('calendar')}</span>
+                      <span className="text-base font-semibold leading-6 text-[rgb(var(--foreground))]">{te('calendar')}</span>
                     </div>
                     <div className="flex flex-wrap gap-2 pl-0 sm:pl-6">
                       {pickerCalendars.map((cal) => (
@@ -1717,7 +1746,7 @@ export function EventDialog({
                           type="button"
                           disabled={!isEdit && cal.id.startsWith('caldav:hosted:') && (!!recurrenceRule || categories.length > 0)}
                           onClick={() => setSelectedCalendarId(cal.id)}
-                          className={`inline-flex min-h-9 items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${buttonFocusRing} ${
+                          className={`inline-flex min-h-11 items-center gap-2 rounded-full border px-4 py-2 text-sm font-semibold transition-colors ${buttonFocusRing} ${
                             selectedCalendarId === cal.id
                               ? 'border-transparent text-white shadow-sm shadow-black/10'
                               : 'border-[rgb(var(--border))] bg-[rgb(var(--surface))] text-[rgb(var(--muted))] hover:border-[rgb(var(--primary))]/50 hover:text-[rgb(var(--foreground))]'
@@ -1743,7 +1772,7 @@ export function EventDialog({
                     <Clock className={iconClass} />
                     <span className={sectionTitleClass}>{te('schedule')}</span>
                   </div>
-                  <label className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-[rgb(var(--border))] bg-[rgb(var(--background))]/70 px-3 py-2 text-sm font-medium text-[rgb(var(--foreground))] transition-colors hover:border-[rgb(var(--primary))]/50">
+                  <label className="inline-flex min-h-11 cursor-pointer items-center gap-2.5 rounded-full border border-[rgb(var(--border))] bg-[rgb(var(--background))]/70 px-4 py-2.5 text-base font-medium leading-6 text-[rgb(var(--foreground))] transition-colors hover:border-[rgb(var(--primary))]/50">
                     <input
                       type="checkbox"
                       checked={allDay}
@@ -1758,7 +1787,7 @@ export function EventDialog({
                 <div className="grid gap-3">
                   <div className="rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--background))]/60 p-3">
                     <div className="grid gap-2 sm:grid-cols-[5rem_minmax(0,1fr)_7.5rem] sm:items-center">
-                      <span className="text-sm font-medium text-[rgb(var(--muted))]">{te('starts')}</span>
+                      <span className="text-base font-semibold leading-6 text-[rgb(var(--foreground))]">{te('starts')}</span>
                       <div>
                         <input
                           type="text"
@@ -1774,7 +1803,7 @@ export function EventDialog({
                           className={`w-full ${compactFieldClass} ${disabledClass}`}
                         />
                         {startDateError && (
-                          <p id="start-date-error" className="mt-1 text-xs text-red-500" role="alert">
+                          <p id="start-date-error" className="mt-1.5 text-sm font-medium leading-6 text-red-500" role="alert">
                             {startDateError}
                           </p>
                         )}
@@ -1798,7 +1827,7 @@ export function EventDialog({
 
                   <div className="rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--background))]/60 p-3">
                     <div className="grid gap-2 sm:grid-cols-[5rem_minmax(0,1fr)_7.5rem] sm:items-center">
-                      <span className="text-sm font-medium text-[rgb(var(--muted))]">{te('ends')}</span>
+                      <span className="text-base font-semibold leading-6 text-[rgb(var(--foreground))]">{te('ends')}</span>
                       <div>
                         <input
                           type="text"
@@ -1815,7 +1844,7 @@ export function EventDialog({
                           className={`w-full ${compactFieldClass} ${disabledClass}`}
                         />
                         {endError && (
-                          <p id="end-date-error" className="mt-1 text-xs text-red-500" role="alert">
+                          <p id="end-date-error" className="mt-1.5 text-sm font-medium leading-6 text-red-500" role="alert">
                             {endError}
                           </p>
                         )}
@@ -1880,9 +1909,9 @@ export function EventDialog({
                         ))}
                       </select>
                     </div>
-                    {!resolveTimeZone(timezone) && <p className="text-xs text-[rgb(var(--muted))]">{te('timezoneUnrecognised')}</p>}
+                    {!resolveTimeZone(timezone) && <p className="text-sm leading-6 text-[rgb(var(--muted))]">{te('timezoneUnrecognised')}</p>}
                     {timezone !== userTz && (
-                      <span className="block pl-7 text-xs leading-relaxed text-[rgb(var(--muted))]">
+                      <span className="block pl-7 text-sm leading-6 text-[rgb(var(--muted))]">
                         {te('timezoneAnchored', {
                           eventZone: shortTimezoneLabel(resolveTimeZone(timezone) ?? 'UTC', buildStartDate()),
                           displayZone: shortTimezoneLabel(userTz, buildStartDate()),
@@ -1907,7 +1936,7 @@ export function EventDialog({
                         const value = allDay ? switchAllDay('15', true) : '15'
                         setAlarms((prev) => [...prev, { value, initial: value }])
                       }}
-                      className={`rounded-full border border-[rgb(var(--primary))]/40 px-3 py-1.5 text-xs font-semibold text-[rgb(var(--primary-text))] transition-colors motion-reduce:transition-none hover:bg-[rgb(var(--primary))]/10 ${buttonFocusRing}`}
+                      className={`inline-flex min-h-11 items-center rounded-full border border-[rgb(var(--primary))]/40 px-4 py-2.5 text-sm font-semibold leading-6 text-[rgb(var(--primary-text))] transition-colors motion-reduce:transition-none hover:bg-[rgb(var(--primary))]/10 ${buttonFocusRing}`}
                     >
                       {tr('add')}
                     </button>
@@ -2043,16 +2072,40 @@ export function EventDialog({
                 />
               </section>
 
+              {isEdit && onDuplicate && !isManagedEvent && canWriteAccount && (
+                <section className={`${sectionClass} border-[rgb(var(--primary))]/25 bg-[rgb(var(--primary))]/[0.06]`}>
+                  <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="flex min-w-0 items-start gap-3.5">
+                      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[rgb(var(--primary))]/15 text-[rgb(var(--primary-text))]" aria-hidden="true">
+                        <Copy className="h-5 w-5" />
+                      </span>
+                      <div className="min-w-0">
+                        <h3 className="text-base font-bold leading-6 text-[rgb(var(--foreground))]">{te('duplicateEvent')}</h3>
+                        <p className="mt-1 max-w-md text-sm leading-6 text-[rgb(var(--muted))]">{te('duplicateEventDescription')}</p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => { if (typed && !saving) { setDiscardForDuplicate(true); setConfirmDiscard(true) } else onDuplicate() }}
+                      className={`inline-flex min-h-12 w-full shrink-0 items-center justify-center gap-2 rounded-full bg-[rgb(var(--primary-strong))] px-5 py-3 text-base font-semibold leading-6 text-white shadow-sm shadow-black/15 transition-colors motion-reduce:transition-none hover:bg-[rgb(var(--primary-strong-hover))] sm:w-auto ${buttonFocusRing}`}
+                    >
+                      <Copy className="h-5 w-5" aria-hidden="true" />
+                      {te('duplicateEvent')}
+                    </button>
+                  </div>
+                </section>
+              )}
+
               {isEdit && canDelete && (
-                <section className="rounded-2xl border border-red-500/20 bg-red-500/5 p-4">
+                <section className="rounded-[1.25rem] border border-red-500/20 bg-red-500/5 p-4 sm:p-5">
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                     <div>
-                      <h3 className="text-sm font-semibold text-red-600 dark:text-red-400">{te('deleteEventHeading')}</h3>
-                      <p className="mt-1 text-xs text-[rgb(var(--muted))]">{te('deleteEventDescription')}</p>
+                      <h3 className="text-base font-bold leading-6 text-red-600 dark:text-red-400">{te('deleteEventHeading')}</h3>
+                      <p className="mt-1 text-sm leading-6 text-[rgb(var(--muted))]">{te('deleteEventDescription')}</p>
                     </div>
                     <button
                       onClick={() => isRecurringNow ? void handleDelete() : setConfirmDelete(true)}
-                      className={`inline-flex items-center justify-center gap-2 rounded-full border border-red-500/30 px-4 py-2 text-sm font-semibold text-red-600 transition-colors hover:bg-red-500/10 dark:text-red-400 ${buttonFocusRing}`}
+                      className={`inline-flex min-h-12 w-full shrink-0 items-center justify-center gap-2 rounded-full border border-red-500/30 px-5 py-3 text-base font-semibold leading-6 text-red-600 transition-colors hover:bg-red-500/10 dark:text-red-400 sm:w-auto ${buttonFocusRing}`}
                     >
                       <Trash2 className="h-4 w-4" />
                       {te('deleteEvent')}
@@ -2084,7 +2137,10 @@ export function EventDialog({
 
       {confirmDiscard && (
         <div className="relative z-[202]">
-          <DiscardDialog onConfirm={onClose} onCancel={() => setConfirmDiscard(false)} />
+          <DiscardDialog
+            onConfirm={() => { setConfirmDiscard(false); if (discardForDuplicate) { setDiscardForDuplicate(false); onDuplicate?.() } else onClose() }}
+            onCancel={() => { setConfirmDiscard(false); setDiscardForDuplicate(false) }}
+          />
         </div>
       )}
 

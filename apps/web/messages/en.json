@@ -1973,6 +1973,8 @@
     "confirmDeleteMessage": "Delete “{title}”? This cannot be undone.",
     "deleteEventHeading": "Delete event",
     "deleteEventDescription": "Remove this event from the selected calendar.",
+    "duplicateEvent": "Duplicate event",
+    "duplicateEventDescription": "Start a new event with these details. The repeat rule and guests are not copied.",
     "deleteEvent": "Delete event",
     "unsafeSplit": "Nothing was saved. Splitting this series could change or hide an appointment. Edit individual events instead, or cancel to keep the series as it is.",
     "reopenToEdit": "Event not saved. Copy your changes, then close and reopen the event before editing again.",
