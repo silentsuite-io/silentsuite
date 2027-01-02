@@ -255,7 +255,7 @@ public sealed partial class MainPage : UserControl
             Editor?.OnSignedIn();
             Contacts.RefreshPreview();
             RefreshNoteLinks();
-            if (IsLoaded && Dates.Settings is null) ReadSettings();
+            if (IsLoaded && !HasDayBounds) ReadSettings();
         }
         else settingsRequest++;
     }
@@ -413,7 +413,7 @@ public sealed partial class MainPage : UserControl
                 Editor?.ResetNotePreview();
                 Locked?.Invoke();
             }
-            else if (IsLoaded && Dates.Settings is null) ReadSettings();
+            else if (IsLoaded && !HasDayBounds) ReadSettings();
         }
         else
         {

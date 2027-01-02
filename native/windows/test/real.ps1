@@ -544,6 +544,33 @@ Check 'a new event that the server has after all is not made twice' {
 Remove-Item $lose -ErrorAction Ignore
 
 $ready = { Wait-Synced }
+Check 'a default reminder is kept on this device' {
+    Open-Preferences 'CalendarPreferences'
+    Wait-For 'loaded preferences' { (Find-Id 'dayStartHour').Current.IsEnabled } | Out-Null
+    Choose-Preference 'defaultReminder' 'Default reminder for new events' '{END}' '1 day before'
+}
+
+Set-Content $lose 'hold-sync'
+$ready = {
+    (Wait-Id 'NewButton').SetFocus()
+    Send '^3'
+    Wait-Event 'Kept' | Out-Null
+}
+Check 'a new event gets the default reminder before the server answers' {
+    Invoke-Element (Wait-Id 'NewButton')
+    Assert ((Get-Choice 'Reminder 1') -eq '1 day before') 'the default without an answer'
+    Assert (-not (Get-Sync).StartsWith('Synced')) 'the server has not answered'
+    Send '{ESC}'
+    Wait-Closed
+    Remove-Item $lose
+    Wait-Synced
+    Open-Preferences 'CalendarPreferences'
+    Wait-For 'loaded preferences' { (Find-Id 'dayStartHour').Current.IsEnabled } | Out-Null
+    Choose-Preference 'defaultReminder' 'Default reminder for new events' '{HOME}{DOWN 2}' '15 minutes before'
+}
+Remove-Item $lose -ErrorAction Ignore
+
+$ready = { Wait-Synced }
 Check 'event time zones keep wall times and imported identifiers on the server' {
     Wait-Event 'Kept' | Out-Null
     (Wait-Id 'NewButton').SetFocus()

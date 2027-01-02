@@ -332,6 +332,17 @@ public sealed partial class MainPage
     {
         if (savingSettings || IsLocked || session is not SessionState.SignedIn) return;
         var request = ++settingsRequest;
+        if (Dates.Settings is null)
+        {
+            // What this device holds counts at once. The server can take long to answer.
+            try
+            {
+                var kept = await core.KeptSettings();
+                if (request != settingsRequest || !IsLoaded || session is not SessionState.SignedIn) return;
+                ApplySettings(kept.Settings);
+            }
+            catch (CoreException) { }
+        }
         var values = await core.Settings();
         if (request == settingsRequest && IsLoaded && session is SessionState.SignedIn) ApplySettings(values);
     });

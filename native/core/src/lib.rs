@@ -1782,7 +1782,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// What is on this device of the preferences.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct KeptSettings {
     pub settings: DesktopSettings,
     /// The ones somebody chose, by their names in `change_setting`. The others are the web app's
@@ -1790,7 +1790,7 @@ pub struct KeptSettings {
     pub chosen: Vec<String>,
 }
 
-/// Only for apps in Rust.
+#[uniffi::export]
 impl CoreClient {
     /// Does not ask the server, which `settings` does, and does not wait for it either.
     pub async fn kept_settings(&self) -> Result<KeptSettings> {
