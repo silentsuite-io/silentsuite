@@ -212,3 +212,11 @@ def disconnect(user):
     row = _config(user)
     if row is not None:
         row.delete()
+
+
+@transaction.atomic
+def end(user_id):
+    """Forget the connection of a hosted account that is being deleted, whether backups are offered or not."""
+    row = BackupConfig.objects.select_for_update().filter(pk=user_id).first()
+    if row is not None:
+        row.delete()

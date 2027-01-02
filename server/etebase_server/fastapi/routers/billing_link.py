@@ -17,6 +17,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from fastapi.responses import JSONResponse
 from pydantic import Field
 
+from etebase_server.cloud_backup import control as cloud_backup
 from etebase_server.django.models import (
     BillingLinkProof,
     HeldUsername,
@@ -196,6 +197,19 @@ def consume_status_proof(payload: StatusConsumeIn, x_etebase_billing_key: str | 
 def proof_ready(x_etebase_billing_key: str | None = Header(default=None)):
     require_machine_key(x_etebase_billing_key)
     return {"ready": True}
+
+
+class EndBackupIn(BaseModel):
+    id: int = Field(strict=True, gt=0)
+
+
+@billing_link_router.post("/backup/end/")
+@django_db_cleanup_decorator
+def end_backup(payload: EndBackupIn, x_etebase_billing_key: str | None = Header(default=None)):
+    """Before Billing deletes an account whose sync account stays. Ok also if no backup is connected."""
+    require_machine_key(x_etebase_billing_key)
+    cloud_backup.end(payload.id)
+    return {"status": "ok"}
 
 
 # ---- Hosted login email change. The web app signs the request with the current login key;

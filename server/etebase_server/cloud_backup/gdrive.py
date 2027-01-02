@@ -160,7 +160,7 @@ class GoogleDrive:
                 self._token("unauthorized", grant_type="refresh_token", refresh_token=self.refresh_token)
             self.guard()
             headers["Authorization"] = "Bearer " + self._access_token
-            with _open(DRIVE_HOST, method, path, headers, body) as response:
+            with _open(DRIVE_HOST, method, path, headers, body, self.guard) as response:
                 if response.status != 401 or last:
                     _check(response, *accept)
                     return result(response)

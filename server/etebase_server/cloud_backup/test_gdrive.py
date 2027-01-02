@@ -1053,6 +1053,19 @@ def test_replaced_during_a_run(connected, google, pieces, during, again):
     assert after == [*BackupConfig.objects.values(), *BackupFile.objects.values()] and len(after) == again
 
 
+@pytest.mark.parametrize("last", ["id", "start"], ids=["for the upload", "for a piece"])
+def test_removed_while_connecting(connected, google, monkeypatch, last):
+    connect = webdav.socket.create_connection
+
+    def slow(*args, **options):
+        connected.account.send("DELETE")
+        return connect(*args, **options)
+
+    google.during(last, lambda: monkeypatch.setattr(webdav.socket, "create_connection", slow))
+    assert connected.backup()[-1] == last  # Connected again, but sent nothing more.
+    assert not google.content() and not BackupConfig.objects.exists()
+
+
 def test_the_supervisor_lets_a_check_give_back_its_permission(connected):
     BackupConfig.objects.update(next_run_at=timezone.now())
     run = worker.claim()
