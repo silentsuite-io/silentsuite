@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { isCompositionKey } from '@/app/lib/composition-key'
+import { EnterForm } from '@/app/components/enter-form'
 import { CollectionColorPicker } from './CollectionColorPicker'
 
 export function NewCollectionForm({ placeholder, initialColor, onCreate, onClose }: {
@@ -41,26 +42,22 @@ export function NewCollectionForm({ placeholder, initialColor, onCreate, onClose
         }
       }}
     >
-      <input
-        autoFocus
-        type="text"
-        readOnly={saving}
-        spellCheck={false}
-        {...{ writingsuggestions: 'false' }}
-        autoComplete="off"
-        data-gramm="false"
-        value={name}
-        onChange={event => setName(event.target.value)}
-        onKeyDown={event => {
-          if (event.key === 'Enter' && !isCompositionKey(event)) {
-            event.preventDefault()
-            void create()
-          }
-        }}
-        placeholder={placeholder}
-        aria-label={placeholder}
-        className="w-full rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--background))] px-2 py-1.5 text-xs max-md:text-base [@media(pointer:coarse)]:text-base text-[rgb(var(--foreground))] focus:ring-2 focus:ring-[rgb(var(--focus-ring))] focus:border-[rgb(var(--focus-ring))]"
-      />
+      <EnterForm onEnter={() => void create()}>
+        <input
+          autoFocus
+          type="text"
+          readOnly={saving}
+          spellCheck={false}
+          {...{ writingsuggestions: 'false' }}
+          autoComplete="off"
+          data-gramm="false"
+          value={name}
+          onChange={event => setName(event.target.value)}
+          placeholder={placeholder}
+          aria-label={placeholder}
+          className="w-full rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--background))] px-2 py-1.5 text-xs max-md:text-base [@media(pointer:coarse)]:text-base text-[rgb(var(--foreground))] focus:ring-2 focus:ring-[rgb(var(--focus-ring))] focus:border-[rgb(var(--focus-ring))]"
+        />
+      </EnterForm>
       <fieldset disabled={saving} className="min-w-0">
         <CollectionColorPicker value={color} onChange={setColor} />
       </fieldset>

@@ -548,6 +548,42 @@ describe('#744 the rendered contact detail saves only through its captured recor
     expect(ui().getByPlaceholderText('Organization')).toHaveValue(draft)
   })
 
+  it('marks an edit as saving after a second, as Not saved after a minute without an answer, and sends it again', async () => {
+    const { account, collection, item } = await seedContacts()
+    renderContactsPage()
+    openContact(BASE_GIVEN)
+    await settle()
+    fireEvent.click(ui().getByRole('button', { name: 'Edit contact' }))
+    const held = server.holdNext(isItemWrite)
+    const marks = (text: string) => ui().queryAllByText(text).map((mark: HTMLElement) => mark.getAttribute('role') ?? 'row').sort()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    try {
+      const organization = ui().getByPlaceholderText('Organization')
+      fireEvent.change(organization, { target: { value: 'Kept org' } })
+      fireEvent.blur(organization)
+      await held.arrived
+      await act(async () => { await vi.advanceTimersByTimeAsync(900) })
+      expect(marks('Saving…')).toEqual([])
+      await act(async () => { await vi.advanceTimersByTimeAsync(200) })
+      expect(marks('Saving…')).toEqual(['row', 'status'])
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
+    } finally {
+      vi.useRealTimers()
+    }
+    expect([marks('Saving…'), marks('Not saved')]).toEqual([[], ['row', 'status']])
+    expect(ui().getByPlaceholderText('Organization')).toHaveValue('Kept org')
+    expect(toastMock.showErrorToast).toHaveBeenCalledWith('Failed to save contact. Please try again.')
+
+    fireEvent.click(ui().getByRole('button', { name: 'Retry Save' }))
+    expect(ui().getByRole('button', { name: 'Retry Save' })).toBeDisabled()
+    await settle()
+    expect([marks('Not saved'), ui().queryByRole('button', { name: 'Retry Save' })]).toEqual([[], null])
+    const fresh = await account.getCollectionManager().getItemManager(collection).fetch(item.uid)
+    expect(deserializeContact(new TextDecoder().decode(await fresh.getContent())).organization).toBe('Kept org')
+    held.release(false)
+    await settle()
+  })
+
   it('#744 shows a refused edit as Not saved in the selected detail, and keeps it across a refresh', async () => {
     const { account, collection, item } = await seedContacts()
     renderContactsPage()

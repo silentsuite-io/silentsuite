@@ -145,14 +145,14 @@ describe('MobileCollectionSheet notebook confirmation', () => {
     expect(scrolled).toHaveBeenCalledTimes(1)
   })
 
-  it('moves focus to Add notebook once a confirmed delete takes the row away', async () => {
+  it('moves focus to New notebook once a confirmed delete takes the row away', async () => {
     deleteCollection.mockImplementation(async (_type: string, id: string) => {
       useNotebookStore.getState().replaceListsFromRemote(useNotebookStore.getState().lists.filter((list) => list.id !== id))
     })
     await openDelete()
     fireEvent.click(screen.getByRole('button', { name: 'Delete notebook' }))
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Open Personal actions' })).not.toBeInTheDocument())
-    expect(screen.getByRole('button', { name: 'Add notebook' })).toHaveFocus()
+    expect(screen.getByRole('button', { name: 'New notebook' })).toHaveFocus()
   })
 
   it('leaves focus the user has moved while the delete ran', async () => {

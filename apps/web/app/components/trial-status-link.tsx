@@ -17,16 +17,11 @@ export function TrialStatusLink({ expanded }: { expanded: boolean }) {
     <DesktopBrowserLink
       href="/settings/subscription"
       aria-label={t('details', { days })}
-      className="group relative flex min-h-11 items-center gap-3 rounded-md px-2 py-2 text-sm text-amber-700 transition-colors hover:bg-[rgb(var(--background))] focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[rgb(var(--surface))] dark:text-amber-400"
+      data-hover-text={expanded ? undefined : text}
+      className="flex min-h-11 items-center gap-3 rounded-md px-2 py-2 text-sm text-amber-700 transition-colors hover:bg-[rgb(var(--background))] focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[rgb(var(--surface))] dark:text-amber-400"
     >
       <Info className="h-5 w-5 shrink-0" aria-hidden="true" />
-      {expanded ? (
-        <span className="min-w-0 break-words">{text}</span>
-      ) : (
-        <span className="pointer-events-none absolute left-full ml-2 z-[100] hidden whitespace-nowrap rounded-md bg-[rgb(var(--foreground))] px-2 py-1 text-xs text-[rgb(var(--background))] shadow-lg group-hover:block group-focus-within:block">
-          {text}
-        </span>
-      )}
+      {expanded && <span className="min-w-0 break-words">{text}</span>}
     </DesktopBrowserLink>
   )
 }

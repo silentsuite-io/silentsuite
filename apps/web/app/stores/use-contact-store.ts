@@ -165,6 +165,28 @@ interface ContactLedger {
 }
 
 const contactLedgers = new Map<string, ContactLedger>()
+
+/** A save on its way, or one that got no answer: the server may hold exactly this text. */
+interface SentContact {
+  accountEpoch: number
+  generation: number
+  text: string
+  draft: StoredContact
+  star: boolean
+}
+
+/** Kept apart from the ledger, which a favorite without an answer can retire. Oldest first. */
+const sentContacts = new Map<string, SentContact[]>()
+
+function liveSent(id: string): SentContact[] {
+  return (sentContacts.get(id) ?? []).filter((sent) => isCurrentAccountEpoch(sent.accountEpoch))
+}
+
+function keepSent(id: string, kept: (sent: SentContact) => boolean): void {
+  const rest = liveSent(id).filter(kept)
+  if (rest.length > 0) sentContacts.set(id, rest)
+  else sentContacts.delete(id)
+}
 const contactChains = new Map<string, Promise<unknown>>()
 let nextGeneration = 0
 
@@ -366,6 +388,7 @@ export function releaseContactOwnerWhenSettled(id: string, token: object): void 
 /** Account reset: drops every contact draft ledger, save chain, pending create and owner. */
 export function resetContactLifecycle(): void {
   contactLedgers.clear()
+  sentContacts.clear()
   contactChains.clear()
   pendingCreates.clear()
   contactOwners.clear()
@@ -641,6 +664,8 @@ export const useContactStore = create<ContactState & ContactActions>()(
           // Saves dispatch in order, so this is now the newest record on the server.
           ledger.serverBase = { ...outcome.draft, revision: outcome.etag }
           delete ledger.queuedText
+          // Every save is conditional, so none sent before this one can still be accepted.
+          keepSent(id, (sent) => sent.generation > generation)
           // An older acceptance leaves the newer draft, its state and revision alone.
           if (generation === ledger.latest) {
             const saved: StoredContact = { ...ledger.draft, revision: outcome.etag }
@@ -683,6 +708,19 @@ export const useContactStore = create<ContactState & ContactActions>()(
         drainContactOwner(id)
       }
 
+      /** The server holds what this save sent, although the save itself got no answer in time. */
+      const confirmSent = (id: string, sent: SentContact, revision: string) => {
+        const ledger = liveLedger(id)
+        if (!ledger) return
+        if (sent.star && !ledger.unsettled.has(sent.generation)) {
+          // Its star was already taken back here, so the draft no longer equals what was sent.
+          ledger.serverBase = { ...sent.draft, revision }
+          return
+        }
+        ledger.unsettled.add(sent.generation)
+        settleGeneration(id, sent.generation, { kind: 'remote', etag: revision, draft: sent.draft })
+      }
+
       /**
        * Saves a contact at its captured record base (#744 §8). The account guard,
        * the base and the draft are fixed before the first await, so a later save
@@ -701,13 +739,14 @@ export const useContactStore = create<ContactState & ContactActions>()(
         // A settled refused draft never reached the server, so its text and null
         // revision can never prove a later save: that save is proved against the
         // last server record instead, and a newer remote record still refuses it.
-        // While an earlier save is unsettled, the shown draft stays the base so the
-        // saves chain. A favorite keeps the shown record, so custody never seals
-        // refused fields.
-        const refusedLedger = liveLedger(id)
-        const proof = sealIntent !== 'favorite' && refusedLedger?.refused && refusedLedger.unsettled.size === 0
-          ? refusedLedger.serverBase
-          : base
+        // Asked only when this save's turn comes: the one before it may be refused
+        // until then, and otherwise the shown draft stays the base so the saves
+        // chain. A favorite keeps the shown record, so custody never seals refused
+        // fields.
+        const proofNow = () => {
+          const ledger = liveLedger(id)
+          return sealIntent !== 'favorite' && ledger?.refused ? ledger.serverBase : base
+        }
         const draft: StoredContact = { ...base, ...patch, updated_at: new Date(), revision: null }
         // The base's stored text is not this draft's text.
         delete draft[contactSource]
@@ -725,6 +764,7 @@ export const useContactStore = create<ContactState & ContactActions>()(
         const persist = async (): Promise<boolean> => {
           let savedEtag: string | null = null
           let refused = false
+          let unconfirmed = false
           let offlineFavorite = false
           let outcome: 'remote' | 'queued' | false = false
           let content = ''
@@ -732,10 +772,14 @@ export const useContactStore = create<ContactState & ContactActions>()(
             const { serializeContact } = await import('@silentsuite/core')
             // The account that captured the draft must still be the one dispatching it.
             assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
+            const proof = proofNow()
             const witness = proof[contactSource] ?? serializeContact(proof)
             content = serializeContact(draft)
+            const earlier = liveSent(id)
+            const sent: SentContact = { accountEpoch, generation, text: content, draft, star: star !== undefined }
+            sentContacts.set(id, [...earlier, sent])
             outcome = await useEtebaseStore.getState().updateItem('contacts', id, content, {
-              contactBase: { revision: proof.revision, witness },
+              contactBase: { revision: proof.revision, witness, ...(earlier.length > 0 ? { sent: earlier.map(({ text }) => text) } : {}) },
               importCurrent: current,
               sealIntent,
               collectionUid: base.listId,
@@ -743,6 +787,11 @@ export const useContactStore = create<ContactState & ContactActions>()(
               onSaved: (etag) => { savedEtag = etag },
               onRefused: () => { refused = true },
               onOfflineFavoriteRefused: () => { offlineFavorite = true },
+              onUnconfirmed: () => { unconfirmed = true },
+              onSavedLate: (etag) => {
+                confirmSent(id, sent, etag)
+                requestBirthdayReconcile(accountEpoch)
+              },
             })
           } catch (err) {
             if (!isCurrentAccountEpoch(accountEpoch)) return false
@@ -754,6 +803,9 @@ export const useContactStore = create<ContactState & ContactActions>()(
             console.error('[contact-store] Failed to save contact', getSafeErrorDetails(err))
           }
           if (!isCurrentAccountEpoch(accountEpoch)) return false
+          // A sync brought this very text while the save still waited for its answer: it is saved.
+          if (unconfirmed && !liveLedger(id)?.unsettled.has(generation)) outcome = 'remote'
+          if (!unconfirmed) keepSent(id, (sent) => sent.generation !== generation)
           if (outcome === 'remote' && savedEtag) settleGeneration(id, generation, { kind: 'remote', etag: savedEtag, draft })
           else if (outcome === 'queued') settleGeneration(id, generation, { kind: 'queued', text: content })
           // An import keeps its unsaved card in the retry preview. Do not also leave
@@ -1048,6 +1100,8 @@ export const useContactStore = create<ContactState & ContactActions>()(
         for (const contact of remoteContacts) {
           const ledger = liveLedger(contact.id)
           if (ledger?.queuedText && contact.revision && contact[contactSource] === ledger.queuedText) ledger.serverBase = contact
+          const sent = contact.revision ? liveSent(contact.id).find(({ text }) => text === contact[contactSource]) : undefined
+          if (sent) confirmSent(contact.id, sent, contact.revision!)
         }
         // Unsettled and retained drafts stay over the remote copy; a missing one is appended.
         const ids = new Set(remoteContacts.map((contact) => contact.id))

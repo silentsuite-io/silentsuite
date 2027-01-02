@@ -31,6 +31,7 @@ import { useTaskFeatures } from '@/app/hooks/use-task-features'
 
 import { PullToRefresh } from '@/app/components/PullToRefresh'
 import { MobileAddButton } from '@/app/components/MobileAddButton'
+import { EnterForm } from '@/app/components/enter-form'
 import { usePhoneLayout } from '@/app/hooks/use-match-media'
 import { useCollectionMenu } from '@/app/components/collection-menu'
 import { MobileCollectionSheet } from '@/app/components/MobileCollectionSheet'
@@ -41,6 +42,7 @@ import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { useReminderTarget } from '@/app/lib/android-reminder-target'
 import { useAndroidOverlayBack } from '@/app/lib/use-android-overlay-back'
 import { foldForSearch } from '@/app/lib/note-search-fold'
+import { isCompositionKey } from '@/app/lib/composition-key'
 import { ReportFailureLink } from '@/app/components/report-failure-link'
 import { TaskDateInput } from './components/TaskDateInput'
 import { TaskTimer, TaskTimeSpent, useAskLongStretch } from './components/TaskTimer'
@@ -922,18 +924,16 @@ function TaskDialog({
             )}
 
             {/* Title */}
-            <input
-              ref={titleRef}
-              type="text"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.nativeEvent.isComposing || e.keyCode === 229) return
-                if (e.key === 'Enter' && title.trim()) handleSave()
-              }}
-              placeholder={tp('taskTitle')}
-              className="w-full text-base font-medium bg-transparent text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] focus:outline-none border-b border-[rgb(var(--border))] pb-2"
-            />
+            <EnterForm onEnter={() => { if (title.trim()) void handleSave() }}>
+              <input
+                ref={titleRef}
+                type="text"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder={tp('taskTitle')}
+                className="w-full text-base font-medium bg-transparent text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] focus:outline-none border-b border-[rgb(var(--border))] pb-2"
+              />
+            </EnterForm>
 
             {task && <PrivateLinks kind="tasks" id={task.id} collection={task.listId} disabled={saving} beforeOpen={leave} />}
 
@@ -1374,20 +1374,18 @@ function SubtaskInput({ parent, onAdded }: { parent: Task; onAdded: () => void }
     <div>
       <div className="flex items-center gap-2">
         <CornerDownRight className="h-3.5 w-3.5 shrink-0 text-[rgb(var(--muted))]" aria-hidden="true" />
-        <input
-          type="text"
-          value={title}
-          readOnly={saving}
-          onChange={(e) => setTitle(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing || e.keyCode === 229) return
-            if (e.key === 'Enter') void add()
-          }}
-          enterKeyHint="done"
-          placeholder={tp('addSubtask')}
-          aria-label={tp('addSubtask')}
-          className="w-full rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--background))] px-3 py-2 text-sm text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] focus:outline-none focus:ring-1 focus:ring-emerald-500"
-        />
+        <EnterForm onEnter={() => void add()}>
+          <input
+            type="text"
+            value={title}
+            readOnly={saving}
+            onChange={(e) => setTitle(e.target.value)}
+            enterKeyHint="done"
+            placeholder={tp('addSubtask')}
+            aria-label={tp('addSubtask')}
+            className="w-full rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--background))] px-3 py-2 text-sm text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] focus:outline-none focus:ring-1 focus:ring-emerald-500"
+          />
+        </EnterForm>
       </div>
       {error && <p role="alert" className="mt-1 text-sm text-[rgb(var(--danger-text))]">{error}</p>}
     </div>
@@ -1510,10 +1508,7 @@ function TaskItem({ task, onEdit, now, onUndo, row, folded = false, onFold }: {
 
   const handleTitleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
-      if (e.nativeEvent.isComposing || e.keyCode === 229) return
-      if (e.key === 'Enter') {
-        ;(e.target as HTMLInputElement).blur()
-      }
+      if (isCompositionKey(e)) return
       if (e.key === 'Escape') {
         setTitleValue(task.title)
         setEditingTitle(false)
@@ -1618,17 +1613,19 @@ function TaskItem({ task, onEdit, now, onUndo, row, folded = false, onFold }: {
           }}
         >
           {editingTitle || titleRefused ? (
-            <input
-              ref={titleInputRef}
-              type="text"
-              value={titleValue}
-              aria-invalid={titleRefused || undefined}
-              onFocus={() => setEditingTitle(true)}
-              onChange={(e) => setTitleValue(e.target.value)}
-              onBlur={handleTitleBlur}
-              onKeyDown={handleTitleKeyDown}
-              className={`w-full bg-transparent text-sm text-[rgb(var(--foreground))] focus:outline-none ${titleRefused ? 'rounded ring-1 ring-red-500' : ''}`}
-            />
+            <EnterForm onEnter={() => titleInputRef.current?.blur()}>
+              <input
+                ref={titleInputRef}
+                type="text"
+                value={titleValue}
+                aria-invalid={titleRefused || undefined}
+                onFocus={() => setEditingTitle(true)}
+                onChange={(e) => setTitleValue(e.target.value)}
+                onBlur={handleTitleBlur}
+                onKeyDown={handleTitleKeyDown}
+                className={`w-full bg-transparent text-sm text-[rgb(var(--foreground))] focus:outline-none ${titleRefused ? 'rounded ring-1 ring-red-500' : ''}`}
+              />
+            </EnterForm>
           ) : (
             <span
               className={`text-sm block truncate ${

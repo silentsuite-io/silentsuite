@@ -1196,7 +1196,7 @@
     "notebooks": "Blocchi appunti",
     "closeNotebooks": "Chiudi blocchi appunti",
     "notebook": "blocco appunti",
-    "addNotebook": "Aggiungi blocco appunti",
+    "addNotebook": "Nuovo blocco appunti",
     "notebookName": "Nome del blocco appunti",
     "defaultNotebook": "Blocco appunti predefinito",
     "deleteNotebook": "Elimina blocco appunti",
@@ -1506,9 +1506,9 @@
       "SETUP_NEEDED": "Configurazione necessaria"
     },
     "add": {
-      "calendar": "Aggiungi calendario",
-      "tasks": "Aggiungi elenco attività",
-      "contacts": "Aggiungi rubrica"
+      "calendar": "Nuovo calendario",
+      "tasks": "Nuovo elenco attività",
+      "contacts": "Nuova rubrica"
     }
   },
   "CollectionDetails": {
@@ -2109,7 +2109,7 @@
   "CalendarViewsCalendarList": {
     "connect": "Collega un calendario esterno",
     "title": "Calendari",
-    "add": "Aggiungi calendario",
+    "add": "Nuovo calendario",
     "defaultLabel": "Calendario predefinito",
     "deleteLabel": "Elimina calendario",
     "namePlaceholder": "Nome del calendario",
@@ -2492,7 +2492,7 @@
   },
   "TasksLists": {
     "title": "Elenchi attività",
-    "add": "Aggiungi elenco attività",
+    "add": "Nuovo elenco attività",
     "loading": "Caricamento degli elenchi attività",
     "itemLabel": "elenco attività",
     "default": "Elenco attività predefinito",
@@ -2502,7 +2502,7 @@
   },
   "ContactsLists": {
     "title": "Rubriche",
-    "add": "Aggiungi rubrica",
+    "add": "Nuova rubrica",
     "itemLabel": "rubrica",
     "default": "Rubrica predefinita",
     "delete": "Elimina rubrica",

@@ -44,7 +44,7 @@ describe('TaskListPanel', () => {
   it('discards a canceled color and lets Enter save a new preset', async () => {
     mockEtebaseState.createCollection.mockResolvedValueOnce('new')
     renderWithIntl(<TaskListPanel />)
-    const add = screen.getByRole('button', { name: 'Add task list' })
+    const add = screen.getByRole('button', { name: 'New task list' })
     fireEvent.click(add)
     const custom = screen.getByLabelText('Custom color')
     fireEvent.change(custom, { target: { value: '#234567' } })
@@ -127,7 +127,7 @@ describe('TaskListPanel', () => {
 
   it('gives the add button a mobile-only 44px hit area', () => {
     renderWithIntl(<TaskListPanel />)
-    const add = screen.getByRole('button', { name: 'Add task list' })
+    const add = screen.getByRole('button', { name: 'New task list' })
     expect(add.className).toContain('max-md:min-h-[44px]')
     expect(add.className).toContain('max-md:min-w-[44px]')
     expect(add.className).not.toMatch(/(^|\s)min-h-\[44px\](\s|$)/)

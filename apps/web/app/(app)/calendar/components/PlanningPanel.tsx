@@ -156,7 +156,7 @@ export function PlanningPanel({ calendarId, onCalendarChange, armedTaskId, onArm
             aria-label={t('hideSidebar')}
             aria-expanded={true}
             aria-controls="planning-sidebar"
-            title={t('hide')}
+            data-hover-text={t('hide')}
             className="no-min-size rounded p-1 text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
           >
             <PanelRightClose className="h-4 w-4" aria-hidden="true" />

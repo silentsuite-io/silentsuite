@@ -6,6 +6,7 @@ import { Check, Star, X } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import type { Notebook } from '@/app/stores/use-notebook-store'
 import { foldForSearch } from '@/app/lib/note-search-fold'
+import { EnterForm } from '@/app/components/enter-form'
 
 const SHEET_FOCUSABLE = 'button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])'
 const FOCUS_RING = 'focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))]'
@@ -249,10 +250,6 @@ export function NotebookPicker({ id, sheet, heading, notebooks, atLimitFor, defa
     if (event.key === 'ArrowDown') {
       event.preventDefault()
       focusOption(matches[0]?.id)
-    } else if (event.key === 'Enter') {
-      event.preventDefault()
-      // Only with something typed: Enter in an empty field would choose a notebook unasked.
-      if (needle && matches[0] && !event.repeat) choose(matches[0].id)
     } else if (event.key === 'Escape') {
       // Before a search field's own Escape, which would only clear it.
       event.preventDefault()
@@ -317,27 +314,32 @@ export function NotebookPicker({ id, sheet, heading, notebooks, atLimitFor, defa
         )}
       </div>
       <div className="shrink-0 px-3 py-2">
-        <input
-          ref={fieldRef}
-          type="search"
-          value={query}
-          onChange={(event) => {
-            draggedRef.current = false
-            setQuery(event.target.value)
-          }}
-          onKeyDown={onFieldKeyDown}
-          aria-label={t('findNotebook')}
-          placeholder={t('findNotebook')}
-          // Notebook names are encrypted: nothing typed here goes to a spelling service.
-          spellCheck={false}
-          // Not in React's attribute types yet.
-          {...{ writingsuggestions: 'false' }}
-          autoComplete="off"
-          autoCorrect="off"
-          autoCapitalize="off"
-          data-gramm="false"
-          className="w-full rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-1.5 text-sm max-md:min-h-[44px] max-md:text-base [@media(pointer:coarse)]:text-base text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] focus:border-transparent focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))]"
-        />
+        <EnterForm onEnter={() => {
+          // Only with something typed: Enter in an empty field would choose a notebook unasked.
+          if (needle && matches[0]) choose(matches[0].id)
+        }}>
+          <input
+            ref={fieldRef}
+            type="search"
+            value={query}
+            onChange={(event) => {
+              draggedRef.current = false
+              setQuery(event.target.value)
+            }}
+            onKeyDown={onFieldKeyDown}
+            aria-label={t('findNotebook')}
+            placeholder={t('findNotebook')}
+            // Notebook names are encrypted: nothing typed here goes to a spelling service.
+            spellCheck={false}
+            // Not in React's attribute types yet.
+            {...{ writingsuggestions: 'false' }}
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="off"
+            data-gramm="false"
+            className="w-full rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-1.5 text-sm max-md:min-h-[44px] max-md:text-base [@media(pointer:coarse)]:text-base text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] focus:border-transparent focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))]"
+          />
+        </EnterForm>
       </div>
       <div role="status" className="shrink-0 px-3 text-xs text-[rgb(var(--muted))]">
         {unavailable && <p className="pb-2">{unavailable}</p>}

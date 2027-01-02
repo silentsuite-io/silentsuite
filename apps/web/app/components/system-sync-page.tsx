@@ -7,7 +7,7 @@ import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
 import { Opening } from './android-add-intent'
 import { useContext, useEffect, useRef, useState } from 'react'
-import { AlertCircle, CalendarDays, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, ListChecks, Plus, RefreshCw, Users } from 'lucide-react'
+import { AlertCircle, BookPlus, CalendarDays, CalendarPlus, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, ListChecks, ListPlus, RefreshCw, Users } from 'lucide-react'
 import { PRESET_COLORS } from '@/app/components/CollectionColorPicker'
 import { NewCollectionForm } from '@/app/components/NewCollectionForm'
 import { collectionHref } from '@/app/lib/collection-link'
@@ -148,6 +148,7 @@ export function SystemSyncPage({ data, busy, error, settingsHref, onSync, onOpen
   const locale = useLocale()
   const texts = useTranslations()
   const Icon = icons[data.type]
+  const AddIcon = { calendar: CalendarPlus, tasks: ListPlus, contacts: BookPlus }[data.type]
   const offer = useNewCollectionOffer(data.type)
   const createCollection = useEtebaseStore(state => state.createCollection)
   const [adding, setAdding] = useState(false)
@@ -231,7 +232,7 @@ export function SystemSyncPage({ data, busy, error, settingsHref, onSync, onOpen
       <div className="px-1">
         <div className="mb-2 flex items-center justify-between gap-2">
           <h3 className="font-semibold">{t(`collections.${data.type}`)}{data.total !== null && <span className={muted}> · {data.total}</span>}</h3>
-          <button ref={add} type="button" className={secondary} aria-expanded={adding} onClick={() => { if (!offer()) setAdding(true) }}><Plus aria-hidden size={16} className="shrink-0" />{t(`add.${data.type}`)}</button>
+          <button ref={add} type="button" className={secondary} aria-expanded={adding} onClick={() => { if (!offer()) setAdding(true) }}><AddIcon aria-hidden size={16} className="shrink-0" />{t(`add.${data.type}`)}</button>
         </div>
         {adding && <NewCollectionForm placeholder={texts(nameLabels[data.type])} initialColor={PRESET_COLORS[(data.total ?? 0) % PRESET_COLORS.length]!}
           onCreate={(name, color) => createCollection(data.type, name, color)}

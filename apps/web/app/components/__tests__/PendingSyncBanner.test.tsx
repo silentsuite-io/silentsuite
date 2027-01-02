@@ -1,8 +1,9 @@
-import { act, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import messages from '@/messages/en.json'
 import { PendingSyncBanner } from '../PendingSyncBanner'
+import { clearFailed } from '@/app/lib/offline-queue'
 import { useCalendarStore } from '@/app/stores/use-calendar-store'
 import { setSessionScope } from '@/app/lib/session-scope'
 
@@ -79,6 +80,21 @@ describe('PendingSyncBanner', () => {
         'dark:text-orange-200',
       )
     })
+  })
+
+  it('asks once before it discards all failed changes', async () => {
+    vi.mocked(clearFailed).mockClear()
+    renderWithIntl(<PendingSyncBanner />)
+    const discard = screen.getByRole('button', { name: 'Discard' })
+    fireEvent.click(discard)
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Discard changes?' })).getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(clearFailed).not.toHaveBeenCalled()
+
+    fireEvent.click(discard)
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Discard' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await waitFor(() => expect(clearFailed).toHaveBeenCalledOnce())
   })
 
   it('says the queue is full above the held changes, not below the part of the list in view', async () => {

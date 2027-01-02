@@ -98,6 +98,18 @@ describe('subtasks', () => {
     expect(mock.tasks.createTask).toHaveBeenLastCalledWith({ title: 'Visa', listId: 'work', parentUid: 'Trip' })
   })
 
+  it("adds one with the phone keyboard's check mark while the last word is still being composed", async () => {
+    page(family(), { subtasks: true })
+    fireEvent.click(screen.getByText('Trip'))
+    const input = screen.getByPlaceholderText<HTMLInputElement>('Add subtask')
+    fireEvent.change(input, { target: { value: 'Visa' } })
+    // Both keys look alike to the page. Only after the check mark does the browser submit.
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true })
+    expect(mock.tasks.createTask).not.toHaveBeenCalled()
+    fireEvent.submit(input.form!)
+    await waitFor(() => expect(mock.tasks.createTask).toHaveBeenCalledWith({ title: 'Visa', listId: 'work', parentUid: 'Trip' }))
+  })
+
   it('sets and removes the parent in the editor, never below itself', async () => {
     page([...family(), task('Work trip')], { subtasks: true })
     const dialog = editor('Trip')
