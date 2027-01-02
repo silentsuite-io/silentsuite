@@ -1506,9 +1506,9 @@
       "SETUP_NEEDED": "Setup needed"
     },
     "add": {
-      "calendar": "Add calendar",
-      "tasks": "Add task list",
-      "contacts": "Add address book"
+      "calendar": "New calendar",
+      "tasks": "New task list",
+      "contacts": "New address book"
     }
   },
   "CollectionDetails": {

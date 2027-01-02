@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { act, render, fireEvent, screen } from '@testing-library/react'
+import { act, render, fireEvent, screen, waitFor } from '@testing-library/react'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { NextIntlClientProvider } from 'next-intl'
 import { getMessagesForLocale } from '@/i18n/messages'
@@ -8,7 +8,8 @@ import { useAuthStore } from '@/app/stores/use-auth-store'
 import { getAccountEpoch, bumpAccountEpoch } from '@/app/lib/account-epoch'
 import { recordSyncOutcome } from '@/app/lib/sync-activity'
 import { PullToRefresh } from '../PullToRefresh'
-import { SyncIndicator } from '../SyncIndicator'
+import { SyncIndicator as Indicator } from '../SyncIndicator'
+import { HoverText } from '../hover-text'
 import type { SyncStatus } from '@silentsuite/core'
 
 const native = vi.hoisted(() => ({ android: false }))
@@ -39,6 +40,19 @@ vi.mock('@/app/stores/use-preferences-sync-store', () => ({
 vi.mock('@/app/lib/format-time-ago', () => ({
   formatTimeAgo: () => 'just now',
 }))
+
+// The page's one hover text shows what the indicator says.
+const SyncIndicator = () => <><HoverText /><Indicator /></>
+const hoverText = () => screen.queryByTestId('hover-text')?.textContent ?? null
+function point(type: 'pointerover' | 'pointerdown', target: Element, pointerType = 'mouse') {
+  const event = new MouseEvent(type, { bubbles: true })
+  Object.defineProperty(event, 'pointerType', { value: pointerType })
+  act(() => { target.dispatchEvent(event) })
+}
+async function hover(target: Element) {
+  point('pointerover', target)
+  await waitFor(() => expect(hoverText()).not.toBeNull(), { timeout: 2000 })
+}
 
 describe('SyncIndicator', () => {
   beforeEach(() => {
@@ -123,13 +137,13 @@ describe('SyncIndicator', () => {
     expect(screen.getByRole('status').className).toContain('bg-red-500')
   })
 
-  it('shows the age of an admitted offline copy while disconnected', () => {
+  it('shows the age of an admitted offline copy while disconnected', async () => {
     mockSyncState.syncStatus = 'offline'
     mockSyncState.lastSyncedAt = new Date()
     useEtebaseStore.setState({ offlineReplayBlocked: true })
     try {
       renderWithIntl(<SyncIndicator />)
-      fireEvent.mouseEnter(screen.getByRole('status').closest('div.relative.flex')!)
+      await hover(screen.getByRole('status'))
       expect(screen.getByText('Offline. Changes saved locally. · Synced just now')).toBeInTheDocument()
     } finally { act(() => useEtebaseStore.setState({ offlineReplayBlocked: undefined })) }
   })
@@ -322,7 +336,7 @@ describe('SyncIndicator', () => {
     expect(document.body.textContent).not.toMatch(/item|account-a|24h/i)
   })
 
-  it('translates the sync store error codes in the tooltip and passes other text through', () => {
+  it('translates the sync store error codes in the tooltip and passes other text through', async () => {
     mockSyncState.syncStatus = 'error'
     mockSyncState.error = 'Sync failed'
     const view = render(<SyncIndicator />, {
@@ -330,20 +344,57 @@ describe('SyncIndicator', () => {
         <NextIntlClientProvider locale="de" messages={getMessagesForLocale('de')}>{children}</NextIntlClientProvider>
       ),
     })
-    fireEvent.mouseEnter(screen.getByRole('status').closest('div.relative.flex')!)
+    await hover(screen.getByRole('status'))
     expect(screen.getByText('Synchronisierung fehlgeschlagen')).toBeInTheDocument()
     view.unmount()
 
     mockSyncState.error = 'Unrecognised detail'
     const english = renderWithIntl(<SyncIndicator />)
-    fireEvent.mouseEnter(screen.getByRole('status').closest('div.relative.flex')!)
+    await hover(screen.getByRole('status'))
     expect(screen.getByText('Unrecognised detail')).toBeInTheDocument()
     english.unmount()
 
     // An inherited object property name is ordinary text, not a translation key.
     mockSyncState.error = 'constructor'
     renderWithIntl(<SyncIndicator />)
-    fireEvent.mouseEnter(screen.getByRole('status').closest('div.relative.flex')!)
+    await hover(screen.getByRole('status'))
     expect(screen.getByText('constructor')).toBeInTheDocument()
+  })
+
+  it('names the button and the status in one text', async () => {
+    renderWithIntl(<SyncIndicator />)
+    await hover(screen.getByRole('button', { name: 'Sync now' }))
+    expect(hoverText()).toBe('Sync now\nSynced')
+  })
+
+  it('takes the keyboard text away when a sync turns the focused button off', async () => {
+    const view = renderWithIntl(<SyncIndicator />)
+    const button = screen.getByRole('button', { name: 'Sync now' })
+    const focus = async () => {
+      act(() => button.blur())
+      fireEvent.keyDown(document.body, { key: 'Tab' })
+      act(() => button.focus())
+      await waitFor(() => expect(hoverText()).toBe('Sync now\nSynced'))
+    }
+    await focus()
+    fireEvent.keyDown(button, { key: 'Enter' })
+    expect(hoverText()).toBeNull()
+
+    // An automatic sync. Chromium moves the focus to the page then, without a blur.
+    await focus()
+    mockSyncState.syncStatus = 'syncing'
+    view.rerender(<SyncIndicator />)
+    expect(button).toBeDisabled()
+    await waitFor(() => expect(hoverText()).toBeNull())
+  })
+
+  it('says only the status to a tap, which has no other place on a phone', async () => {
+    renderWithIntl(<SyncIndicator />)
+    const button = screen.getByRole('button', { name: 'Sync now' })
+    point('pointerdown', button, 'touch')
+    fireEvent.mouseEnter(button)
+    await waitFor(() => expect(hoverText()).toBe('Synced'))
+    point('pointerdown', document.body, 'touch')
+    expect(hoverText()).toBeNull()
   })
 })

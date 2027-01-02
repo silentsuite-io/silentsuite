@@ -1506,9 +1506,9 @@
       "SETUP_NEEDED": "Configurazione necessaria"
     },
     "add": {
-      "calendar": "Aggiungi calendario",
-      "tasks": "Aggiungi elenco attività",
-      "contacts": "Aggiungi rubrica"
+      "calendar": "Nuovo calendario",
+      "tasks": "Nuovo elenco attività",
+      "contacts": "Nuova rubrica"
     }
   },
   "CollectionDetails": {

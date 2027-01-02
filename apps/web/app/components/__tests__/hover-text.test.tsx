@@ -106,6 +106,33 @@ describe('the hover text', () => {
     expect(text()).toBe('Actions')
   })
 
+  it('stays with a focused button that scrolls, and hides while it is out of its list', () => {
+    const button = show(<div data-testid="list"><button data-testid="target" aria-label="Close"><svg /></button></div>)
+    const list = screen.getByTestId('list')
+    const at = (top: number) => new DOMRect(0, top, 100, 20)
+    vi.spyOn(list, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 100, 120))
+    const rect = vi.spyOn(button, 'getBoundingClientRect').mockReturnValue(at(150))
+    tabTo(button)
+    rect.mockReturnValue(at(90))
+    fireEvent.scroll(list)
+    expect(text()).toBe('Close')
+    expect(screen.getByTestId('hover-text')).toHaveStyle({ top: '116px' })
+    expect(screen.getByTestId('hover-text')).not.toHaveStyle({ visibility: 'hidden' })
+    // The same scroll brings something else under a resting mouse.
+    fireEvent(document.body, new MouseEvent('pointermove', { bubbles: true }))
+    over(screen.getByText('Elsewhere'))
+    expect(text()).toBe('Close')
+    rect.mockReturnValue(at(150))
+    fireEvent.scroll(list)
+    expect(screen.getByTestId('hover-text')).toHaveStyle({ visibility: 'hidden' })
+    // Under a mouse the list moves away below the pointer.
+    fireEvent.keyDown(button, { key: 'Escape' })
+    over(button)
+    wait(400)
+    fireEvent.scroll(list)
+    expect(text()).toBeNull()
+  })
+
   it('follows a changed name and goes with its button', () => {
     const page = (name?: string) => <><HoverText />{name && <button aria-label={name}><svg /></button>}</>
     const view = render(page('Hide Work'))

@@ -1506,9 +1506,9 @@
       "SETUP_NEEDED": "Einrichtung erforderlich"
     },
     "add": {
-      "calendar": "Kalender hinzufügen",
-      "tasks": "Aufgabenliste hinzufügen",
-      "contacts": "Adressbuch hinzufügen"
+      "calendar": "Neuer Kalender",
+      "tasks": "Neue Aufgabenliste",
+      "contacts": "Neues Adressbuch"
     }
   },
   "CollectionDetails": {
