@@ -102,7 +102,7 @@ esac
 const jobContracts: Record<string, Record<string, { steps: string; permissions: string }>> = {
   'deploy-server.yml': {
     'build-and-push': { steps: 'eaaaecf8738fd3b7d25bfb6f383709911df7c00da94dff1cca81014fdb254a62', permissions: '005c397eb9ccf2cc53aad524b4ebcad817405ec025bb937a039a8a5ef8c69bca' },
-    deploy: { steps: '4dd352d326484c7dbdca4304e2955d5cab33909adaa6c6f1b8e7ead9395caa1c', permissions: 'd8d6aceb1abc41990618a503082c3badcca8897feee0976f222af5b74e30bec2' },
+    deploy: { steps: '51159374e43d6e43a5039c0e0107638edbc78f13db6a63d62dde71cacd2ab988', permissions: 'd8d6aceb1abc41990618a503082c3badcca8897feee0976f222af5b74e30bec2' },
   },
   'deploy-docs-standalone.yml': {
     admission: { steps: '73ab530335bd89541c24b3c6ffb70983a5d78802ec7f697b4d7686e760524702', permissions: '44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a' },
@@ -112,7 +112,7 @@ const jobContracts: Record<string, Record<string, { steps: string; permissions: 
 }
 
 const workflowContracts: Record<string, string> = {
-  'deploy-server.yml': '7e999ce4a68f2fd3e7841624d8075780988efdcb678bca4ecd7a1554b0e40926',
+  'deploy-server.yml': '3ad9d33a9144a86cefc009b70ae5d1b627049bacde62df2cb0a97e6c5ede0b4f',
   'deploy-docs-standalone.yml': 'c3ab7e6988af8c3d645add60eff5e01ed4d6aa4f1f294fb8e24d6a0eeb0008f7',
 }
 

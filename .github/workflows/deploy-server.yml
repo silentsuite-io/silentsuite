@@ -160,6 +160,8 @@ jobs:
             # worker's intended state and pre-start checks. Every deploy and dump job takes the
             # same lock, so maintenance runs one job at a time. Without the script, nothing changes.
             MAINTENANCE=/home/deploy/.local/bin/hosted-caldav-maintenance
+            # The same for the automatic-backup worker, which is only installed beside the other one.
+            BACKUP_WORKER=/home/deploy/.local/bin/hosted-backup-worker
             WORKER_HOST=0
             if [ -e "$MAINTENANCE" ] || [ -L "$MAINTENANCE" ]; then
               if [ ! -f "$MAINTENANCE" ] || [ ! -x "$MAINTENANCE" ]; then
@@ -186,6 +188,7 @@ jobs:
             cleanup() { rm -f "$DEPLOY_OVERRIDE" "$ROLLBACK_OVERRIDE"; }
             trap cleanup EXIT
             if [ "$WORKER_HOST" = 1 ]; then
+              [ ! -e "$BACKUP_WORKER" ] || "$BACKUP_WORKER" stop
               # Same-database update: remove the worker without a rollback before any migration.
               "$MAINTENANCE" stop --deploy
             fi
@@ -240,6 +243,8 @@ jobs:
               # at the same generation and requires a fresh heartbeat within 90 seconds.
               # The API stays deployed. On failure the worker stays stopped and the job fails.
               "$MAINTENANCE" start --digest "$IMAGE_DIGEST"
+              # Starts on the API's new image, and only while backups are switched on.
+              [ ! -e "$BACKUP_WORKER" ] || "$BACKUP_WORKER" start
             fi
             echo "SilentSuite server deployed successfully"
             BASH
