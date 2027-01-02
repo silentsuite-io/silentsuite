@@ -315,7 +315,10 @@ final class KeyboardTests: AppTestCase {
         let app = launchDemo()
         for name in ["New calendar", "Open Work actions", "Toggle theme", "User menu"] {
             app.buttons[name].hover()
-            XCTAssertTrue(app.helpTags[name].waitForExistence(timeout: 5), app.debugDescription)
+            let hint = app.helpTags[name]
+            XCTAssertTrue(hint.waitForExistence(timeout: 5), app.debugDescription)
+            // It stands 6 points below, and has 16 around it for its shadow.
+            XCTAssertEqual(hint.frame.minY, app.buttons[name].frame.maxY - 10, accuracy: 2)
         }
         app.buttons["Sync now"].hover()
         let sync = app.helpTags.matching(NSPredicate(format: "label BEGINSWITH %@", "Sync now\n")).firstMatch

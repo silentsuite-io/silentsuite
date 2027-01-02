@@ -86,10 +86,15 @@ final class HintWindow {
         hide()
         guard let view = anchor.view, let window = view.window, let screen = window.screen, let words = text() else { return }
         self.anchor = anchor
-        let hosting = NSHostingController(rootView: HintText(text: text))
-        let size = hosting.sizeThatFits(in: CGSize(width: 288 + 2 * Self.margin, height: 400))
+        var hosting = NSHostingView(rootView: HintText(text: text))
+        if hosting.fittingSize.width > 288 + 2 * Self.margin {
+            hosting = NSHostingView(rootView: HintText(text: text, width: 288 - 2 * 8))
+        }
+        let size = hosting.fittingSize
+        // From here on the panel keeps its size, also when a time in the text changes.
+        hosting.sizingOptions = []
         let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        panel.contentViewController = hosting
+        panel.contentView = hosting
         panel.isReleasedWhenClosed = false
         panel.backgroundColor = .clear
         panel.isOpaque = false
@@ -141,15 +146,19 @@ final class HintWindow {
 
 private struct HintText: View {
     let text: @MainActor () -> String?
+    /// For a text that is too long for one line.
+    var width: CGFloat?
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { _ in
             Text(text() ?? "").paragraph(.px11, .medium, height: 16)
+                .frame(width: width, alignment: .leading)
                 .foregroundStyle(Look.background)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
                 .panel(Look.foreground, line: .clear, radius: Look.Radius.md, shadows: Look.Shadows.lg)
         }
+        .fixedSize()
         .padding(HintWindow.margin)
     }
 }

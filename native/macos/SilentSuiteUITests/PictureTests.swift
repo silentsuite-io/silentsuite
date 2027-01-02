@@ -761,6 +761,8 @@ final class PictureTests: AppTestCase {
         takeCalendarNames(width: 1280)
 
         app.buttons["Collapse sidebar"].click()
+        // The first move after the sidebar has become narrow does not count as one.
+        app.buttons["Notes"].hover()
         app.buttons["Contacts"].hover()
         take("shell-collapsed-hover", keepsPointer: true)
         for (name, page) in pages {
