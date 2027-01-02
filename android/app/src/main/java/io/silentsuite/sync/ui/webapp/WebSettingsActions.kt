@@ -189,6 +189,7 @@ internal class WebSettingsActions(
     private var linkedCalendarBusy = false
     private val requestedPermissions = mutableSetOf<String>()
 
+    private val firstEvent = FirstCalendarEvent()
     private var systemPage: WebSystemSync? = null
 
     fun systemOnly(row: ExactAccountIdentity, type: String): Boolean {
@@ -218,6 +219,7 @@ internal class WebSettingsActions(
     }
 
     fun leaveAndroidSettings() {
+        firstEvent.clear()
         reports.clear()
         activity.taskReminderHidden = false
     }
@@ -429,6 +431,21 @@ internal class WebSettingsActions(
                         summary.put(type.name.lowercase(), entry)
                     }
                     complete(summary, null)
+                }
+                Operation.readFirstCalendarEvent -> {
+                    fun permitted(): Boolean {
+                        val policy = sync()
+                        val calendar = policy.types.getValue(SystemSyncPolicy.Type.CALENDAR)
+                        return allowed() && repairsEnabled(row) && policy.readable &&
+                            calendar.mode.allowsAndroid && calendar.permissionGranted
+                    }
+                    if (!permitted()) return unavailable()
+                    activity.lifecycleScope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            runCatching { firstEvent.read(activity, row, request.string("uid"), request.string("token")) }.getOrNull()
+                        }
+                        if (result != null && permitted()) complete(result, null) else unavailable()
+                    }
                 }
                 WebSettingsProtocol.Operation.readSystemSync -> {
                     val page = systemPage ?: WebSystemSync(activity, row).also { systemPage = it }

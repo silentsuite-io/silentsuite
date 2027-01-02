@@ -376,6 +376,25 @@
     "offline": "You're offline. Reconnect to load this list.",
     "retry": "Try again"
   },
+  "FirstCalendar": {
+    "title": "Bring your calendar",
+    "phone": "On your Android phone",
+    "computer": "On this computer",
+    "other": "Other app",
+    "ics": "File (.ics)",
+    "create": "Start a new calendar",
+    "ready": "Your calendar is ready",
+    "add": "Add an event",
+    "google": "SilentSuite can’t stay connected to Google. This copies your events once.",
+    "scan": "Scan to install SilentSuite. Sign in with the same account and add an event to your SilentSuite calendar.",
+    "open": "Open your calendar app",
+    "pick": "Create an event and pick {name}.",
+    "noPlus": "No + button? Try a calendar app like Fossify Calendar.",
+    "hint": "Still waiting? Check that you picked {name} under SilentSuite.",
+    "try": "Try your calendar",
+    "inApp": "Use SilentSuite for events",
+    "waiting": "Waiting for your first event…"
+  },
   "ImportGuide": {
     "clearOrDelete": "Clear or delete lists",
     "clearOrDeleteHint": "Clear the contents of a calendar/list/address book, or delete extra collections and everything inside them.",
@@ -401,7 +420,7 @@
     "apps": "Your apps",
     "copy": "This is a one-time copy. Your originals stay where they are.",
     "calendarHelp": {
-      "google": "In Google Calendar, open Settings → Import & export → Export. Unzip the download and select the .ics files below.",
+      "google": "On a computer, open Google Calendar and go to Settings → Import & export → Export. Unzip the download and select the .ics files below.",
       "apple": "On your Mac, select a calendar in Calendar, choose File → Export → Export and select the .ics file below.",
       "outlook": "Save your Outlook calendar as an .ics file and choose it below.",
       "file": "Select the .ics files from your old calendar app."
@@ -1431,6 +1450,7 @@
       "contacts": "Address books"
     },
     "syncNow": "Sync now",
+    "fixPermissions": "Fix permissions",
     "permissions": "Check permissions",
     "lastIssue": "Last sync issue · {reason} · {time}",
     "previousIssue": "Resolved sync issue · {reason} · {time}",

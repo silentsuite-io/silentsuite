@@ -376,6 +376,25 @@
     "offline": "Du bist offline. Stelle die Verbindung wieder her, um diese Liste zu laden.",
     "retry": "Erneut versuchen"
   },
+  "FirstCalendar": {
+    "title": "Deinen Kalender mitnehmen",
+    "phone": "Auf deinem Android-Smartphone",
+    "computer": "Auf diesem Computer",
+    "other": "Andere App",
+    "ics": "Datei (.ics)",
+    "create": "Neuen Kalender anlegen",
+    "ready": "Dein Kalender ist bereit",
+    "add": "Termin hinzufügen",
+    "google": "SilentSuite kann nicht dauerhaft mit Google verbunden bleiben. Deine Termine werden einmal kopiert.",
+    "scan": "Scanne den Code und installiere SilentSuite. Melde dich mit demselben Konto an und erstelle einen Termin in deinem SilentSuite-Kalender.",
+    "open": "Kalender-App öffnen",
+    "pick": "Erstelle einen Termin und wähle {name}.",
+    "noPlus": "Kein Plus? Probier eine Kalender-App wie Fossify Calendar.",
+    "hint": "Noch kein Termin? Prüfe, ob du unter SilentSuite {name} gewählt hast.",
+    "try": "Kalender ausprobieren",
+    "inApp": "Termine in SilentSuite erstellen",
+    "waiting": "Warten auf deinen ersten Termin…"
+  },
   "ImportGuide": {
     "clearOrDelete": "Listen leeren oder löschen",
     "clearOrDeleteHint": "Leere einen Kalender, eine Liste oder ein Adressbuch, oder lösche zusätzliche Sammlungen mit allem, was darin ist.",
@@ -401,7 +420,7 @@
     "apps": "Deine Apps",
     "copy": "Dies ist eine einmalige Kopie. Die Originale bleiben erhalten.",
     "calendarHelp": {
-      "google": "Öffne in Google Kalender Einstellungen → Importieren & Exportieren → Exportieren. Entpacke die ZIP-Datei und wähle unten die .ics-Dateien aus.",
+      "google": "Öffne Google Kalender am Computer und gehe zu Einstellungen → Importieren & Exportieren → Exportieren. Entpacke die ZIP-Datei und wähle unten die .ics-Dateien aus.",
       "apple": "Wähle auf dem Mac in Kalender einen Kalender aus. Gehe zu Ablage → Exportieren → Exportieren und wähle unten die .ics-Datei aus.",
       "outlook": "Speichere deinen Outlook-Kalender als .ics-Datei und wähle sie unten aus.",
       "file": "Wähle die .ics-Dateien aus deiner bisherigen Kalender-App aus."
@@ -1431,6 +1450,7 @@
       "contacts": "Adressbücher"
     },
     "syncNow": "Jetzt synchronisieren",
+    "fixPermissions": "Berechtigungen korrigieren",
     "permissions": "Berechtigungen prüfen",
     "lastIssue": "Letztes Synchronisierungsproblem · {reason} · {time}",
     "previousIssue": "Behobenes Synchronisierungsproblem · {reason} · {time}",

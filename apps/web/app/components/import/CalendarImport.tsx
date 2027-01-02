@@ -52,6 +52,7 @@ type Forms = ReturnType<typeof useTranslations<'ImportForms'>>
 
 interface CalendarImportProps {
   onImportComplete: (count: number) => void
+  onDestination?: (id: string) => void
   heading?: string
   guided?: boolean
   source?: 'file' | 'account'
@@ -161,7 +162,7 @@ function stillOwned(id: string) {
 }
 
 // Free may also show writable shared calendars. Only use the owner's confirmed editable one.
-function guideDestination() {
+export function guideDestination() {
   const account = useAuthStore.getState()
   if (!account.user || !account.canWrite()) return null
   if (isSelfHosted || account.user?.id === 'self-hosted') return undefined
@@ -191,7 +192,7 @@ function GuidedImport(props: CalendarImportProps) {
     destinationName={calendars.find(calendar => calendar.id === destination)?.name} />
 }
 
-function ImportForm({ source, onImportComplete, heading, guided, owner, fixedId, destinationName, t }: CalendarImportProps & {
+function ImportForm({ source, onImportComplete, onDestination, heading, guided, owner, fixedId, destinationName, t }: CalendarImportProps & {
   owner?: string
   t?: ReturnType<typeof useTranslations<'GuideChoice'>>
   fixedId?: string
@@ -356,8 +357,11 @@ function ImportForm({ source, onImportComplete, heading, guided, owner, fixedId,
     const current = () => isCurrentAccountEpoch(epoch) && (!guided || (mounted.current
       && useAuthStore.getState().user?.id === owner && guideDestination() === fixedId))
     const guard = (id: string) => guided ? () => current() && stillOwned(id) : undefined
+    let destination: string | undefined
     const complete = (count: number) => {
-      if (current()) onImportComplete(count)
+      if (!current()) return
+      if (destination) onDestination?.(destination)
+      onImportComplete(count)
     }
     if (totalEvents === 0 || !current()) return
     setIsImporting(true)
@@ -423,6 +427,7 @@ function ImportForm({ source, onImportComplete, heading, guided, owner, fixedId,
             return
           }
           done.add(event)
+          destination ??= original!.calendarId
           updated++
         }
       }
@@ -468,6 +473,7 @@ function ImportForm({ source, onImportComplete, heading, guided, owner, fixedId,
             continue
           }
           if (!current()) return
+          destination ??= calendarId
           createdForSelection.current.add(calendarId)
           const events = group.events
           try {
@@ -509,6 +515,7 @@ function ImportForm({ source, onImportComplete, heading, guided, owner, fixedId,
         const count = updated + await importEvents(allEvents.map((event) => vEventToImportEvent(event, selectedCalendarId)), report.facts, guard(selectedCalendarId))
         report.finish('saved')
         setImportedCount(count)
+        destination = selectedCalendarId
         complete(count)
       } catch (err) {
         if (!isImportIncomplete(err)) throw err
@@ -527,7 +534,7 @@ function ImportForm({ source, onImportComplete, heading, guided, owner, fixedId,
     } finally {
       setIsImporting(false)
     }
-  }, [ask, t, calendars, epoch, guided, owner, fixedId, createCollection, groups, importEvents, importMode, onImportComplete, selectedCalendarId, totalEvents, failSave, text, f, errors])
+  }, [ask, t, calendars, epoch, guided, owner, fixedId, createCollection, groups, importEvents, importMode, onDestination, onImportComplete, selectedCalendarId, totalEvents, failSave, text, f, errors])
 
   const handleCreateCalendar = useCallback(async (name: string, color: string) => {
     if (guided && (!isCurrentAccountEpoch(epoch) || useAuthStore.getState().user?.id !== owner || guideDestination() !== undefined)) return

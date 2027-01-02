@@ -47,7 +47,7 @@ internal object WebSettingsProtocol {
         BLOCKED("blocked"), WEB_NOTES("webNotes"), CONTACTS_SYNC_PAUSED("contactsSyncPaused"), CONTACTS_SYNC_ENABLING("contactsSyncEnabling")
     }
 
-    private enum class Shape { PROFILE, SAVE_DRAFT, READ_DRAFT, PREVIEW, REPORT, DEBUG, EMPTY, PRESENTATION, ENABLED, NETWORK, MODE, TYPE, INTERVAL, THEME, LANGUAGE, PROXY, START, ENTRY, COMMIT, STATUS, SYSTEM_PAGE, PAGE, LICENSE, IMPORT, EXPORT, DEVICE_REVIEW, GUIDE_STATUS, GUIDE_PAGE, GUIDE_START, GUIDE_DECIDE, SETUP, LINKED_PAGE, LINKED_CHOICE, ENTRY_ITEM, COUNT, HAPTIC }
+    private enum class Shape { WATCH, PROFILE, SAVE_DRAFT, READ_DRAFT, PREVIEW, REPORT, DEBUG, EMPTY, PRESENTATION, ENABLED, NETWORK, MODE, TYPE, INTERVAL, THEME, LANGUAGE, PROXY, START, ENTRY, COMMIT, STATUS, SYSTEM_PAGE, PAGE, LICENSE, IMPORT, EXPORT, DEVICE_REVIEW, GUIDE_STATUS, GUIDE_PAGE, GUIDE_START, GUIDE_DECIDE, SETUP, LINKED_PAGE, LINKED_CHOICE, ENTRY_ITEM, COUNT, HAPTIC }
 
     @Suppress("EnumEntryName") // Exact operation names are part of the wire contract.
     enum class Operation(private val shape: Shape = Shape.EMPTY) {
@@ -59,7 +59,7 @@ internal object WebSettingsProtocol {
         readTransfers(Shape.PAGE), importCollection(Shape.IMPORT), exportData(Shape.EXPORT),
         readPresentation(Shape.PRESENTATION), takeDestination, readNavigation, readDeviceSettings, readHapticFeedback, performHaptic(Shape.HAPTIC), readAccountSettings, readBirthdaysState,
         openSignInAgain,
-        readSystemSync(Shape.SYSTEM_PAGE), syncSystemType(Shape.TYPE), openSystemApp(Shape.TYPE),
+        readFirstCalendarEvent(Shape.WATCH), readSystemSync(Shape.SYSTEM_PAGE), syncSystemType(Shape.TYPE), openSystemApp(Shape.TYPE),
         refreshAfterInvitation, syncAll, openAccountPicker, addAccount, openSubscription,
         reviewWebAppData(Shape.PAGE), confirmWebDataDeletion(Shape.PROFILE), syncNativeNotesForHandoff,
         setNotesEnabled(Shape.ENABLED), setNotesAutomaticNetwork(Shape.NETWORK), setNotesSyncNowNetwork(Shape.NETWORK),
@@ -172,6 +172,8 @@ internal object WebSettingsProtocol {
                     ((args["wall"] as? String)?.length ?: -1) in 0..23 &&
                     ((args["title"] as? String)?.toByteArray()?.size ?: -1) in 0..512
                 Shape.COMMIT -> args.keys == setOf("lease") && id(args["lease"]) != null
+                Shape.WATCH -> args.keys == setOf("uid", "token") && id(args["token"]) != null &&
+                    transferUid.matches(args["uid"] as? String ?: return false)
                 Shape.PROFILE -> args.keys == setOf("offer") && id(args["offer"]) != null
                 Shape.LICENSE -> args.keys == setOf("index", "offset") &&
                     (args["index"] as? Long)?.let { it in 0L..Int.MAX_VALUE.toLong() } == true &&
@@ -260,7 +262,7 @@ internal object WebSettingsProtocol {
             Operation.setAppLanguage, Operation.readCredits, Operation.readLicense,
             Operation.saveReportDraft, Operation.readReportDraft,
             Operation.readReportPreview, Operation.useReport, Operation.useDebugInfo,
-            Operation.readTransfers, Operation.importCollection, Operation.exportData -> settings && path == "/settings/android/"
+            Operation.readFirstCalendarEvent, Operation.readTransfers, Operation.importCollection, Operation.exportData -> settings && path == "/settings/android/"
             Operation.openSignInAgain -> settings && path == "/settings/account/"
             // Also after a collection was created, changed or deleted in the page: beside its own list, or on its details.
             Operation.refreshAfterInvitation -> path in setOf("/settings/sharing/", "/settings/collection/",

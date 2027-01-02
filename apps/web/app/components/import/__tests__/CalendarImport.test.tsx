@@ -26,6 +26,7 @@ vi.mock('@/app/lib/sync-activity', async (importOriginal) => ({ ...(await import
 const reportRows = () => importReports.mock.calls.map(([, service, outcome, retried, , error]) =>
   [service, outcome, retried, (error as { name?: string } | undefined)?.name])
 
+const onDestination = vi.fn()
 const onImportComplete = vi.fn()
 const caveat = /may already be saved/i
 
@@ -111,7 +112,7 @@ function installCalendarAccount(options: {
 }
 
 async function dropFiles(files: File[], guided = false) {
-  const view = renderWithIntl(<CalendarImport guided={guided} onImportComplete={onImportComplete} />)
+  const view = renderWithIntl(<CalendarImport guided={guided} onDestination={onDestination} onImportComplete={onImportComplete} />)
   fireEvent.change(view.container.querySelector('input[type="file"]')!, { target: { files } })
   return view
 }
@@ -127,6 +128,7 @@ describe('C3a CalendarImport reports only acknowledged events and retries only t
     useCalendarStore.setState({ events: [] })
     useCalendarListStore.setState({ calendars: [{ id: 'cal-work', name: 'Work', color: '#123456', visible: true }], defaultCalendarId: 'cal-work' })
     toastMock.showErrorToast.mockReset()
+    onDestination.mockReset()
     onImportComplete.mockReset()
     importReports.mockClear()
     useBirthdayMarkerStore.setState({ snapshot: null })
@@ -212,6 +214,7 @@ describe('C3a CalendarImport reports only acknowledged events and retries only t
     expect(screen.queryByText('Create new')).toBeNull()
     fireEvent.click(importButton())
     await waitFor(() => expect(onImportComplete).toHaveBeenCalledWith(2))
+    expect(onDestination).toHaveBeenCalledWith('home')
     expect(account.created).toEqual([])
     expect(account.batchCalls).toEqual([{ collectionUid: 'home', summaries: ['First', 'Second'], outcome: 'ok' }])
   })
