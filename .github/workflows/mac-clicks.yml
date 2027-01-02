@@ -32,21 +32,33 @@ jobs:
           python3 - <<'PY'
           path = 'native/macos/SilentSuiteUITests/ServerTests.swift'
           text = open(path).read()
-          old = """            app.buttons["Save"].click()
+          def change(old, new):
+              global text
+              assert text.count(old) == 1, (old, text.count(old))
+              text = text.replace(old, new)
+          change("""            app.buttons["Save"].click()
                       XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 60), app.debugDescription)
-          """
-          new = """            let save = app.buttons["Save"]
-                      let before = save.isEnabled
-                      save.click()
-                      let after = save.exists ? String(save.isEnabled) : "gone"
+          """, """            let before = state()
+                      app.buttons["Save"].click()
+                      let after = state()
                       let closed = titleField(app).waitForNonExistence(timeout: 30)
-                      let late = save.exists ? String(save.isEnabled) : "gone"
-                      if !closed { save.click() }
+                      let late = closed ? "" : state()
+                      if !closed { app.buttons["Save"].click() }
                       let second = titleField(app).waitForNonExistence(timeout: 30)
-                      XCTAssertTrue(closed, "SAVE before=\\(before) after=\\(after) late=\\(late) second=\\(second)")
-          """
-          assert text.count(old) == 1, text.count(old)
-          open(path, 'w').write(text.replace(old, new))
+                      XCTAssertTrue(closed, "SAVE second=\\(second) BEFORE \\(before) AFTER \\(after) LATE \\(late)")
+          """)
+          change("""            XCTAssertTrue(list(destination).isSelected)
+                      let before""", """            let chosen = list(destination)
+                      let isChosen = chosen.exists && chosen.isSelected
+                      if !isChosen { XCTFail("CHOICE \\(state())") }
+                      let before""")
+          change("""        func move(_ title: String, from source""", """        func state() -> String {
+                      app.debugDescription.split(separator: "\\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { line in
+                          ["'Save'", "task-list-", "task-move", "cancel-task-move", "Sync status"].contains { line.contains($0) }
+                      }.joined(separator: " | ")
+                  }
+                  func move(_ title: String, from source""")
+          open(path, 'w').write(text)
           PY
           git diff
       - run: native/macos/build-core.sh
@@ -85,14 +97,6 @@ jobs:
           - part: clicks-base-3
             os: macos-15
             kind: base
-          - part: tab-15
-            os: macos-15
-            kind: new
-            tab: true
-          - part: tab-27
-            os: xcode-27
-            kind: new
-            tab: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
