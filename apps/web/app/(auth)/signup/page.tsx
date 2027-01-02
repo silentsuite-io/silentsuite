@@ -1,5 +1,6 @@
 'use client'
 
+import { signupLabelFrom } from '@/app/lib/signup-label'
 import { useState, useCallback, useEffect, useRef, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useFormatter, useLocale, useTranslations } from 'next-intl'
@@ -1912,6 +1913,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
     return params.has('email_verification_token') || params.has('token')
   })
   // Kept in memory only, and sent only with the hosted signup's first confirmation-email request.
+  const [signupSource] = useState(() => typeof window === 'undefined' ? 'unknown' : signupLabelFrom(window.location.search))
   const [affiliateCode] = useState(() => typeof window === 'undefined' ? undefined : affiliateCodeFrom(window.location.search))
   const referral = useSignupReferral(step === 'account' && !initialPaymentRecovery && !navigation.recovery
     && !paymentNeedsVerification && !signupNeedsVerification && !paymentRecoveryRequested
@@ -2243,7 +2245,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
     setSendingEmail(true)
     try {
       saveEmailProofContext(context)
-      await trackIssuedLink(context, requestSignupEmailOwnership({ fetcher: fetch, billingApiUrl: BILLING_API_URL, email: identifier, requestId, referralCode, affiliateCode }))
+      await trackIssuedLink(context, requestSignupEmailOwnership({ fetcher: fetch, billingApiUrl: BILLING_API_URL, email: identifier, requestId, referralCode, affiliateCode, signupSource }))
       if (!mountedRef.current || sentRequestRef.current !== requestId) return
       unconfirmedInvite.current = null
       setReferralCode('')
@@ -2257,7 +2259,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
     } finally {
       if (mountedRef.current && sentRequestRef.current === requestId) setSendingEmail(false)
     }
-  }, [affiliateCode, setReferralCode, createEtebaseAccount, prepareSignupDraft, referral.code, referral.enabled, rememberDevice, returnTo, serverUrl, startResendCooldown, trackIssuedLink])
+  }, [affiliateCode, signupSource, setReferralCode, createEtebaseAccount, prepareSignupDraft, referral.code, referral.enabled, rememberDevice, returnTo, serverUrl, startResendCooldown, trackIssuedLink])
 
   const handleSelfHostChoice = useCallback(async () => {
     try {
