@@ -54,8 +54,11 @@ describe('MobileSettingsPage Android download choices', () => {
       'href',
       'https://github.com/silentsuite-io/silentsuite/releases/latest',
     )
-    // The desktop app opens only listed addresses.
-    expect(browserPaths.downloadUrls).toContain(directApk.getAttribute('href'))
+    // The desktop app opens only listed addresses and the documentation.
+    for (const link of screen.getAllByRole('link')) {
+      const href = link.getAttribute('href')!
+      if (href.startsWith('https:') && !href.startsWith(browserPaths.docsOrigin)) expect(browserPaths.downloadUrls).toContain(href)
+    }
     expect(directApk).not.toHaveClass('min-h-28')
     expect(directApk.closest('[data-android-managed-channels]')).toBeNull()
 
