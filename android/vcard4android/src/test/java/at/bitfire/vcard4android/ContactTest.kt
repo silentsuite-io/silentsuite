@@ -517,6 +517,76 @@ class ContactTest {
     }
 
 
+    // ── details the phone has no field for, or only in part ──
+
+    /** What the phone uploads after an edit of a card with these lines: a parse, a rewrite and another one. */
+    private fun uploaded(version: String, vararg lines: String): String {
+        val card = (listOf("BEGIN:VCARD", "VERSION:$version", "UID:kept-details", "FN:Kept Details") +
+                lines + "END:VCARD").joinToString("\r\n")
+        val first = Contact.fromReader(StringReader(card), null).first()
+        first.jobTitle = "Edited"
+        val second = regenerate(first, VCardVersion.V4_0)
+        return toString(second, GroupMethod.GROUP_VCARDS, VCardVersion.V4_0)
+    }
+
+    /** The values of [property] with the X-ABLabel of their group. */
+    private fun labelled(card: String, property: String): List<Pair<String, String?>> =
+        Regex("(?m)^(?:(\\w+)\\.)?$property(?:;[^:]*)?:(.*?)\\r?$").findAll(card).map { match ->
+            val group = match.groupValues[1]
+            val labels = Regex("(?m)^${Regex.escape(group)}\\.X-ABLabel:(.*?)\\r?$").findAll(card).map { it.groupValues[1] }.toList()
+            assertTrue("one label per group in\n$card", group.isEmpty() || labels.size <= 1)
+            match.groupValues[2] to if (group.isEmpty()) null else labels.singleOrNull()
+        }.toList()
+
+    @Test
+    fun testOtherDatesKeepTheirLabels() {
+        for (version in listOf("3.0", "4.0")) {
+            val card = uploaded(version,
+                "item1.TEL:12345", "item1.X-ABLabel:Desk",
+                "item2.X-ABDATE:2024-05-06", "item2.X-ABLabel:Name day",
+                "item3.X-ABDATE;X-APPLE-OMIT-YEAR=1604:1604-12-24", "item3.X-ABLabel:_\$!<Other>!\$_",
+                "X-ABDATE:2020-01-02")
+            assertEquals(listOf("12345" to "Desk"), labelled(card, "TEL"))
+            assertEquals(listOf("2024-05-06" to "Name day", "1604-12-24" to "Other", "2020-01-02" to null), labelled(card, "X-ABDATE"))
+            assertTrue(card.contains(Regex("(?m)^\\w+\\.X-ABDATE;X-APPLE-OMIT-YEAR=1604:1604-12-24\\r?$")))
+        }
+    }
+
+    @Test
+    fun testUnknownPropertiesKeepTheirLabels() {
+        // The phone numbers its own groups from group1, which the card already uses.
+        val card = uploaded("3.0",
+            "group1.X-ABRELATEDNAMES:Grace", "group1.X-ABLabel:Mentor",
+            "item1.TEL:12345", "item1.X-ABLabel:Desk")
+        assertEquals(listOf("Grace" to "Mentor"), labelled(card, "X-ABRELATEDNAMES"))
+        assertEquals(listOf("12345" to "Desk"), labelled(card, "TEL"))
+    }
+
+    @Test
+    fun testDetailsWithoutAPlaceOnThePhoneAreKept() {
+        for (version in listOf("3.0", "4.0")) {
+            val card = uploaded(version, "BDAY;VALUE=text:circa 1800", "SORT-STRING:Ada",
+                "RELATED;TYPE=friend:https://example.com/grace", "RELATED;TYPE=friend;VALUE=text:Grace")
+            assertEquals(version, 1, Regex("(?m)^BDAY;VALUE=text:circa 1800\\r?$").findAll(card).count())
+            assertEquals(version, 1, Regex("(?m)^SORT-STRING:Ada\\r?$").findAll(card).count())
+            assertEquals(version, 1, Regex("(?m)^RELATED;[^:]*:https://example.com/grace\\r?$").findAll(card).count())
+            assertEquals(version, 1, Regex("(?m)^RELATED;[^:]*:Grace\\r?$").findAll(card).count())
+        }
+    }
+
+    @Test
+    fun testBirthdayChosenOnThePhoneReplacesTextBirthday() {
+        for (version in listOf("3.0", "4.0")) {
+            val c = Contact.fromReader(StringReader(listOf("BEGIN:VCARD", "VERSION:$version", "UID:text-birthday", "FN:Text",
+                "BDAY;VALUE=text:circa 1800", "END:VCARD").joinToString("\r\n")), null).first()
+            c.birthDay = Birthday(PartialDate.parse("--04-16"))
+            val card = toString(c, GroupMethod.GROUP_VCARDS, VCardVersion.V4_0)
+            assertEquals(version, 1, Regex("(?m)^BDAY[;:]").findAll(card).count())
+            assertFalse(version, card.contains("circa"))
+        }
+    }
+
+
     // ── X-SILENTSUITE-FAVORITE (favorite flag) ──
 
     private fun parseInline(vararg propLines: String): Contact {

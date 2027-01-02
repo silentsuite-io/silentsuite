@@ -97,6 +97,41 @@ class EventTest {
     }
 
     @Test
+    fun testChangedDateWithoutItsSeries() {
+        val e = Event.eventsFromReader(StringReader(changedDates("05"))).single()
+        assertEquals("Changed 05", e.summary)
+        // A provider row of its own, not a change of a series that isn't there.
+        assertNull(e.recurrenceId)
+        assertEquals(0, e.exceptions.size)
+
+        // The date it belongs to is still uploaded after an edit.
+        e.summary = "Edited"
+        val written = ByteArrayOutputStream().also(e::write).toString()
+        assertEquals(1, Regex("(?m)^RECURRENCE-ID;TZID=Europe/Vienna:20270105T090000\\r?$").findAll(written).count())
+        assertEquals("Edited", Event.eventsFromReader(StringReader(written)).single().summary)
+    }
+
+    @Test
+    fun testSeveralChangedDatesWithoutTheirSeries() {
+        val e = Event.eventsFromReader(StringReader(changedDates("05", "12"))).single()
+        assertEquals("Changed 05", e.summary)
+        assertEquals(listOf("Changed 12"), e.exceptions.map { it.summary })
+
+        val written = ByteArrayOutputStream().also(e::write).toString()
+        for (day in listOf("05", "12")) {
+            assertTrue(written.contains("SUMMARY:Changed $day\r\n"))
+            assertEquals(1, Regex("(?m)^RECURRENCE-ID;TZID=Europe/Vienna:202701${day}T090000\\r?$").findAll(written).count())
+        }
+    }
+
+    private fun changedDates(vararg days: String) =
+        (listOf("BEGIN:VCALENDAR", "VERSION:2.0") + days.flatMap { day ->
+            listOf("BEGIN:VEVENT", "UID:changed-date", "RECURRENCE-ID;TZID=Europe/Vienna:202701${day}T090000",
+                "DTSTART;TZID=Europe/Vienna:202701${day}T100000", "DTEND;TZID=Europe/Vienna:202701${day}T110000",
+                "SUMMARY:Changed $day", "END:VEVENT")
+        } + "END:VCALENDAR").joinToString("\r\n") + "\r\n"
+
+    @Test
     fun testParse() {
         val event = parseCalendar("utf8.ics").first()
         assertEquals("utf8@ical4android.EventTest", event.uid)

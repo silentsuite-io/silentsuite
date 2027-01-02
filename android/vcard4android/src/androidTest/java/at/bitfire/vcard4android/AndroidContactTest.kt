@@ -248,6 +248,60 @@ class AndroidContactTest {
     }
 
 
+    private fun upload(id: Long): String = ByteArrayOutputStream().also {
+        addressBook.findContactByID(id).contact!!.write(VCardVersion.V4_0, GroupMethod.GROUP_VCARDS, it)
+    }.toString()
+
+    /** Type, date and label of the contact's date rows, as a contacts app shows them. */
+    private fun dateRows(id: Long): Set<Triple<Int, String, String?>> {
+        val rows = mutableSetOf<Triple<Int, String, String?>>()
+        provider.query(ContactsContract.Data.CONTENT_URI,
+            arrayOf(ContactsContract.CommonDataKinds.Event.TYPE, ContactsContract.CommonDataKinds.Event.START_DATE,
+                ContactsContract.CommonDataKinds.Event.LABEL),
+            "${ContactsContract.Data.RAW_CONTACT_ID}=? AND ${ContactsContract.Data.MIMETYPE}=?",
+            arrayOf(id.toString(), ContactsContract.CommonDataKinds.Event.CONTENT_ITEM_TYPE), null
+        )!!.use { while (it.moveToNext()) rows += Triple(it.getInt(0), it.getString(1), it.getString(2)) }
+        return rows
+    }
+
+    @Test
+    fun testOtherDatesAreUploadedAndSurviveAChangeFromAnotherDevice() {
+        val contact = AndroidContact(addressBook, Contact().apply { uid = "other-dates"; displayName = "Other Dates" }, null, null)
+        contact.add()
+        val id = contact.id!!
+        try {
+            // Entered in the phone's contacts app
+            val typed = setOf(
+                Triple(ContactsContract.CommonDataKinds.Event.TYPE_CUSTOM, "2024-05-06", "Name day"),
+                Triple(ContactsContract.CommonDataKinds.Event.TYPE_OTHER, "--12-24", null),
+                Triple(ContactsContract.CommonDataKinds.Event.TYPE_BIRTHDAY, "1980-04-16", null))
+            for ((type, date, label) in typed)
+                assertNotNull(provider.insert(ContactsContract.Data.CONTENT_URI, android.content.ContentValues().apply {
+                    put(ContactsContract.Data.RAW_CONTACT_ID, id)
+                    put(ContactsContract.Data.MIMETYPE, ContactsContract.CommonDataKinds.Event.CONTENT_ITEM_TYPE)
+                    put(ContactsContract.CommonDataKinds.Event.TYPE, type)
+                    put(ContactsContract.CommonDataKinds.Event.START_DATE, date)
+                    put(ContactsContract.CommonDataKinds.Event.LABEL, label)
+                }))
+
+            val card = upload(id)
+            val group = Regex("(?m)^(\\w+)\\.X-ABDATE:2024-05-06\\r?$").find(card)?.groupValues?.get(1)
+            assertNotNull(card, group)
+            assertTrue(card, card.contains("$group.X-ABLabel:Name day"))
+            assertTrue(card, card.contains("X-ABDATE;X-APPLE-OMIT-YEAR=1604:1604-12-24"))
+            assertEquals(card, 2, Regex("X-ABDATE").findAll(card).count())
+
+            // Another device adds a phone number.
+            val changed = card.replace("END:VCARD", "TEL:12345\r\nEND:VCARD")
+            addressBook.findContactByID(id).update(Contact.fromReader(StringReader(changed), null).first())
+            assertEquals(typed, dateRows(id))
+            assertEquals(1, addressBook.findContactByID(id).contact!!.phoneNumbers.size)
+        } finally {
+            addressBook.findContactByID(id).delete()
+        }
+    }
+
+
     // ── favorite ↔ RawContacts.STARRED ──
 
     private fun rawContactInt(id: Long, column: String): Int? {

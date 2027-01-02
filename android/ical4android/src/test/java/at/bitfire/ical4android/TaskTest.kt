@@ -87,6 +87,33 @@ class TaskTest {
     }
 
     @Test
+    fun testStartAndDueOnTheSameDay() {
+        val t = regenerate(parseCalendar(task("DTSTART;VALUE=DATE:20270115", "DUE;VALUE=DATE:20270115")))
+        assertEquals(DtStart(Date("20270115")), t.dtStart)
+        assertEquals(Due(Date("20270115")), t.due)
+    }
+
+    @Test
+    fun testStartDateAndEarlyDueTimeOnTheSameDay() {
+        // 08:00 in Tokyo is still the previous day in UTC.
+        val tokyo = DateUtils.ical4jTimeZone("Asia/Tokyo")!!
+        val t = parseCalendar(task("DTSTART;VALUE=DATE:20270115", "DUE;TZID=Asia/Tokyo:20270115T080000"))
+        assertEquals(DtStart(DateTime("20270115T000000", tokyo)), t.dtStart)
+        assertEquals(Due(DateTime("20270115T080000", tokyo)), t.due)
+    }
+
+    @Test
+    fun testDueOnAnEarlierDayThanDtStart() {
+        val t = parseCalendar(task("DTSTART;VALUE=DATE:20270116", "DUE;VALUE=DATE:20270115"))
+        assertNull(t.dtStart)
+        assertEquals(Due(Date("20270115")), t.due)
+    }
+
+    private fun task(vararg lines: String) =
+        (listOf("BEGIN:VCALENDAR", "VERSION:2.0", "BEGIN:VTODO", "UID:same-day", "SUMMARY:Same day") +
+            lines + listOf("END:VTODO", "END:VCALENDAR")).joinToString("\r\n") + "\r\n"
+
+    @Test
     fun testDurationWithoutDtStart() {
         val t = parseCalendar("BEGIN:VCALENDAR\r\n" +
                 "VERSION 2:0\r\n" +
