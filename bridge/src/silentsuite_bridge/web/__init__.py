@@ -2241,11 +2241,12 @@ def _render_refused_changes(user, esc):
         count, deleted = entry["count"], entry["deleted"]
         changes = f"{count} change{'' if count == 1 else 's'}"
         deletions = f" ({deleted} deletion{'' if deleted == 1 else 's'})" if deleted else ""
+        reason = "is no longer available" if entry["gone"] else "is read-only"
         confirm = f'Discard {changes} in "{entry["name"]}"? Download them first to keep a copy.'
         rows += (
             f'<div class="account-meta" data-refused-account="{esc(user)}" data-collection="{esc(entry["collection"])}" '
             f'data-state="{entry["state"]}" data-confirm="{esc(confirm)}">'
-            f'{esc(entry["name"])} is read-only. {changes} refused{deletions}. '
+            f'{esc(entry["name"])} {reason}. {changes} refused{deletions}. '
             '<button type="button" class="account-action-btn" '
             'onclick="refusedChanges(this, \'download\')">Download</button> '
             '<button type="button" class="account-action-btn danger" '
