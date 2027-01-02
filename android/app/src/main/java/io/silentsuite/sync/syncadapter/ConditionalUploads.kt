@@ -145,6 +145,9 @@ internal class ConditionalUploads(
         }
     }
 
+    /** Whether [recover] found a create on the server whose row was edited again before the answer was stored. */
+    fun arrived(uid: String) = prepared[uid].let { it != null && it.provider == null && it.saved != null }
+
     private val missing = mutableSetOf<String>()
     val needsReplay get() = missing.isNotEmpty()
 
