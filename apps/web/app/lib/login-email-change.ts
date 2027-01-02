@@ -149,6 +149,8 @@ export async function readSavedSessionUsername(): Promise<string | null> {
 
 export type LoginEmailRequestResult =
   | 'sent' | 'rejected' | 'unknown'
+  /** Billing gave no answer: a link may be on its way or not. */
+  | 'unconfirmed'
   | 'unavailable' | 'invalid-email' | 'same-email' | 'wrong-password'
   | 'rate-limited' | 'try-again' | 'account-changed' | 'failed'
   /** A 2FA answer (code needed, wrong code, lockout with its wait, unavailable). */
@@ -229,13 +231,26 @@ export async function requestLoginEmailChange(newEmail: string, password: string
     if (typeof handoff !== 'string' || !handoff) return 'failed'
     if (!current()) return 'account-changed'
 
-    const billingRes = await fetch(`${BILLING_API_URL}/account/login-email/request`, {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
-      body: JSON.stringify({ email, handoff }),
-    })
-    const billingBody: unknown = await billingRes.json().catch(() => null)
+    const ask = async () => {
+      const res = await fetch(`${BILLING_API_URL}/account/login-email/request`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+        body: JSON.stringify({ email, handoff }),
+      }).catch(() => null)
+      const body: unknown = await res?.json().catch(() => null)
+      // A 5xx without Billing's own error code comes from a gateway: as good as no answer.
+      return !res || (res.status >= 500 && !problemCode(body)) ? null : { res, body }
+    }
+    let answer = await ask()
+    if (!answer) {
+      // The link may have been mailed. The same request again never mails a second one, and only a
+      // success says more: a refusal can just mean that the first one was used.
+      if (!current()) return 'account-changed'
+      answer = await ask()
+      if (!answer?.res.ok) return 'unconfirmed'
+    }
+    const { res: billingRes, body: billingBody } = answer
     if (billingRes.ok) {
       const status = (billingBody as { status?: unknown } | null)?.status
       return status === 'sent' || status === 'rejected' || status === 'unknown' ? status : 'unknown'

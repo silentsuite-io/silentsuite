@@ -811,6 +811,8 @@
     "freeCheckRetry": "Verifica di nuovo"
   },
   "AuthLayout": {
+    "slowKey": "Il browser sta ancora calcolando la tua chiave. Tieni aperta questa pagina.",
+    "fasterInApp": "Nella nostra app Android l'accesso è più veloce.",
     "consent": "Continuando, accetti i <terms>Termini e condizioni</terms> e l’<privacy>Informativa sulla privacy</privacy>.",
     "tagline": "Produttività crittografata end-to-end",
     "encrypted": "Crittografia end-to-end",
@@ -3215,6 +3217,7 @@
     "receipts": "Poco dopo la modifica, riceverai le ricevute dei pagamenti con carta al nuovo indirizzo.",
     "sent": "Controlla la nuova casella di posta e apri il link per completare la modifica.",
     "unknown": "Se quell’indirizzo può ricevere email, un link di conferma è in arrivo. Aprilo per completare la modifica.",
+    "unconfirmed": "Nessuna risposta. Se al nuovo indirizzo arriva un link, aprilo. Altrimenti riprova.",
     "rejected": "Non siamo riusciti a recapitare email a quell’indirizzo. Controllalo e riprova.",
     "unavailable": "Per cambiare l’email di questo account serve l’assistenza. Contattaci e ti aiuteremo.",
     "invalid-email": "Inserisci un indirizzo email valido.",
@@ -3265,6 +3268,7 @@
   "DeleteAccount": {
     "changed": "L’account è cambiato. Chiudi questa finestra e riprova.",
     "failed": "Impossibile eliminare l’account",
+    "unconfirmed": "Nessuna risposta, quindi non sappiamo se l’account è stato eliminato. Riprova.",
     "wrong": "Qualcosa è andato storto",
     "title": "Zona pericolosa",
     "local": "Gli account su un server proprio non si possono eliminare da qui. Uscendo si rimuovono la sessione di questo dispositivo e i dati salvati in locale, comprese le modifiche non ancora sincronizzate. L’account e i dati sul tuo server non vengono eliminati.",

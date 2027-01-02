@@ -1,4 +1,5 @@
 import { ETEBASE_SERVER_URL } from '@/app/lib/config'
+import { startKeyCalculation } from '@/app/lib/key-calculation'
 import { captureMfaAttempt, completeMfaLogin, type MfaAttempt } from '@/app/lib/mfa'
 import { carriesRenewalGrant } from '@/app/lib/sync-session-identity'
 
@@ -143,9 +144,10 @@ export async function etebaseSignUp(
   const { signUp, saveSession } = await import('@silentsuite/core')
   // Cancellation during the delay or import must not start encrypted account creation.
   if (owner) throwIfAborted(owner.signal)
-  const account = registrationToken === undefined
-    ? await signUp(endpoint, email, password)
-    : await signUp(endpoint, email, password, { registrationToken })
+  const calculated = startKeyCalculation()
+  const account = await (registrationToken === undefined
+    ? signUp(endpoint, email, password)
+    : signUp(endpoint, email, password, { registrationToken })).finally(calculated)
   registrationToken = undefined
   if (owner) throwIfAborted(owner.signal)
   const authToken = (account as any).authToken as string
@@ -170,7 +172,14 @@ export async function etebaseLogIn(
   // With 2FA on, the code step opens here for every sign-in path; leaving it throws MfaLoginCancelled.
   // Every interactive sign-in asks for a renewable session (https or loopback http only); a server
   // without renewal ignores it.
-  const account = await logIn(server, email, password, { refreshable: carriesRenewalGrant(server), onMfaRequired: (content) => completeMfaLogin(server, content, { attempt: started }) })
+  const calculated = startKeyCalculation()
+  const account = await logIn(server, email, password, {
+    refreshable: carriesRenewalGrant(server),
+    onMfaRequired: (content) => {
+      calculated()
+      return completeMfaLogin(server, content, { attempt: started })
+    },
+  }).finally(calculated)
   const authToken = (account as any).authToken as string
   const savedSession = await saveSession(account)
   let accountFingerprint: string | undefined

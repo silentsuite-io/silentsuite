@@ -3,7 +3,12 @@
   "docsOrigin": "https://docs.silentsuite.io",
   "downloadUrls": [
     "https://silentsuite.io/download#bridge",
-    "https://github.com/silentsuite-io/silentsuite/releases/latest"
+    "https://github.com/silentsuite-io/silentsuite/releases/latest",
+    "https://play.google.com/store/apps/details?id=io.silentsuite.android",
+    "https://f-droid.org/packages/io.silentsuite.android",
+    "https://zapstore.dev/apps/io.silentsuite.android",
+    "https://silentsuite.io/terms",
+    "https://silentsuite.io/privacy#problem-reports"
   ],
   "paths": [
     "/signup/",

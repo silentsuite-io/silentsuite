@@ -258,6 +258,21 @@ describe('SyncProvider timing instrumentation', () => {
     expect(preferencesSyncMock.destroy).not.toHaveBeenCalled()
   })
 
+  it('reads the display preferences as soon as the collections are listed, before any domain has loaded', async () => {
+    let finish!: () => void
+    const domains = new Promise<void>((resolve) => { finish = resolve })
+    etebaseMock.state.initialize.mockImplementation(async (options?: { onCollectionsListed?: () => void }) => {
+      options?.onCollectionsListed?.()
+      await domains
+    })
+    renderProvider()
+
+    await waitFor(() => expect(preferencesSyncMock.initialize).toHaveBeenCalledTimes(1))
+    // Once the engine runs, a second call makes it follow what was read.
+    finish()
+    await waitFor(() => expect(preferencesSyncMock.initialize).toHaveBeenCalledTimes(2))
+  })
+
   it('loads each domain into its store as the domain callback fires (calendar first)', async () => {
     renderProvider()
 

@@ -322,8 +322,8 @@ describe('C3a CalendarImport reports only acknowledged events and retries only t
     expect(account.batchCalls.map(batch => batch.collectionUid)).toEqual(['home'])
   })
 
-  const seriesFile = (name: string, minutes: number, extra: string[] = []) => new File([[
-    'BEGIN:VCALENDAR', 'VERSION:2.0',
+  const seriesFile = (name: string, minutes: number, extra: string[] = [], calendar?: string) => new File([[
+    'BEGIN:VCALENDAR', 'VERSION:2.0', ...(calendar ? ['X-WR-CALNAME:' + calendar] : []),
     'BEGIN:VEVENT', 'UID:same', ...extra, 'SUMMARY:Meeting', 'DTSTART:20260601T090000Z', 'DTEND:20260601T100000Z',
     'RRULE:FREQ=DAILY;COUNT=3', 'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:Meeting',
     'TRIGGER:-PT' + minutes + 'M', 'END:VALARM', 'END:VEVENT',
@@ -448,6 +448,83 @@ describe('C3a CalendarImport reports only acknowledged events and retries only t
     await screen.findByText(/^1 events? imported$/)
     expect(updateItem.mock.calls[0]![2]).toContain('TRIGGER:-PT30M')
     expect(account.batchCalls).toHaveLength(1)
+  })
+
+  // Browsers number a download whose name is taken. Each row: the first import, later exports.
+  it.each([
+    ['Calendar', ['Calendar (1)', 'Calendar (2)']],
+    ['Calendar', ['Calendar(1)', 'Calendar(2)']],
+    ['Calendar', ['Calendar-1', 'Calendar-2']],
+    ['Calendar', ['Calendar 2', 'Calendar 3']],
+    ['Calendar (1)', ['Calendar', 'Calendar (3)']],
+    ['Calendar', ['Calendar (1)', 'Calendar (2)'], 'Team'],
+    ['Calendar (1)', ['Calendar', 'Calendar (2)'], 'Calendar'],
+  ])('guided updates events of %s from the exports the browser named %j (calendar name %s)', async (first, later, calendar?: string) => {
+    const account = setupFree()
+    const { container } = await dropFiles([seriesFile(first, 15, [], calendar)], true)
+    fireEvent.click(await screen.findByRole('button', { name: /^Import 1 event?$/ }))
+    await screen.findByText(/^1 events? imported$/)
+    const original = useCalendarStore.getState().events[0]!
+    const items = account.stored.get('home')!
+    for (const [index, name] of later.entries()) {
+      const updateItem = vi.fn(async (_type: string, _id: string, content: string, options?: { onSaved?: (etag: string) => void }) => {
+        const etag = `saved-${index}`
+        Object.assign(items[0]!, { content, etag, encryptedItem: { lastEtag: etag } })
+        options?.onSaved?.(etag)
+        return 'remote'
+      })
+      useEtebaseStore.setState({ updateItem } as any)
+      fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [seriesFile(name, 30 + index, [], calendar)] } })
+      fireEvent.click(await screen.findByRole('button', { name: /^Import 1 event?$/ }))
+      await screen.findByText(/1 matching event has different details/)
+      fireEvent.click(await screen.findByText('Update'))
+      fireEvent.click(screen.getByText('Update and import'))
+      await screen.findByText(/^1 events? imported$/)
+      expect(updateItem.mock.calls[0]![1]).toBe(original.id)
+      expect(updateItem.mock.calls[0]![2]).toContain(`TRIGGER:-PT${30 + index}M`)
+    }
+    expect(account.batchCalls).toHaveLength(1)
+  })
+
+  it('guided recognises events that came with a renamed export in the next one', async () => {
+    const account = setupFree()
+    const file = (name: string, titles: string[]) => new File([buildCalendarIcs(titles.flatMap((title, index) => [
+      'BEGIN:VEVENT', `UID:event-${index}`, `SUMMARY:${title}`, 'DTSTART:20260601T090000Z', 'DTEND:20260601T100000Z', 'END:VEVENT',
+    ]))], name + '.ics', { type: 'text/calendar' })
+    const { container } = await dropFiles([file('Calendar', ['First'])], true)
+    fireEvent.click(await screen.findByRole('button', { name: /^Import 1 event?$/ }))
+    await screen.findByText(/^1 events? imported$/)
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file('Calendar-1', ['First', 'Second'])] } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Import 2 events' }))
+    fireEvent.click(await screen.findByText('Continue'))
+    await screen.findByText(/^1 events? imported$/)
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file('Calendar-2', ['First', 'Second, moved'])] } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Import 2 events' }))
+    await screen.findByText(/1 matching event has different details/)
+    fireEvent.click(screen.getByText('Continue'))
+    await screen.findByText('2 already imported events were skipped.')
+    expect(account.batchCalls.map(({ summaries }) => summaries)).toEqual([['First'], ['Second']])
+  })
+
+  it.each([
+    ['another numbered calendar', 'Semester 1', ['Semester 2']],
+    ['a date', 'Plan 2026', ['Plan 2026-12']],
+    ['both files chosen together', 'Calendar', ['Calendar', 'Calendar (1)']],
+    ['a calendar named Work 2', 'Work', ['Work 2'], true],
+    ['a calendar named Team 1', 'Team', ['Team-1'], true],
+  ])('guided keeps %s apart from a file imported before', async (_, first, names, named = false) => {
+    // The calendar's own name, in the file.
+    const calendar = (name: string) => named ? name.replace('-', ' ') : undefined
+    const account = setupFree()
+    const { container } = await dropFiles([seriesFile(first, 15, [], calendar(first))], true)
+    fireEvent.click(await screen.findByRole('button', { name: /^Import 1 event?$/ }))
+    await screen.findByText(/^1 events? imported$/)
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: names.map(name => seriesFile(name, name === first ? 15 : 30, [], calendar(name))) } })
+    fireEvent.click(await screen.findByRole('button', { name: new RegExp(`^Import ${names.length} events?$`) }))
+    if (names.length > 1) fireEvent.click(await screen.findByText('Continue'))
+    await screen.findByText(/^1 events? imported$/)
+    expect(new Set(useCalendarStore.getState().events.map(event => JSON.stringify(event.alarms))).size).toBe(2)
+    expect(account.batchCalls).toHaveLength(2)
   })
 
   it('guided recognises a renamed identical export without authorising Update', async () => {

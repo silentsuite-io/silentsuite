@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useId, useRef, useState } from 'react'
 import { CheckCircle2, ChevronDown, ExternalLink, Loader2 } from 'lucide-react'
 import { resolveTimeZone, parseVCalendar, parseICalDateValue } from '@silentsuite/core'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
-import { qualifyCalendarFile, calendarMatches, copyEvent, replaceEvent } from './calendar-matches'
+import { qualifyCalendarFile, calendarMatches, copyEvent, replaceEvent, stripIcsExtension } from './calendar-matches'
 import { useImportChoice } from './use-import-choice'
 import type { VEvent } from '@silentsuite/core/utils/ical-parser'
 import FileDropZone from './FileDropZone'
@@ -137,10 +137,6 @@ function formatEventPreviewDate(f: Forms, locale: string, dtstart: string, tzid?
   }
 }
 
-function stripIcsExtension(fileName: string, fallback: string): string {
-  return fileName.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim() || fallback
-}
-
 function unescapeICalText(value: string): string {
   return value
     .replace(/\\n/gi, ' ')
@@ -150,11 +146,10 @@ function unescapeICalText(value: string): string {
     .trim()
 }
 
-function inferCalendarName(fileName: string, text: string, fallback: string): string {
+/** The name the calendar states in the file, or '' without one. */
+function statedCalendarName(text: string): string {
   const unfolded = text.replace(/\r?\n[ \t]/g, '')
-  const match = unfolded.match(/^X-WR-CALNAME(?:;[^:]*)?:(.+)$/im)
-  const name = match?.[1] ? unescapeICalText(match[1]) : stripIcsExtension(fileName, fallback)
-  return name || stripIcsExtension(fileName, fallback)
+  return unescapeICalText(unfolded.match(/^X-WR-CALNAME(?:;[^:]*)?:(.+)$/im)?.[1] ?? '')
 }
 
 export default function CalendarImport({ guided = false, ...props }: CalendarImportProps) {
@@ -314,13 +309,14 @@ function ImportForm({ source, onImportComplete, onDestination, heading, guided, 
           ?? DEFAULT_CALENDAR_COLORS[(calendars.length + index) % DEFAULT_CALENDAR_COLORS.length]
           ?? '#10b981'
         usedColors.add(color)
-        const name = inferCalendarName(file.name, text, f('importedCalendar'))
+        const stated = statedCalendarName(text)
+        const name = stated || stripIcsExtension(file.name, f('importedCalendar'))
         parsedGroups.push({
           id: `${file.name}-${file.lastModified}-${index}`,
           fileName: file.name,
           name,
           color,
-          events: guided ? await qualifyCalendarFile(parsed, file.name, name) : parsed,
+          events: guided ? await qualifyCalendarFile(parsed, file.name, name, !stated) : parsed,
         })
       }
 
@@ -432,7 +428,7 @@ function ImportForm({ source, onImportComplete, onDestination, heading, guided, 
         const done = new Set<VEvent>()
         for (const [event, original] of matches) {
           if (!current() || (guided && !stillOwned(original!.calendarId!))) return
-          if (!await replaceEvent(event, original!).catch(() => false)) {
+          if (!await replaceEvent(qualified.get(event) ?? event, original!).catch(() => false)) {
             setSources(groups.map(group => ({ ...group, events: group.events.filter(item => !done.has(item)) }))
               .filter(group => group.events.length > 0))
             report.finish(importOutcome(updated, totalEvents - updated, true))

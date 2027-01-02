@@ -131,7 +131,7 @@ async function scenario(name, run) {
     // Give each scenario its own account so earlier logins cannot exhaust its rate limit.
     const email = `desktop-${name.toLowerCase()}@example.test`
     assert(second(opt, 'signup', HOSTED_SYNC, email).ok)
-    await run({ open, report, email })
+    await run({ open, close, report, email })
     assert(billing().slice(before).every(entry => entry.method === 'POST' && entry.path === '/subscription/summary' &&
       entry.origin === APP_ORIGIN && entry.cookieNames.length === 0), 'Desktop used a cookie-based Billing route')
     report.passed = true
@@ -290,10 +290,13 @@ try {
     })
   }
 
-  await scenario('restore-mismatched-principal', async ({ open, email }) => {
+  await scenario('restore-mismatched-principal', async ({ open, close, email }) => {
     const current = await open()
     await signIn(current.page, { email })
     await calendar(current.page).waitFor()
+    // The calendar shows before every section has loaded. Close the first session, so that
+    // only requests of the restored one count.
+    await close()
     const begin = sync().length
     const before = summary()
     fixtures.changePrincipal(true)

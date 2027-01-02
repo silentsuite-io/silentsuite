@@ -106,7 +106,14 @@ async function checkShell({ app, page }, handlerLog, bundle) {
     docsOrigin + '/', docsOrigin + '/self-hosting/configuration/']
   const bridgeDownload = 'https://silentsuite.io/download#bridge'
   const latestRelease = 'https://github.com/silentsuite-io/silentsuite/releases/latest'
-  const downloads = [bridgeDownload, latestRelease]
+  const version = /^export const DISPLAY_VERSION = '([^']+)'$/m.exec(readFileSync(path.join(import.meta.dirname, '../../apps/web/app/lib/constants.ts'), 'utf8'))[1]
+  const releaseNotes = latestRelease.replace('latest', 'tag/v' + version)
+  const play = 'https://play.google.com/store/apps/details?id=io.silentsuite.android'
+  const fdroid = 'https://f-droid.org/packages/io.silentsuite.android'
+  const zapstore = 'https://zapstore.dev/apps/io.silentsuite.android'
+  const terms = 'https://silentsuite.io/terms'
+  const reportPrivacy = 'https://silentsuite.io/privacy#problem-reports'
+  const downloads = [bridgeDownload, latestRelease, play, fdroid, zapstore, terms, reportPrivacy, releaseNotes]
   const denied = [origin + '/calendar/', origin + '/settings/account/child/', origin + '/signup/%2Foutside',
     'https://app.silentsuite.io.test/signup/', 'https://docs.silentsuite.io.test/', 'http://app.silentsuite.io/signup/',
     'https://user@app.silentsuite.io/signup/', 'file:///tmp/fixture', 'mailto:fixture@example.test', APP_ORIGIN + '/login/']
@@ -114,7 +121,10 @@ async function checkShell({ app, page }, handlerLog, bundle) {
     latestRelease + '#fragment', 'https://github.com/silentsuite-io/silentsuite/releases',
     latestRelease.replace('github.com', 'github.com.test'), latestRelease.replace('github.com', 'github.com@test.example'),
     'https://silentsuite.io/', 'https://silentsuite.io/download', 'https://silentsuite.io/download?q=1#bridge', bridgeDownload + '-other',
-    bridgeDownload.replace('silentsuite.io', 'silentsuite.io.test'), bridgeDownload.replace('silentsuite.io', 'silentsuite.io@test.example')]
+    bridgeDownload.replace('silentsuite.io', 'silentsuite.io.test'), bridgeDownload.replace('silentsuite.io', 'silentsuite.io@test.example'),
+    play + '.other', play + '&referrer=fixture', 'https://play.google.com/store/apps/details', fdroid + '/', fdroid + '?q=1',
+    fdroid.replace('f-droid.org', 'f-droid.org.test'), zapstore + '/', zapstore.replace('zapstore.dev', 'zapstore.dev@test.example'),
+    terms + '/', terms + '?q=1', 'https://silentsuite.io/privacy', reportPrivacy + '-other', releaseNotes + '-other']
   await captureExternal(app)
   await page.evaluate(async url => {
     await fetch(url, { method: 'POST', credentials: 'include', headers: { 'X-Requested-With': 'XMLHttpRequest' } }).catch(() => {})

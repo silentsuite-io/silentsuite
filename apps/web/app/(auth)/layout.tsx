@@ -9,6 +9,7 @@ import { useTheme } from 'next-themes'
 import { Shield, ShieldCheck, Calendar, CheckSquare, Users, Sun, Moon, Lock, EyeOff, Globe } from 'lucide-react'
 import { BrandName } from '@/app/components/brand-name'
 import { PublicWebVitals } from './public-web-vitals'
+import { SlowKeyNote } from './slow-key-note'
 
 export default function AuthLayout({
   children,
@@ -138,6 +139,7 @@ export default function AuthLayout({
             : 'border-gray-200 bg-white/80'
         }`}>
           {children}
+          <SlowKeyNote signIn={!isSignupFlow} />
         </div>
 
         {/* Terms and conditions of the hosted service */}

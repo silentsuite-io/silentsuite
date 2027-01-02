@@ -145,6 +145,41 @@ describe('usePreferencesSyncStore', () => {
     expect(usePreferencesSyncStore.getState().status).toBe('ready')
   })
 
+  it('reads before the engine exists, keeps the result when it starts meanwhile, and then follows it once', async () => {
+    let releaseList!: (collections: any[]) => void
+    listCollectionsMock.mockImplementationOnce(() => new Promise<any[]>((resolve) => { releaseList = resolve }))
+    const trackCollection = vi.fn(async () => {})
+    const refreshCollection = vi.fn(async () => [{ uid: 'pref-1', content: serializePreferences(createSyncedPreferences({ firstDayOfWeek: 'sunday' }, { firstDayOfWeek: 10 }, 10)) }])
+    useEtebaseStore.setState({ account: { id: 'account' } as any, refreshCollection: refreshCollection as any })
+
+    const first = usePreferencesSyncStore.getState().initialize()
+    await vi.waitFor(() => expect(listCollectionsMock).toHaveBeenCalledTimes(1))
+    useEtebaseStore.setState({ syncEngine: { trackCollection } as any })
+    releaseList([{ uid: 'prefs-col' }])
+    await first
+    await usePreferencesSyncStore.getState().initialize()
+    await usePreferencesSyncStore.getState().initialize()
+
+    expect(usePreferencesStore.getState().firstDayOfWeek).toBe('sunday')
+    expect(refreshCollection).toHaveBeenCalledTimes(1)
+    expect(trackCollection.mock.calls).toEqual([['silentsuite.preferences', 'prefs-col']])
+  })
+
+  it('follows collections read without an engine when a later call finds one', async () => {
+    const trackCollection = vi.fn(async () => {})
+    useEtebaseStore.setState({
+      account: { id: 'account' } as any,
+      collections: { calendar: [], tasks: [], contacts: [], notes: [], preferences: [{ uid: 'prefs-col' }] as any[] },
+      refreshCollection: vi.fn(async () => []) as any,
+    })
+    await usePreferencesSyncStore.getState().initialize()
+    useEtebaseStore.setState({ syncEngine: { trackCollection } as any })
+    await usePreferencesSyncStore.getState().initialize()
+
+    expect(trackCollection.mock.calls).toEqual([['silentsuite.preferences', 'prefs-col']])
+    expect(usePreferencesSyncStore.getState().status).toBe('ready')
+  })
+
   it('does not publish or track stale preferences collections after an account switch', async () => {
     let releaseList!: (collections: any[]) => void
     const oldTrack = vi.fn()
