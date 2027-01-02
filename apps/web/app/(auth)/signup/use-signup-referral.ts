@@ -37,7 +37,7 @@ export function useSignupReferral(hostedForm: boolean, creator?: string) {
   // The existing creator route remains available while invitation admission is unknown.
   const linked = !declined && !code ? creator : undefined
   const shown = code || (enabled && linked ? linked.toUpperCase() : '')
-  const check = useInvitationCode(shown, enabled === true && hostedForm, true)
+  const check = useInvitationCode(shown, enabled === true && hostedForm)
   const readFailed = !!code && !checking && enabled === null
   return { check, enabled: enabled === true && hostedForm, code: shown, linked, setCode, readFailed,
     edit: (value: string) => { setDeclined(true); setCode(value) },

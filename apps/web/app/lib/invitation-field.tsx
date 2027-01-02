@@ -4,8 +4,8 @@ import { useTranslations } from 'next-intl'
 import { Input } from '@silentsuite/ui'
 import { BILLING_API_URL } from './config'
 
-/** `optional`: signup goes on without an answer, because Billing checks again when the email is confirmed. */
-export function useInvitationCode(code: string, enabled: boolean, optional = false) {
+/** A failed check blocks nothing: Billing checks again when the code is used. */
+export function useInvitationCode(code: string, enabled: boolean) {
   const [checked, setChecked] = useState<{ code: string; message: 'bonus' | 'valid' | 'unknown' | 'failed'; creator?: boolean }>()
   // A friend's code, a creator's code or the name from a creator's link.
   const valid = /^[A-Z0-9-]{1,64}$/.test(code)
@@ -32,7 +32,7 @@ export function useInvitationCode(code: string, enabled: boolean, optional = fal
   const current = checked?.code === code ? checked : undefined
   const message = current?.message
   return { message, creator: current?.creator === true, invalid: !!code && (!valid || message === 'unknown'),
-    waiting: !!code && valid && (!message || (!optional && message === 'failed')) }
+    waiting: !!code && valid && !message }
 }
 
 export function InvitationField({ code, setCode, check, disabled, error, action }: {

@@ -651,10 +651,20 @@ function HostedSubscriptionPage() {
     setModalOpener(opener instanceof HTMLElement ? opener : null)
   }
 
-  function openPaymentRecovery() {
+  const pendingCode = useRef<(() => Promise<boolean>) | null>(null)
+  async function openPaymentRecovery() {
     // A retained page never opens a payment panel for an account other than its own.
     if (!captureOwner()) return
     captureModalOpener()
+    // Billing takes no code after the first payment, so a typed one is applied first.
+    if (pendingCode.current) {
+      const applied = await pendingCode.current()
+      if (!captureOwner()) return
+      if (!applied) {
+        document.getElementById('invitation-code')?.scrollIntoView?.({ block: 'center' })
+        return
+      }
+    }
     setPaymentConfirmationPending(false)
     setPaymentReturnFailure(null)
     setPaymentChoiceDismissible(false)
@@ -668,7 +678,7 @@ function HostedSubscriptionPage() {
   useEffect(() => {
     if (!checkoutRequested || loading) return
     usePremiumStore.setState({ checkoutRequested: false })
-    if (data?.hostedPlan === 'free' && getCardActions(data, paymentConfirmationPending, paymentReturnFailure).showPaidRecovery) openPaymentRecovery()
+    if (data?.hostedPlan === 'free' && getCardActions(data, paymentConfirmationPending, paymentReturnFailure).showPaidRecovery) void openPaymentRecovery()
   // One request opens the dialog at most once, with the account data already on the page.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [checkoutRequested, loading])
@@ -1138,7 +1148,7 @@ function HostedSubscriptionPage() {
           <p className="text-sm text-[rgb(var(--muted))]">{t('refund')}</p>
         )}
         {pageOwned && principal.id && (
-          <ApplyInvitation key={principal.epoch} account={principal.id} epoch={principal.epoch} />
+          <ApplyInvitation key={principal.epoch} account={principal.id} epoch={principal.epoch} pending={pendingCode} />
         )}
       </section>
 

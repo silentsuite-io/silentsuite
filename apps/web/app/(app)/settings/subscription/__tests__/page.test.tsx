@@ -8,6 +8,7 @@ import { useAuthStore } from '@/app/stores/use-auth-store'
 import { usePremiumStore } from '@/app/stores/use-premium-store'
 import { bumpAccountEpoch, getAccountEpoch } from '@/app/lib/account-epoch'
 import SubscriptionPage from '../page'
+import { InvitationAvailability } from '../../invite/availability'
 import { renderWithIntl as render } from '@/src/__tests__/render-with-intl'
 
 vi.mock('next/dynamic', () => ({
@@ -28,6 +29,7 @@ vi.mock('@silentsuite/ui', () => ({
     onClick?: () => void
     disabled?: boolean
   }) => <button onClick={onClick} disabled={disabled} {...props}>{children}</button>,
+  Input: (props: React.ComponentProps<'input'>) => <input {...props} />,
 }))
 
 vi.mock('@/app/lib/config', () => ({ BILLING_API_URL: 'https://billing.test', ETEBASE_SERVER_URL: 'https://server.example.test' }))
@@ -175,6 +177,56 @@ describe('SubscriptionPage billing recovery CTAs', () => {
       cleanup()
       seedAccount(null)
       useFreeSelection.setState(useFreeSelection.getInitialState())
+    }
+  })
+
+  it('applies a typed code before it opens the checkout, and a refused code holds up nothing', async () => {
+    seedAccount(ACCOUNT_A)
+    mockSubscription({
+      status: 'expired', hostedPlan: 'free', plan: 'free', planLabel: 'Free', renewalDate: null,
+      capabilities: { ...baseSubscription.capabilities, canStartPaidSubscription: true },
+    })
+    const other = vi.mocked(fetch).getMockImplementation()!
+    const answers = [() => Promise.reject(new TypeError('offline')), async () => new Response(null, { status: 409 }), async () => Response.json({ months: 3 })]
+    const applied: unknown[] = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/referrals/affiliate-availability')) return Response.json({ enabled: true })
+      if (url.endsWith('/subscription/referrals')) return Response.json({ canApply: true })
+      if (url.endsWith('/referrals/check')) return Response.json({ months: 3 })
+      if (url.endsWith('/subscription/invitation')) {
+        applied.push(JSON.parse(String(init?.body)))
+        return answers[applied.length - 1]!()
+      }
+      return other(url, init)
+    }))
+    try {
+      render(<InvitationAvailability><SubscriptionPage /></InvitationAvailability>)
+      fireEvent.click(await screen.findByText('Have a code?'))
+      const field = screen.getByLabelText('Invitation code (optional)')
+      fireEvent.change(field, { target: { value: 'abcdefghij' } })
+      const buy = screen.getByRole('button', { name: 'Get Premium' })
+      fireEvent.click(buy)
+      fireEvent.click(buy)
+      expect(await screen.findByText('Couldn’t check the code. Try again.')).toBeVisible()
+      expect(applied).toEqual([{ code: 'ABCDEFGHIJ' }])
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+      fireEvent.click(buy)
+      expect(await screen.findByText('You can’t use this code on this account.')).toBeVisible()
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      fireEvent.click(buy)
+      expect(screen.getByRole('dialog', { name: 'Get Premium' })).toBeInTheDocument()
+      expect(applied).toHaveLength(2)
+      fireEvent.click(await within(screen.getByRole('dialog')).findByRole('button', { name: 'Cancel' }))
+
+      fireEvent.change(field, { target: { value: 'bcdefghijk' } })
+      fireEvent.click(buy)
+      expect(await screen.findByRole('dialog', { name: 'Get Premium' })).toBeInTheDocument()
+      expect(applied[2]).toEqual({ code: 'BCDEFGHIJK' })
+      expect(screen.getByText(/Code applied\./)).toBeInTheDocument()
+    } finally {
+      cleanup()
+      seedAccount(null)
     }
   })
 

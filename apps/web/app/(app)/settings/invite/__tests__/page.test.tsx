@@ -117,6 +117,17 @@ it('says under the field that a code does not exist, and keeps Apply off', async
   expect(screen.getByText('Apply code')).toBeDisabled()
 })
 
+it.each([[200, /Code applied\. 3 months extra/], [404, /doesn’t exist/]] as const)('lets Apply try again after a failed check (%i)', async (status, text) => {
+  fetcher.mockResolvedValueOnce(Response.json({ canApply: true })).mockResolvedValueOnce(new Response(null, { status: 429 }))
+    .mockResolvedValueOnce(status === 200 ? Response.json({ months: 3 }) : new Response(null, { status }))
+  renderWithIntl(apply)
+  fireEvent.click(await screen.findByText('Have a code?'))
+  fireEvent.change(screen.getByLabelText('Invitation code (optional)'), { target: { value: 'abcdefghij' } })
+  expect(await screen.findByText(/Couldn’t check the code/)).toBeVisible()
+  fireEvent.click(screen.getByText('Apply code'))
+  expect(await screen.findByText(text)).toBeVisible()
+})
+
 it('offers no field to an account that may not use a code', async () => {
   fetcher.mockResolvedValueOnce(Response.json({ canApply: false }))
   renderWithIntl(apply)
