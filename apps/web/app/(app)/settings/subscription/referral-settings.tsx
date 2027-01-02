@@ -1,6 +1,8 @@
 import { useTranslations } from 'next-intl'
 import { useAffiliateAvailability } from '../affiliate/availability'
 import { useEffect, useRef, useState } from 'react'
+import { InvitationField, useInvitationCode } from '@/app/lib/invitation-field'
+import { BILLING_API_URL } from '@/app/lib/config'
 import { Button } from '@silentsuite/ui'
 import { getAccountEpoch } from '@/app/lib/account-epoch'
 import { createAuthenticatedPaymentFetch } from '@/app/lib/authenticated-payment-fetch'
@@ -40,6 +42,7 @@ function ReferralCard({ account, epoch, totalsOnly }: { account: string; epoch: 
     return () => { cancelled = true; mounted.current = false }
   }, [account, epoch])
 
+  if (totalsOnly && summary?.canApply) return <ApplyInvitation account={account} epoch={epoch} />
   if (!summary || ((totalsOnly || !summary.eligible) && !summary.pendingCount && !summary.earnedCount)) return null
 
   async function createCode() {
@@ -84,4 +87,29 @@ function ReferralCard({ account, epoch, totalsOnly }: { account: string; epoch: 
     </> : <Button size="sm" disabled={busy} onClick={() => void createCode()}>{t('get')}</Button>)}
     {message && <p role="status" className="text-sm">{message}</p>}
   </section>
+}
+
+function ApplyInvitation({ account, epoch }: { account: string; epoch: number }) {
+  const t = useTranslations('InvitationCode')
+  const [code, setCode] = useState('')
+  const [state, setState] = useState<'idle' | 'busy' | 'saved' | 'unavailable' | 'failed'>('idle')
+  const check = useInvitationCode(code, true)
+  async function apply() {
+    setState('busy')
+    try {
+      const fetcher = createAuthenticatedPaymentFetch(account, epoch, readReferralExperiment)
+      const result = await fetcher(BILLING_API_URL + '/subscription/invitation', {
+        method: 'POST', credentials: 'include', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }),
+      })
+      setState(result.ok ? 'saved' : result.status === 409 ? 'unavailable' : 'failed')
+    } catch { setState('failed') }
+  }
+  return <div className="space-y-2 text-sm">
+    {state !== 'saved' && <>
+      <InvitationField code={code} setCode={value => { setCode(value); setState('idle') }} check={check} disabled={state === 'busy'} />
+      {code && <Button onClick={apply} disabled={check.waiting || check.invalid || state === 'busy'}>{t('apply')}</Button>}
+    </>}
+    {state !== 'idle' && state !== 'busy' && <p role="status">{t(state)}</p>}
+  </div>
 }

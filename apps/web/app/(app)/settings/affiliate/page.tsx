@@ -6,7 +6,7 @@ import { Button } from '@silentsuite/ui'
 import { getAccountEpoch } from '@/app/lib/account-epoch'
 import { AffiliateRewards } from './rewards'
 import { createAuthenticatedPaymentFetch } from '@/app/lib/authenticated-payment-fetch'
-import { fetchAffiliate, readReferralExperiment, type AffiliateReward, type AffiliateSummary } from '@/app/lib/hosted-referrals'
+import { fetchAffiliate, readReferralExperiment, type AffiliateSummary } from '@/app/lib/hosted-referrals'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { useAffiliateAvailability } from './availability'
 
@@ -26,7 +26,6 @@ const muted = 'text-sm text-[rgb(var(--muted))]'
 function AffiliateSettings({ account, epoch }: { account: string; epoch: number }) {
   const t = useTranslations('AffiliatePage')
   const [summary, setSummary] = useState<AffiliateSummary | null>(null)
-  const [reward, setReward] = useState<AffiliateReward>('cash')
   const [accepted, setAccepted] = useState(false)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
@@ -45,7 +44,6 @@ function AffiliateSettings({ account, epoch }: { account: string; epoch: number 
       if (cancelled || !current()) return
       if (!result) throw new Error()
       setSummary(result)
-      setReward(result.reward ?? 'cash')
     }).catch(() => {
       if (!cancelled && current()) setMessage(t('loadFailed'))
     })
@@ -57,18 +55,18 @@ function AffiliateSettings({ account, epoch }: { account: string; epoch: number 
     : <p role="status">{t('loading')}</p>
 
   const link = summary.code ? `${window.location.origin}/invite#${summary.code}` : null
-  const canSave = !busy && (link ? reward !== summary.reward : accepted)
+  const canSave = !busy && !link && accepted
 
   async function save() {
     if (!current() || !canSave) return
     setBusy(true)
     setMessage('')
     try {
-      const result = await fetchAffiliate(createAuthenticatedPaymentFetch(account, epoch, readReferralExperiment), reward)
+      const result = await fetchAffiliate(createAuthenticatedPaymentFetch(account, epoch, readReferralExperiment), 'time')
       if (!current()) return
       if (!result) throw new Error()
       setSummary(result)
-      setMessage(t(link ? 'saved' : 'ready'))
+      setMessage(t('ready'))
     } catch {
       if (current()) setMessage(t('saveFailed'))
     } finally {
@@ -91,32 +89,18 @@ function AffiliateSettings({ account, epoch }: { account: string; epoch: number 
   return <div className="space-y-4">
     <h2 className="text-lg font-semibold">{t('title')}</h2>
     {(!summary.reward || link) && <section className={card}>
-      <fieldset disabled={busy} className="space-y-3">
-        <legend className="font-semibold">{t('choose')}</legend>
-        <p className={muted}>{t('onlyYou')}</p>
-        <div className="grid gap-3 sm:grid-cols-2">
-          {(['cash', 'time'] as const).map(option => (
-            <label key={option} className="flex items-center gap-3 rounded-lg border border-[rgb(var(--border))] p-3 has-[:checked]:border-emerald-600 has-[:checked]:bg-emerald-500/10">
-              <input type="radio" name="reward" checked={reward === option} className="accent-emerald-600"
-                onChange={() => { setReward(option); setMessage('') }} />
-              <span className="font-medium">
-                {option === 'cash' ? t('cash', { percent: summary.percent }) : t('time', { count: summary.months })}
-                <span className={`block font-normal ${muted}`}>{t(option === 'cash' ? 'cashHint' : 'timeHint')}</span>
-              </span>
-            </label>
-          ))}
-        </div>
-        {link ? <p className={muted}>{t('newOnly')}</p> : <>
-          <p className={muted}>{t('rules')}</p>
-          <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={accepted} onChange={event => setAccepted(event.target.checked)} />
-            {t('accept')}
-          </label>
-        </>}
-        {(!link || reward !== summary.reward) && <Button disabled={!canSave} onClick={save}>{t(link ? 'save' : 'get')}</Button>}
-      </fieldset>
+      <p>{t('onlyYou')}</p>
+      {!link && <>
+        <p className={muted}>{t('rules')}</p>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" disabled={busy} checked={accepted} onChange={event => setAccepted(event.target.checked)} />
+          {t('accept')}
+        </label>
+        <Button disabled={!canSave} onClick={save}>{t('get')}</Button>
+      </>}
       {link && <div className="space-y-2 border-t border-[rgb(var(--border))] pt-4">
-        <label htmlFor="affiliate-link" className="font-medium">{t('yourLink')}</label>
+        <p className="flex justify-between font-medium">{t('code')}<strong className="select-all font-mono tracking-wider">{summary.code}</strong></p>
+        <label htmlFor="affiliate-link" className="block font-medium">{t('yourLink')}</label>
         <div className="flex flex-wrap gap-2">
           <input ref={linkField} id="affiliate-link" readOnly value={link} className="min-w-0 flex-1 select-all rounded-lg border border-[rgb(var(--border))] bg-transparent px-3 py-2 text-sm" />
           <Button onClick={copy}>{t('copy')}</Button>

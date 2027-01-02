@@ -6,7 +6,7 @@ const code = location.hash.slice(1);
 history.replaceState(null, '', '/invite');
 try {
   sessionStorage.removeItem('silentsuite-signup-invite');
-  if (/^[A-Z2-7]{16}$/.test(code)) {
+  if (/^([A-Z2-7]{10}|[A-Z2-7]{16})$/.test(code)) {
     sessionStorage.setItem('silentsuite-signup-invite', JSON.stringify({ code, expiresAt: Date.now() + 300000 }));
   }
 } catch {}

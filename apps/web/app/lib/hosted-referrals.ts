@@ -2,7 +2,7 @@ import { BILLING_API_URL } from './config'
 import type { BillingV2Fetch } from './billing-v2'
 
 export function isReferralCode(value: unknown): value is string {
-  return typeof value === 'string' && /^[A-Z2-7]{16}$/.test(value)
+  return typeof value === 'string' && /^([A-Z2-7]{10}|[A-Z2-7]{16})$/.test(value)
 }
 
 /** The invite document hands off once, in this tab only. */
@@ -37,6 +37,7 @@ async function availability(path: string): Promise<boolean | null> {
 }
 
 export interface ReferralSummary {
+  canApply?: boolean
   eligible: boolean
   code: string | null
   pendingCount: number
@@ -56,7 +57,7 @@ export async function fetchReferralSummary(fetcher: BillingV2Fetch, create: bool
     || !(body.code === null || (body.eligible && isReferralCode(body.code)))
     || !Number.isSafeInteger(body.pendingCount) || body.pendingCount < 0
     || !Number.isSafeInteger(body.earnedCount) || body.earnedCount < 0) return null
-  return { eligible: body.eligible, code: body.code, pendingCount: body.pendingCount, earnedCount: body.earnedCount }
+  return { ...(body.canApply === true && { canApply: true }), eligible: body.eligible, code: body.code, pendingCount: body.pendingCount, earnedCount: body.earnedCount }
 }
 
 // Settings › Experimental switch (per browser, off by default) for hosted invitations.
@@ -76,13 +77,13 @@ export function writeReferralExperiment(enabled: boolean): void {
   window.dispatchEvent(new Event('referral-experiment-change'))
 }
 
-export type AffiliateReward = 'cash' | 'time'
+type AffiliateReward = 'time'
 export interface AffiliateSummary {
   reward: AffiliateReward | null
   code: string | null
   percent: number
-  months: 6
-  termsVersion: 1
+  months: 3
+  termsVersion: 2
   pendingMinor: number
   availableMinor: number
   reservedMinor: number
@@ -95,16 +96,16 @@ export async function fetchAffiliate(fetcher: BillingV2Fetch, reward?: Affiliate
   const response = await fetcher(`${BILLING_API_URL}/subscription/affiliate`, {
     method: reward ? 'POST' : 'GET', cache: 'no-store', credentials: 'include', redirect: 'error',
     referrerPolicy: 'no-referrer',
-    ...(reward ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reward, termsVersion: 1 }) } : {}),
+    ...(reward ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reward, termsVersion: 2 }) } : {}),
   })
   if (!response.ok) return null
   const body = await response.json()
   // Do not consent to an unknown revision or show an unverified invitation link.
-  if (body?.termsVersion !== 1 || body.months !== 6 || body.payoutEnabled !== false
+  if (body?.termsVersion !== 2 || body.months !== 3 || body.payoutEnabled !== false
     || !Number.isSafeInteger(body.percent) || body.percent < 0 || body.percent > 100
     || (reward && reward !== body.reward)
     || !(body.reward === null && body.code === null
-      || (body.reward === 'cash' || body.reward === 'time') && (isReferralCode(body.code) || (!reward && body.code === null)))
+      || body.reward === 'time' && (isReferralCode(body.code) || (!reward && body.code === null)))
     || ![body.pendingMinor, body.availableMinor, body.reservedMinor, body.paidMinor, body.earnedMonths]
       .every(n => Number.isSafeInteger(n) && n >= 0)) return null
   return body

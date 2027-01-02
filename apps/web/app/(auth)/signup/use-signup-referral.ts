@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { referralsAvailable, takeSignupInvite } from '@/app/lib/hosted-referrals'
 
-export function useSignupReferral(hostedForm: boolean) {
+import { useInvitationCode } from '@/app/lib/invitation-field'
+
+export function useSignupReferral(hostedForm: boolean, creator?: string) {
   const [enabled, setEnabled] = useState<boolean | null>(false)
   const [attempt, setAttempt] = useState(0)
   const [code, setCode] = useState('')
@@ -11,7 +13,7 @@ export function useSignupReferral(hostedForm: boolean) {
     if (!handoffRead.current) {
       handoffRead.current = true
       const invite = takeSignupInvite()
-      if (hostedForm) setCode(invite)
+      if (hostedForm) setCode(invite || creator?.toUpperCase() || '')
     }
     if (!hostedForm) {
       setEnabled(false)
@@ -31,7 +33,8 @@ export function useSignupReferral(hostedForm: boolean) {
     return () => { current = false }
   }, [hostedForm, attempt])
 
+  const check = useInvitationCode(code, enabled === true && hostedForm, true)
   const readFailed = !!code && !checking && enabled === null
-  return { enabled: enabled === true && hostedForm, code, setCode, readFailed,
-    retry: () => setAttempt(n => n + 1), waitingForInvite: !!code && (checking || readFailed) }
+  return { check, enabled: enabled === true && hostedForm, code, setCode, readFailed,
+    retry: () => setAttempt(n => n + 1), waitingForInvite: !!code && (checking || readFailed || check.waiting) }
 }
