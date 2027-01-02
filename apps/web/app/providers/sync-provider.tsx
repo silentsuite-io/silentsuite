@@ -196,6 +196,14 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
     }
     engineWiring.current = wiring
 
+    function loadPreferences() {
+      void usePreferencesSyncStore.getState().initialize()
+        .catch((err) => {
+          if (err instanceof AccountBoundaryChangedError || !isCurrentAccountEpoch(accountEpoch)) return
+          logger.warn('[sync-provider] Preferences sync initialization failed', getSafeErrorDetails(err))
+        })
+    }
+
     async function init() {
       const initStartedAt = markSyncTimingStart()
       try {
@@ -219,6 +227,10 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
             unsubStatus?.()
             unsubChange = wireChangeHandler(engine)
             unsubStatus = engine.onStatusChange((status: SyncStatus, restored?: boolean) => publishEngineStatus(status, restored))
+          },
+          // The calendar waits for the week start and view, so read them beside its events, not after every domain.
+          onCollectionsListed: () => {
+            if (!wiring.disposed && isCurrentAccountEpoch(accountEpoch)) loadPreferences()
           },
           onDomainLoaded: async (event, readLocalItems) => {
             const applied = await loadDomainIntoStore(event.type, event.local?.current, false, readLocalItems)
@@ -255,11 +267,8 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
             useLabelSuggestionsStore.getState().seedFromVisibleItems()
           })
           .catch((err) => logger.warn('[sync-provider] Label suggestions initialization failed', getSafeErrorDetails(err)))
-        void usePreferencesSyncStore.getState().initialize()
-          .catch((err) => {
-            if (err instanceof AccountBoundaryChangedError || !isCurrentAccountEpoch(accountEpoch)) return
-            logger.warn('[sync-provider] Preferences sync initialization failed', getSafeErrorDetails(err))
-          })
+        // Reads them only if the listing failed; otherwise the engine starts following them here.
+        loadPreferences()
 
         // Wire SyncEngine status
         const statusHandlerStartedAt = nowMs()

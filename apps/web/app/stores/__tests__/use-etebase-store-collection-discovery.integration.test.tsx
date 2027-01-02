@@ -262,6 +262,20 @@ describe('useEtebaseStore collection discovery error state', () => {
     }
   })
 
+  it('reports the listed collections before reading items, and later domains keep the load state of the preferences read beside them', async () => {
+    fakeAccount(existingPlan())
+    const seen: string[] = []
+    await useEtebaseStore.getState().initialize({
+      onCollectionsListed: () => {
+        seen.push('listed:' + useEtebaseStore.getState().collections.calendar.length)
+        useEtebaseStore.setState((state) => ({ domainLoadState: { ...state.domainLoadState, preferences: 'failed' } }))
+      },
+      onDomainLoaded: ({ type }) => { seen.push(type) },
+    })
+    expect(seen).toEqual(['listed:1', 'calendar', 'tasks', 'contacts', 'notes'])
+    expect(useEtebaseStore.getState().domainLoadState.preferences).toBe('failed')
+  })
+
   it('never lists or shows the External sharing approvals collection as a calendar, task list, address book or notebook', async () => {
     const approvals = 'silentsuite.sharing-approvals'
     const { list, create, upload } = fakeAccount({ ...existingPlan(), [approvals]: async () => page([collection('approvals-1', 'Sharing approvals')]) })

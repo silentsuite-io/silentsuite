@@ -202,6 +202,8 @@ export interface InitializeOptions {
   firstDomain?: InitialVisibleDomainKey
   isActive?: () => boolean
   onEngineReady?: (engine: InstanceType<EtebaseCore['SyncEngine']>) => void
+  /** Called once the collections are listed, before any items are read. Not called when the listing failed. */
+  onCollectionsListed?: () => void
   /**
    * Called after each visible domain reaches a terminal ('loaded'/'failed')
    * state and the store's maps + domainLoadState have been published. Lets a
@@ -574,7 +576,8 @@ function buildInitialDomainPublish(
     itemCache,
     itemTypeMap,
     itemCollectionMap,
-    domainLoadState: { ...state.domainLoadState, ...domainLoadState },
+    // Preferences are read beside the visible domains and report their own state.
+    domainLoadState: { ...state.domainLoadState, ...domainLoadState, preferences: state.domainLoadState.preferences },
   }
 }
 
@@ -4924,6 +4927,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       if (!offline) await hydrateListStores(collections, accountEpoch)
       assertCurrentAccountEpoch(accountEpoch)
       diagnostics.completePhase('hydrateLists')
+      options?.onCollectionsListed?.()
 
       // 3. Load items from each visible collection into the cache, one domain
       // at a time. After each domain reaches a terminal state we publish that

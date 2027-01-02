@@ -53,6 +53,7 @@ interface PushOptions {
 }
 
 interface PreferencesSyncActions {
+  /** Reads once per account. A later call only makes the engine, if there is one now, follow what was read. */
   initialize: (force?: boolean) => Promise<void>
   beginRemoteRead: (accountEpoch?: number, operationGeneration?: number) => number | null
   loadFromRemote: (items?: { uid: string; content: string }[], accountEpoch?: number, generation?: number, readGeneration?: number) => Promise<void>
@@ -129,19 +130,34 @@ async function listPreferencesCollections(accountEpoch: number, generation: numb
   const collections = await core.listCollections(etebase.account, COLLECTION_TYPE_PREFERENCES)
   assertCurrentOperation(accountEpoch, generation)
   if (collections.length > 0) {
-    const currentEtebase = useEtebaseStore.getState()
-    if (currentEtebase.account !== etebase.account || currentEtebase.syncEngine !== etebase.syncEngine) return []
+    // The startup read begins before the engine exists; one that started meanwhile is this account's own.
+    const engineChanged = () => !!etebase.syncEngine && useEtebaseStore.getState().syncEngine !== etebase.syncEngine
+    if (useEtebaseStore.getState().account !== etebase.account || engineChanged()) return []
     useEtebaseStore.setState((state) => ({
       collections: { ...state.collections, preferences: collections },
     }))
     assertCurrentOperation(accountEpoch, generation)
     for (const collection of collections) {
       assertCurrentOperation(accountEpoch, generation)
-      if (useEtebaseStore.getState().syncEngine !== etebase.syncEngine) return []
-      await trackPreferencesCollection(etebase.syncEngine, collection.uid, accountEpoch, generation)
+      if (engineChanged()) return []
+      await trackPreferencesCollection(useEtebaseStore.getState().syncEngine, collection.uid, accountEpoch, generation)
     }
   }
   return collections
+}
+
+/** Follows the collections the startup read found before the engine existed. A failure is retried by the next poll. */
+async function trackReadCollections(accountEpoch: number): Promise<void> {
+  const { operationGeneration, recordRemoteReadFailure } = usePreferencesSyncStore.getState()
+  const { syncEngine, collections } = useEtebaseStore.getState()
+  try {
+    for (const collection of collections.preferences) {
+      await trackPreferencesCollection(syncEngine, collection.uid, accountEpoch, operationGeneration)
+    }
+  } catch (err) {
+    if (err instanceof AccountBoundaryChangedError) throw err
+    recordRemoteReadFailure(accountEpoch, operationGeneration)
+  }
 }
 
 async function readRemotePreferenceItems(accountEpoch: number, generation: number): Promise<{ uid: string; content: string }[]> {
@@ -257,8 +273,8 @@ export const usePreferencesSyncStore = create<PreferencesSyncState & Preferences
 
   initialize: (force = false) => {
     const epoch = getAccountEpoch()
-    if (currentOperation?.epoch === epoch) return currentOperation.promise
-    if (!force && get().status !== 'idle' && get().operationEpoch === epoch) return Promise.resolve()
+    if (currentOperation?.epoch === epoch) return currentOperation.promise.then(() => trackReadCollections(epoch))
+    if (!force && get().status !== 'idle' && get().operationEpoch === epoch) return trackReadCollections(epoch)
     const generation = ++operationCounter
     if (!useEtebaseStore.getState().account) {
       set({ status: 'unavailable', integrity: 'unavailable', operationEpoch: epoch, operationGeneration: generation })
