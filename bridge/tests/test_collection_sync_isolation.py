@@ -206,7 +206,7 @@ def test_collection_acknowledgement_preserves_concurrent_edit(tmp_path):
             models.CollectionEntity.id == row.id
         ).execute()
 
-    world.col_mgr.upload.side_effect = edit_during_upload
+    world.col_mgr.transaction.side_effect = edit_during_upload
 
     world.service.push_collection_list()
 
@@ -329,22 +329,20 @@ def test_removed_membership_with_pending_edit_does_not_stop_others(
     removal = _idle_page("list-1")
     removal.removed_memberships = [RemovedCollection(BROKEN)]
     world.collection_pages.append(removal)
-    world.item_mgrs[BROKEN].transaction.side_effect = NotFound("synthetic")
-    world.col_mgr.upload.side_effect = NotFound("synthetic")
 
     world.queue_remote_event(HEALTHY, "remote-new-1", "s1")
-    with pytest.raises(NotFound):
-        world.service.sync()
-    # Pending edits keep the removed collection; it is marked for restoration.
-    assert world.collection(BROKEN).dirty is True
-    assert world.collection(BROKEN).deleted is False
+    world.service.sync()
+    # Nothing can be uploaded there any more, so nothing is tried and nothing fails.
+    assert world.collection(BROKEN).dirty is False
+    assert world.collection(BROKEN).deleted is True
     assert world.collection(HEALTHY).local_stoken == "s1"
 
     world.queue_remote_event(HEALTHY, "remote-new-2", "s2")
-    with pytest.raises(NotFound):
-        world.service.sync()
+    world.service.sync()
 
-    world.col_mgr.upload.assert_called_once()
+    world.item_mgrs[BROKEN].transaction.assert_not_called()
+    world.col_mgr.transaction.assert_not_called()
+    world.col_mgr.upload.assert_not_called()
     assert {row.remote_uid for row in world.items(HEALTHY)} >= {
         "remote-new-1",
         "remote-new-2",
@@ -353,10 +351,7 @@ def test_removed_membership_with_pending_edit_does_not_stop_others(
     assert models.User.get_by_id(world.user.id).stoken == "list-idle"
     kept = models.ItemEntity.get_by_id(pending.id)
     assert kept.dirty is True
-    assert world.collection(BROKEN).dirty is True
-    assert "Collection upload failed; other collections continue (NotFound)" in (
-        caplog.text
-    )
+    assert "A collection was removed elsewhere; its unsent edits are kept" in caplog.text
     _assert_private(caplog)
 
 

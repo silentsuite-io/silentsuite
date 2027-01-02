@@ -1,5 +1,6 @@
 """Changes that a collection refuses since the member may only read it.
 
+So do changes waiting for a collection that was deleted or left elsewhere.
 They can be downloaded and discarded on the dashboard. Real code under test: the
 file-backed cache, the DAV application and the dashboard routes. Stubbed: the SDK
 managers. All literals are synthetic.
@@ -19,6 +20,7 @@ from silentsuite_bridge import refused_changes
 from silentsuite_bridge.local_cache import models
 from silentsuite_bridge.web import Web, _dashboard_csrf_token, _render_dashboard
 from tests.dav_fixtures import SdkItem, dav_world  # noqa: F401
+from tests.mock_etebase import RemovedCollection
 from tests.test_carddav_remote_delete_convergence import SYNC_REPORT, _vcard
 from tests.test_macos_dav_discovery import DAV, USERNAME
 from tests.test_web_dashboard import NODE, _extract_js_function, _post_environ
@@ -481,7 +483,7 @@ def test_refused_items_with_queued_rename_need_independent_access_check(shared, 
     queued, rows = _collection().eb_col, _rows()
     assert refused_changes.pending(USERNAME) == []
 
-    world.remote.col_mgr.upload.side_effect = etebase_python.Error(REFUSED)
+    world.remote.col_mgr.transaction.side_effect = etebase_python.Error(REFUSED)
     with pytest.raises(etebase_python.Error, match=REFUSED):
         world.service().sync()
 
@@ -560,3 +562,99 @@ def test_second_rename_during_discard_preserves_both_metadata_and_items(shared):
     assert world.service().get("shared").meta["name"] == "Second name"
     assert _rows() == rows
     assert _post("download", entry)[0] == 409
+
+
+def _waiting_edits(world, access_level=READ_WRITE):
+    """One edited and one new contact that were not uploaded yet, and one synced one."""
+    row = world.add_collection("shared", access_level=access_level)
+    for uid in ("edited", "untouched"):
+        world.add_item(row, uid)
+    assert world.request("PUT", SHARED + "edited.vcf", _vcard("edited", "Changed")).status in (201, 204)
+    assert world.request("PUT", SHARED + "new.vcf", _vcard("new", "Local only")).status == 201
+    world.remote.item_mgr.fetch_updates.return_value = SimpleNamespace(data=[])
+
+
+def _tombstone(world):
+    current = world.remote.store.load(_collection().eb_col)
+    current.delete()
+    return current
+
+
+@pytest.fixture(params=["deleted", "left"])
+def gone(request, dav_world):
+    """The collection was deleted, or this member removed from it, while edits waited."""
+    _waiting_edits(dav_world)
+    if request.param == "deleted":
+        dav_world.remote.queue_collection_page(_tombstone(dav_world), stoken="list-gone")
+    else:
+        dav_world.remote.queue_collection_page(stoken="list-gone")
+        dav_world.remote.collection_pages[-1].removed_memberships = [RemovedCollection("shared")]
+    return dav_world
+
+
+def _assert_nothing_uploaded(world):
+    world.remote.item_mgr.transaction.assert_not_called()
+    world.remote.col_mgr.upload.assert_not_called()
+
+
+def test_edits_waiting_for_a_collection_that_is_gone_can_be_downloaded_and_discarded(gone):
+    gone.service().sync()
+
+    assert gone.request("PROPFIND", SHARED).status == 404
+    assert gone.request("PUT", SHARED + "later.vcf", _vcard("later", "Later")).status >= 400
+    _assert_nothing_uploaded(gone)
+    gone.remote.col_mgr.transaction.assert_not_called()
+    entry = _pending()
+    assert (entry["name"], entry["count"], entry["deleted"]) == ("Contacts", 2, 0)
+    assert "Contacts is no longer available. 2 changes refused. <button" in _render_dashboard()
+    status, _headers, body = _post("download", entry)
+    assert status == 200
+    assert b"Changed" in body and b"Local only" in body
+
+    assert _discard(entry) is True
+
+    assert refused_changes.pending(USERNAME) == []
+    assert not models.ItemEntity.select().where(models.ItemEntity.dirty | models.ItemEntity.new).exists()
+    gone.service().sync()
+    _assert_nothing_uploaded(gone)
+
+
+def test_waiting_edits_are_uploaded_when_the_collection_comes_back(gone):
+    back = gone.remote.store.load(_collection().eb_col)
+    back.stoken = "restored"
+    gone.service().sync()
+    gone.remote.queue_collection_page(back, stoken="list-back")
+
+    gone.service().sync()
+
+    (sent, _deps, _options) = gone.remote.item_mgr.transaction.call_args.args
+    assert len(sent) == 2 and "remote-edited" in [item.uid for item in sent]
+    assert not _collection().deleted
+    assert refused_changes.pending(USERNAME) == []
+    assert b"Changed" in gone.request("GET", SHARED + "edited.vcf").body
+
+
+def test_collection_an_earlier_version_kept_after_its_deletion_is_settled(dav_world):
+    _waiting_edits(dav_world)
+    # That version ignored the deletion and queued the unchanged collection instead.
+    models.CollectionEntity.update(dirty=True).execute()
+    tombstone = _tombstone(dav_world)
+    dav_world.remote.col_mgr.transaction.side_effect = etebase_python.Error("Items failed to validate")
+    dav_world.remote.col_mgr.fetch.side_effect = lambda _uid: copy.deepcopy(tombstone)
+
+    dav_world.service().sync()
+
+    _assert_nothing_uploaded(dav_world)
+    assert _pending()["count"] == 2
+    assert dav_world.request("PROPFIND", SHARED).status == 404
+
+
+def test_edits_in_a_collection_deleted_here_are_not_listed(dav_world):
+    _waiting_edits(dav_world, CollectionAccessLevel.Admin)
+    assert dav_world.request("DELETE", SHARED).status == 200
+    dav_world.remote.queue_collection_page(_tombstone(dav_world), stoken="list-gone")
+
+    dav_world.service().sync()
+
+    assert _collection().deleted and not _collection().dirty
+    assert refused_changes.pending(USERNAME) == []
