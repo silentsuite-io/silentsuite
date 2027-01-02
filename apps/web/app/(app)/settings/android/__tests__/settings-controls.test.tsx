@@ -341,7 +341,7 @@ describe('Android Settings', () => {
       ...healthy, connectedCalendarsEnabled: enabled,
       integrations: { ...healthy.integrations, calendar: { ...integration, availability: 'permissionRequired' } },
     }))
-    await screen.findByRole('button', { name: 'Fix' })
+    await screen.findByRole('button', { name: 'Fix permissions' })
     const toggle = screen.getByRole('switch', { name: 'Sync connected calendars to Android' })
     if (enabled) {
       expect(toggle).toBeChecked()
@@ -362,7 +362,7 @@ describe('Android Settings', () => {
         tasks: { ...integration, mode: 'webOnly', availability: 'unavailable' },
       },
     }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Fix' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Fix permissions' }))
     expect(bridge.commands.at(-1)).toMatchObject({ operation: 'openIntegrationPermissions', args: { type: 'calendar' } })
     expect(screen.queryByText('Install Tasks.org')).toBeNull()
     expect(screen.getByText('Waiting for Android')).toBeInTheDocument()
@@ -475,8 +475,9 @@ describe('Android Settings', () => {
     window.history.replaceState({}, '', '/settings/')
     window.history.pushState({}, '', '/settings/android/#transfers')
     const url = window.location.href
-    expect(acceptGuideOffer(bumpAccountEpoch())).toBe(true)
+    bumpAccountEpoch()
     const bridge = installTransfers(['calendar'], { state: 'running', id, done: 1, total: 2 })
+    fireEvent.click(await screen.findByText('Get started'))
     fireEvent.click(await screen.findByText('From a file'))
     fireEvent.click(screen.getByText('Import calendars · ICS'))
     await screen.findByText(/Copying/)
@@ -499,8 +500,8 @@ describe('Android Settings', () => {
     expect(acceptGuideOffer(epoch)).toBe(true)
     expect(acceptGuideOffer(epoch)).toBe(false)
     installTransfers(['calendar'])
-    expect(await screen.findByText('Bring your data')).toBeVisible()
-    fireEvent.click(screen.getByText('Not now'))
+    expect(await screen.findByText('Start a new calendar')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Close guide' }))
     expect(await screen.findByText('Family')).toBeVisible()
     expect(takeGuideOffer(epoch)).toBe(false)
     fireEvent.click(screen.getByText('Get started'))
@@ -1427,6 +1428,27 @@ describe('Android Settings', () => {
     window.dispatchEvent(new Event('focus'))
     await waitFor(() => expect(screen.queryByRole('switch', { name: 'Faster calendar updates' })).toBeNull())
   }, 10_000)
+
+  it('waits for the first calendar success in App + Android even after Sync now returns', async () => {
+    const refresh = vi.spyOn(useSyncStore.getState(), 'simulateSyncCycle').mockReturnValue(true)
+    try {
+      let synced = false
+      const bridge = repairBridge(() => ({ ...healthy, integrations: { ...healthy.integrations, calendar: {
+        ...integration, status: synced ? { label: 'SYNCED', lastSuccessAt: Date.now() } : { label: 'NEVER_SYNCED', lastSuccessAt: null },
+      } } }))
+      const sync = await screen.findByRole('button', { name: /Sync now.*All synced types/ })
+      expect(screen.queryByText('Open calendar app')).toBeNull()
+      fireEvent.click(sync)
+      const request = bridge.commands.at(-1)!
+      expect(request.operation).toBe('syncAll')
+      act(() => bridge.reply({ version: 1, id: request.id, ok: true, result: null }))
+      await waitFor(() => expect(bridge.commands.at(-1)?.operation).toMatch(/^read/))
+      expect(bridge.commands.some(c => c.operation === 'openSystemApp')).toBe(false)
+      synced = true
+      fireEvent(window, new Event('systemsyncchange'))
+      await waitFor(() => expect(bridge.commands.at(-1)).toMatchObject({ operation: 'openSystemApp', args: { type: 'calendar' } }))
+    } finally { refresh.mockRestore() }
+  })
 
   it('opens the phone app of a type kept in both places and says when there is none', async () => {
     const bridge = repairBridge(() => ({ ...healthy, integrations: { ...healthy.integrations,

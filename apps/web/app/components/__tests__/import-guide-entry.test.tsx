@@ -13,6 +13,7 @@ const state = {
 }
 vi.mock('@/app/stores/use-auth-store', () => ({ useAuthStore: Object.assign((select: (s: typeof state) => unknown) => select(state), { getState: () => state }) }))
 vi.mock('@/app/stores/use-etebase-store', () => ({ useEtebaseStore: (select: (s: typeof state) => unknown) => select(state) }))
+vi.mock('../first-calendar', () => ({ default: ({ close }: { close: () => void }) => <button onClick={close}>First calendar</button> }))
 vi.mock('../import-guide', () => ({ ImportGuide: ({initial,onExit}: {initial:string;onExit:(status: string) => void}) =>
   <button onClick={() => onExit('pending')}>{initial}</button> }))
 const page = <ImportGuideEntry>Calendar</ImportGuideEntry>
@@ -29,8 +30,8 @@ it('waits for the last domain and opens only once on signup', async () => {
   first.unmount()
   state.domainLoadState.contacts = 'loaded'
   renderWithIntl(page)
-  fireEvent.click(await screen.findByText('source'))
-  expect(readGuide('owner')).toBe('pending')
+  fireEvent.click(await screen.findByText('First calendar'))
+  expect(readGuide('owner')).toBe('closed')
   expect(screen.getByText('Calendar')).toBeVisible()
 })
 it('never prompts an existing or populated account', () => {

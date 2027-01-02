@@ -80,6 +80,7 @@ const EMAIL_RESEND_COOLDOWN_MS = 3 * 60_000
 const methodOrder = (id: string) => ((({ 'BTC-CHAIN': 0, BTC: 0, 'BTC-LN': 1, 'XMR-CHAIN': 2 }) as Record<string, number>)[id] ?? 3)
 
 type EmailProofContext = {
+  desktop?: boolean
   hasReferral?: true
   // A partner link or a link opened in another browser may have benefits bound
   // to this request. Keep its ID for resends without storing the code.
@@ -2000,7 +2001,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
     void (async () => {
       const { ownership, offer, options } = await continuation.load()
       if (cancelled) return
-      prepareSignupDraft(context.email, context.wantsProductUpdates, context.rememberDevice)
+      prepareSignupDraft(context.email, context.wantsProductUpdates, context.rememberDevice, context.desktop === true)
       offerQuoteRef.current = null
       setQuoteNeedsProof(ownership.referralDays !== undefined || !!ownership.partnerBonus)
       // Quotes may omit referral days both after a decline and for a valid member invitation.
@@ -2227,6 +2228,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
     const requestId = previous && previous.email === identifier && previous.code === code ? previous.requestId : crypto.randomUUID()
     unconfirmedInvite.current = code ? { email: identifier, code, requestId } : null
     const context: EmailProofContext = {
+      ...(window.location.hash === '#desktop' && { desktop: true }),
       ...(referralCode && { hasReferral: true as const }),
       ...(!referralCode && affiliateCode && { keepsRequestId: true as const }),
       email: identifier,

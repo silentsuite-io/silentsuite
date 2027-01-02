@@ -108,6 +108,7 @@ import { ReportFailureLink } from '@/app/components/report-failure-link'
 // ---------------------------------------------------------------------------
 
 interface EventDialogProps {
+  initialCalendarId?: string
   /** 'create' or 'edit' mode */
   mode: 'create' | 'edit'
   /** Pre-filled start date (from the clicked time slot, or where an existing event was dragged) */
@@ -320,6 +321,7 @@ function createFailureMessage(err: unknown): 'unconfirmedSave' | 'notSaved' | nu
 // ---------------------------------------------------------------------------
 
 export function EventDialog({
+  initialCalendarId,
   mode,
   startDate: initialStartDate,
   endDate: initialEndDate,
@@ -533,7 +535,7 @@ export function EventDialog({
     : undefined
   const defaultCalendarId = useCalendarListStore((s) => s.defaultCalendarId)
   const [selectedCalendarId, setSelectedCalendarId] = useState(
-    isEdit ? (event.calendarId ?? defaultCalendarId) : defaultCalendarId,
+    isEdit ? (event.calendarId ?? defaultCalendarId) : (initialCalendarId ?? defaultCalendarId),
   )
 
   // Only calendars that take new events are offered as targets; an edited

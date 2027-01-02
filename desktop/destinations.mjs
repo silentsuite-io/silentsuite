@@ -13,6 +13,9 @@ export function browserDestination(target, { origin, docsOrigin, paths, bridgeRe
   if (url.origin === origin) {
     const signupPath = url.pathname.startsWith('/signup/') && !/%(?:2f|5c|25)/i.test(url.pathname)
     if (!paths.includes(url.pathname) && !signupPath) return null
+    // Supply a fixed layout hint only on a clean signup link. Never pass
+    // caller-controlled query strings or fragments to the browser.
+    if (target === origin + '/signup/') return origin + '/signup/#desktop'
   } else if (url.origin !== docsOrigin) {
     return null
   }

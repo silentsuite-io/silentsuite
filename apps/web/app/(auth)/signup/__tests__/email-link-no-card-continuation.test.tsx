@@ -291,6 +291,29 @@ describe('email-link seven-day no-card continuation', () => {
     expect(localStorage.getItem('silentsuite-signup-email-proof')).toBeNull()
   })
 
+  it('restores the desktop layout only from the matching emailed request without a fragment', async () => {
+    window.history.replaceState({}, '', '/signup/#desktop')
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 202 })))
+    const first = render(<SignupPage />)
+    const email = 'desktop@example.test'
+    fireEvent.change(screen.getByLabelText(/^email$/i), { target: { value: email } })
+    const next = screen.getByRole('button', { name: /^continue$/i })
+    await waitFor(() => expect(next).toBeEnabled())
+    fireEvent.click(next)
+    await screen.findByText(/Check your email and open/)
+    const [id] = Object.keys(JSON.parse(localStorage.getItem('silentsuite-signup-email-proof')!))
+    first.unmount()
+    sessionStorage.clear()
+    authState.prepareSignupDraft.mockClear()
+    vi.stubGlobal('fetch', vi.fn(async input => String(input).endsWith('/consume?partnerBonus=1')
+      ? Response.json({ contractVersion: 2, emailOwnershipToken: ownershipToken, expiresAt: '2099-01-01T00:00:00Z' })
+      : Response.json({ available: String(input).endsWith('/auth/signup/free') })))
+    window.history.replaceState({}, '', `/signup?token=link-token&request_id=${id}`)
+    render(<SignupPage />)
+    await screen.findByLabelText(/^password$/i)
+    expect(authState.prepareSignupDraft).toHaveBeenCalledWith(email, false, expect.any(Boolean), true)
+  })
+
   it('updates only the matching waiting tab without granting signup authority', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 202 })))
     render(<SignupPage />)
@@ -2863,7 +2886,7 @@ describe('email-link seven-day no-card continuation', () => {
       expect(consumeCalls()).toEqual([{ contractVersion: 2, email: 'phone@example.test', token: 'link-token' }])
       const offerCall = vi.mocked(fetch).mock.calls.find(([input]) => String(input).endsWith('/auth/offers/v2?partnerBonus=1'))!
       expect(JSON.parse(String(offerCall[1]?.body))).toMatchObject({ email: 'phone@example.test', requestId })
-      expect(authState.prepareSignupDraft).toHaveBeenCalledWith('phone@example.test', false, true)
+      expect(authState.prepareSignupDraft).toHaveBeenCalledWith('phone@example.test', false, true, false)
     })
 
     it('refuses without saying why, lets the person try another address, and spends nothing on a mismatch', async () => {

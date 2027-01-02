@@ -376,6 +376,25 @@
     "offline": "Sei offline. Riconnettiti per caricare questo elenco.",
     "retry": "Riprova"
   },
+  "FirstCalendar": {
+    "title": "Importa il tuo calendario",
+    "phone": "Sul tuo telefono Android",
+    "computer": "Su questo computer",
+    "other": "Altra app",
+    "ics": "File (.ics)",
+    "create": "Crea un calendario",
+    "ready": "Il calendario è pronto",
+    "add": "Aggiungi un evento",
+    "google": "SilentSuite non può restare collegato a Google. Gli eventi vengono copiati una sola volta.",
+    "scan": "Scansiona il codice e installa SilentSuite. Accedi con lo stesso account e aggiungi un evento al calendario SilentSuite.",
+    "open": "Apri la tua app calendario",
+    "pick": "Crea un evento e scegli {name}.",
+    "noPlus": "Non vedi il tasto +? Prova un’app come Fossify Calendar.",
+    "hint": "Ancora in attesa? Verifica di aver scelto {name} sotto SilentSuite.",
+    "try": "Prova il calendario",
+    "inApp": "Usa SilentSuite per gli eventi",
+    "waiting": "In attesa del primo evento…"
+  },
   "ImportGuide": {
     "clearOrDelete": "Svuota o elimina elenchi",
     "clearOrDeleteHint": "Svuota un calendario, un elenco o una rubrica, oppure elimina le raccolte aggiuntive con tutto il loro contenuto.",
@@ -401,7 +420,7 @@
     "apps": "Le tue app",
     "copy": "È una copia unica. Gli originali rimangono dove sono.",
     "calendarHelp": {
-      "google": "In Google Calendar, apri Impostazioni → Importazione ed esportazione → Esporta. Estrai i file .ics dallo ZIP e selezionali qui sotto.",
+      "google": "Sul computer, apri Google Calendar e vai a Impostazioni → Importazione ed esportazione → Esporta. Estrai i file .ics dallo ZIP e selezionali qui sotto.",
       "apple": "Sul Mac, seleziona un calendario in Calendario, scegli File → Esporta → Esporta e seleziona il file .ics qui sotto.",
       "outlook": "Salva il calendario di Outlook come file .ics e selezionalo qui sotto.",
       "file": "Seleziona i file .ics della tua vecchia app di calendario."
@@ -1431,6 +1450,7 @@
       "contacts": "Rubriche"
     },
     "syncNow": "Sincronizza ora",
+    "fixPermissions": "Correggi autorizzazioni",
     "permissions": "Controlla autorizzazioni",
     "lastIssue": "Ultimo problema di sincronizzazione · {reason} · {time}",
     "previousIssue": "Problema di sincronizzazione risolto · {reason} · {time}",

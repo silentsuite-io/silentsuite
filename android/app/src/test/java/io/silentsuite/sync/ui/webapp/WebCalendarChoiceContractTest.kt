@@ -9,6 +9,16 @@ import org.junit.Test
 import org.w3c.dom.Element
 
 class WebCalendarChoiceContractTest {
+    @Test fun firstCalendarWatchRequiresAnExactCollectionAndSession() {
+        val watch = WebSettingsProtocol.Operation.readFirstCalendarEvent
+        val args = mapOf("uid" to "my_calendar", "token" to "a525d941-3a65-45df-9298-6285e807c280")
+        assertTrue(watch.accepts(args))
+        assertFalse(watch.accepts(args - "uid"))
+        assertFalse(watch.accepts(args + ("uid" to "")))
+        assertFalse(watch.accepts(args + ("token" to "invalid")))
+        assertFalse(watch.accepts(args + ("account" to "another")))
+    }
+
     @Test fun unreadableProfilesExplainTheRefusalInSetupSignOutAndSystemSettings() {
         val ui = File("src/main/java/io/silentsuite/sync/ui")
         for (host in listOf("webapp/WebCalendarPrompts.kt", "webapp/WebCalendarNotice.kt",
@@ -22,7 +32,7 @@ class WebCalendarChoiceContractTest {
     @Test
     fun systemCommandsRequireTheMatchingTypeRoute() {
         val commands = setOf("readSystemSync", "syncSystemType", "openSystemApp")
-        val androidOnly = setOf("setAppLanguage", "readCredits", "readLicense", "reviewWebAppData", "confirmWebDataDeletion",
+        val androidOnly = setOf("readFirstCalendarEvent", "setAppLanguage", "readCredits", "readLicense", "reviewWebAppData", "confirmWebDataDeletion",
             "readTransfers", "importCollection", "exportData", "readGuideStatus", "reviewGuide", "startGuide", "decideGuide",
             "readReportPreview", "useReport", "useDebugInfo", "saveReportDraft", "readReportDraft")
         val shared = setOf("readPresentation", "takeDestination", "readNavigation", "syncAll", "readReminders", "beginReminders",
