@@ -671,7 +671,7 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
         return local
     }
 
-    // Used by local import only. Sync must never contact hosts named in a vCard.
+    // Not used by sync or file import: neither may contact hosts named in a vCard.
 
     class ResourceDownloader(internal var context: Context) : Contact.Downloader {
 

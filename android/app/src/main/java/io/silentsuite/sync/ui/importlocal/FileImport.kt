@@ -10,7 +10,6 @@ import at.bitfire.vcard4android.Contact
 import at.bitfire.vcard4android.ContactsStorageException
 import ezvcard.io.CannotParseException
 import io.silentsuite.sync.resource.*
-import io.silentsuite.sync.syncadapter.ContactsSyncManager
 import io.silentsuite.sync.ui.webapp.WebTransfers
 import io.silentsuite.sync.utils.TaskProviderHandling
 import java.io.IOException
@@ -160,8 +159,8 @@ internal suspend fun importFileEntries(
             }
         } else if (identity.collectionType == ETEBASE_TYPE_ADDRESS_BOOK) {
             val uidToLocalId = HashMap<String?, Long>()
-            val downloader = ContactsSyncManager.ResourceDownloader(context)
-            val parseResult = Contact.fromReaderLenient(importReader, downloader, missingUid)
+            // No downloader, as in sync: a photo link stays a link, so its host never learns who imports.
+            val parseResult = Contact.fromReaderLenient(importReader, null, missingUid)
             val contacts = parseResult.contacts
             result.failed = parseResult.failed.toLong()
 
