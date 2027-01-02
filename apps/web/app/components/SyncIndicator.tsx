@@ -1,7 +1,7 @@
 'use client'
 
 import { usePhoneLayout } from '@/app/hooks/use-match-media'
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { useTranslations } from 'next-intl'
 import { useSyncFailures } from '@/app/lib/sync-activity'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
@@ -11,6 +11,7 @@ import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { ACTIVITY_DOMAINS } from '@/app/lib/activity-log'
 import { busyDot, useSystemSyncProgress } from './android-sync-status'
+import { useHoverText } from './hover-text'
 import { ReportFailureLink } from './report-failure-link'
 import { RefreshCw } from 'lucide-react'
 import { useSyncStore } from '@/app/stores/use-sync-store'
@@ -74,9 +75,6 @@ export function SyncIndicator() {
   const preferenceIntegrity = usePreferencesSyncStore((s) => s.integrity)
   const systemProgress = useSystemSyncProgress()
   const system = useTranslations('SystemSync')
-  const [showTooltip, setShowTooltip] = useState(false)
-  const [tooltipText, setTooltipText] = useState('')
-  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
   const online = useSyncStore(s => s.isOnline)
   const repeatedFailure = useSyncFailures(s => s.epoch === getAccountEpoch() && s.count >= 2)
@@ -157,27 +155,20 @@ export function SyncIndicator() {
     }
   }, [handleSync, isSyncing, isOffline])
 
-  // Update tooltip text on an interval while visible so relative times stay fresh
-  useEffect(() => {
-    if (showTooltip) {
-      const update = () => {
-        const lastSuccess = hasLocalCopy && lastSyncedAt && (isOffline || isError)
-          ? ' · ' + t('syncedAgo', { time: formatTimeAgo(lastSyncedAt, t) }) : ''
-        setTooltipText(getTooltipText(t, syncStatus, lastSyncedAt, error, pendingQueueCount, partialLoad, heldQueueCount) + lastSuccess)
-      }
-      update()
-      intervalRef.current = setInterval(update, 1000)
-    }
-    return () => {
-      if (intervalRef.current) clearInterval(intervalRef.current)
-    }
-  }, [t, showTooltip, hasLocalCopy, isOffline, isError, syncStatus, lastSyncedAt, error, pendingQueueCount, partialLoad, heldQueueCount])
+  const statusText = () => {
+    const lastSuccess = hasLocalCopy && lastSyncedAt && (isOffline || isError)
+      ? ' · ' + t('syncedAgo', { time: formatTimeAgo(lastSyncedAt, t) }) : ''
+    return getTooltipText(t, syncStatus, lastSyncedAt, error, pendingQueueCount, partialLoad, heldQueueCount) + lastSuccess
+  }
+  const statusRef = useHoverText(statusText)
+  const buttonRef = useHoverText(() => `${t('syncNow')}\n${statusText()}`)
 
   return (
     <div
       className="relative max-md:static flex items-center gap-1.5"
-      onMouseEnter={() => setShowTooltip(true)}
-      onMouseLeave={() => setShowTooltip(false)}
+      ref={statusRef}
+      data-hover-text=""
+      data-tap-text
     >
       {/* Status dot with smooth transition */}
       <div className="relative">
@@ -212,6 +203,8 @@ export function SyncIndicator() {
       )}
       {isError && (
         <button
+          ref={statusRef}
+          data-hover-text=""
           onClick={handleSync}
           className="hidden text-xs text-rose-400 hover:text-rose-300 [@container(min-width:46rem)]:inline"
         >
@@ -235,9 +228,11 @@ export function SyncIndicator() {
       <button
         onClick={handleSync}
         disabled={isSyncing || isOffline}
-        className="rounded-md p-1.5 min-h-[44px] min-w-[44px] md:min-h-0 md:min-w-0 flex items-center justify-center text-[rgb(var(--muted))] transition-colors hover:bg-[rgb(var(--surface))] hover:text-[rgb(var(--foreground))] disabled:cursor-not-allowed disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+        // Off, it leaves the pointer to the status around it.
+        className="rounded-md p-1.5 min-h-[44px] min-w-[44px] md:min-h-0 md:min-w-0 flex items-center justify-center text-[rgb(var(--muted))] transition-colors hover:bg-[rgb(var(--surface))] hover:text-[rgb(var(--foreground))] disabled:pointer-events-none disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
         aria-label={t('syncNow')}
-        title={t('syncNow')}
+        ref={buttonRef}
+        data-hover-text=""
       >
         <RefreshCw
           className={`h-3.5 w-3.5 transition-transform duration-300 ${compact ? (turning ? 'android-sync-turn' : '') : isSyncing ? 'animate-spin' : ''}`}
@@ -247,13 +242,6 @@ export function SyncIndicator() {
           }}
         />
       </button>
-
-      {showTooltip && (
-        <div className="absolute top-full right-0 z-50 mt-2 max-md:max-w-full md:whitespace-nowrap rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--background))] px-2.5 py-1.5 text-xs text-[rgb(var(--foreground))] shadow-md">
-          {tooltipText}
-          <div className="absolute bottom-full max-md:hidden right-3 border-4 border-transparent border-b-[rgb(var(--border))]" />
-        </div>
-      )}
     </div>
   )
 }

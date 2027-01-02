@@ -69,7 +69,7 @@ describe('NotebookListPanel', () => {
   it('creates a new notebook with a custom color', async () => {
     mockEtebaseState.createCollection.mockResolvedValueOnce('new')
     renderWithIntl(<NotebookListPanel />)
-    fireEvent.click(screen.getByLabelText('Add notebook'))
+    fireEvent.click(screen.getByLabelText('New notebook'))
     const input = screen.getByRole('textbox')
     fireEvent.change(input, { target: { value: 'Travel' } })
     fireEvent.blur(input)
@@ -227,7 +227,7 @@ describe('NotebookListPanel', () => {
     mockEtebaseState.createCollection.mockResolvedValue('notes-3')
     renderWithIntl(<NotebookListPanel />)
 
-    fireEvent.click(screen.getByLabelText('Add notebook'))
+    fireEvent.click(screen.getByLabelText('New notebook'))
     const input = screen.getByLabelText('Notebook name')
     fireEvent.change(input, { target: { value: 'Recipes' } })
     fireEvent.keyDown(input, { key: 'Enter' })
@@ -238,7 +238,7 @@ describe('NotebookListPanel', () => {
 
   it('sizes the new notebook name field at 16px below md and on touch screens, so iOS Safari does not zoom in', () => {
     renderWithIntl(<NotebookListPanel />)
-    fireEvent.click(screen.getByLabelText('Add notebook'))
+    fireEvent.click(screen.getByLabelText('New notebook'))
     const classes = screen.getByLabelText('Notebook name').className.split(/\s+/)
     expect(classes).toEqual(expect.arrayContaining(['text-xs', 'max-md:text-base', '[@media(pointer:coarse)]:text-base']))
   })
@@ -256,7 +256,7 @@ describe('NotebookListPanel', () => {
 
   it('turns off browser writing aids on the new notebook name field, as on the note title', () => {
     renderWithIntl(<NotebookListPanel />)
-    fireEvent.click(screen.getByLabelText('Add notebook'))
+    fireEvent.click(screen.getByLabelText('New notebook'))
     const field = screen.getByLabelText('Notebook name')
     for (const [attribute, value] of Object.entries(writingAidsOff)) expect(field).toHaveAttribute(attribute, value)
   })
@@ -273,7 +273,7 @@ describe('NotebookListPanel', () => {
     mockEtebaseState.createCollection.mockResolvedValue('notes-4')
     renderWithIntl(<NotebookListPanel />)
 
-    fireEvent.click(screen.getByLabelText('Add notebook'))
+    fireEvent.click(screen.getByLabelText('New notebook'))
     const input = screen.getByLabelText('Notebook name')
     fireEvent.change(input, { target: { value: 'Recipes' } })
     fireEvent.keyDown(input, { key: 'Enter' })
@@ -294,7 +294,7 @@ describe('NotebookListPanel', () => {
         .then((uid) => { returned = true; return uid }, (error: Error) => { returned = true; throw error }),
     )
     const view = renderWithIntl(<NotebookListPanel />)
-    fireEvent.click(screen.getByLabelText('Add notebook'))
+    fireEvent.click(screen.getByLabelText('New notebook'))
     const input = screen.getByLabelText('Notebook name')
     fireEvent.change(input, { target: { value: 'Recipes' } })
     fireEvent.keyDown(input, { key: 'Enter' })
@@ -311,7 +311,7 @@ describe('NotebookListPanel', () => {
 
   /** Types a name into the add field of whatever panel is mounted and presses Enter. */
   function submitNotebook(name: string) {
-    if (!screen.queryByLabelText('Notebook name')) fireEvent.click(screen.getByLabelText('Add notebook'))
+    if (!screen.queryByLabelText('Notebook name')) fireEvent.click(screen.getByLabelText('New notebook'))
     const input = screen.getByLabelText('Notebook name')
     fireEvent.change(input, { target: { value: name } })
     fireEvent.keyDown(input, { key: 'Enter' })
@@ -352,7 +352,7 @@ describe('NotebookListPanel', () => {
   it('keeps focus on Create for retry and returns it to Add after success', async () => {
     mockEtebaseState.createCollection.mockResolvedValueOnce(null).mockResolvedValueOnce('notes-4')
     renderWithIntl(<NotebookListPanel />)
-    const add = screen.getByLabelText('Add notebook')
+    const add = screen.getByLabelText('New notebook')
     fireEvent.click(add)
     fireEvent.change(screen.getByLabelText('Notebook name'), { target: { value: 'Travel' } })
     const create = screen.getByRole('button', { name: 'Create' })
@@ -413,7 +413,7 @@ describe('NotebookListPanel', () => {
   it('returns focus to "+" after Enter adds a notebook', async () => {
     mockEtebaseState.createCollection.mockResolvedValue('notes-4')
     renderWithIntl(<NotebookListPanel />)
-    const add = screen.getByRole('button', { name: 'Add notebook' })
+    const add = screen.getByRole('button', { name: 'New notebook' })
 
     fireEvent.click(add)
     const input = screen.getByLabelText('Notebook name')
@@ -429,7 +429,7 @@ describe('NotebookListPanel', () => {
   it('does not open the field again while the Enter that added a notebook is still held', async () => {
     mockEtebaseState.createCollection.mockResolvedValue('notes-4')
     renderWithIntl(<NotebookListPanel />)
-    const add = screen.getByRole('button', { name: 'Add notebook' })
+    const add = screen.getByRole('button', { name: 'New notebook' })
     fireEvent.click(add)
     submitNotebook('Recipes')
     await vi.waitFor(() => expect(add).toHaveFocus())
@@ -441,7 +441,7 @@ describe('NotebookListPanel', () => {
 
   it('leaves Enter and Escape in the add field to an input method that is composing', () => {
     renderWithIntl(<NotebookListPanel />)
-    fireEvent.click(screen.getByRole('button', { name: 'Add notebook' }))
+    fireEvent.click(screen.getByRole('button', { name: 'New notebook' }))
     const input = screen.getByLabelText('Notebook name')
     fireEvent.change(input, { target: { value: 'Reci' } })
     fireEvent.keyDown(input, { key: 'Enter', isComposing: true })
@@ -453,7 +453,7 @@ describe('NotebookListPanel', () => {
 
   it('returns focus to "+" after Escape, without adding a notebook', () => {
     renderWithIntl(<NotebookListPanel />)
-    const add = screen.getByRole('button', { name: 'Add notebook' })
+    const add = screen.getByRole('button', { name: 'New notebook' })
 
     fireEvent.click(add)
     const input = screen.getByLabelText('Notebook name')
@@ -469,7 +469,7 @@ describe('NotebookListPanel', () => {
     mockEtebaseState.createCollection.mockResolvedValue(null)
     renderWithIntl(<NotebookListPanel />)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Add notebook' }))
+    fireEvent.click(screen.getByRole('button', { name: 'New notebook' }))
     const input = screen.getByLabelText('Notebook name')
     fireEvent.change(input, { target: { value: 'Recipes' } })
     fireEvent.keyDown(input, { key: 'Enter' })
@@ -480,7 +480,7 @@ describe('NotebookListPanel', () => {
 
   it('draws a token-colored ring on the add field in place of no outline', () => {
     renderWithIntl(<NotebookListPanel />)
-    fireEvent.click(screen.getByRole('button', { name: 'Add notebook' }))
+    fireEvent.click(screen.getByRole('button', { name: 'New notebook' }))
     const input = screen.getByLabelText('Notebook name')
     expect(input.className).toContain('focus:ring-[rgb(var(--focus-ring))]')
     expect(input.className).not.toMatch(/(^|\s)outline-none(\s|$)/)
@@ -488,7 +488,7 @@ describe('NotebookListPanel', () => {
 
   it('gives the add button a mobile-only 44px hit area', () => {
     renderWithIntl(<NotebookListPanel />)
-    const add = screen.getByRole('button', { name: 'Add notebook' })
+    const add = screen.getByRole('button', { name: 'New notebook' })
     expect(add.className).toContain('max-md:min-h-[44px]')
     expect(add.className).toContain('max-md:min-w-[44px]')
     expect(add.className).not.toMatch(/(^|\s)min-h-\[44px\](\s|$)/)

@@ -1137,7 +1137,7 @@ describe('NotesPage', () => {
     namesTarget('Alpha')
     expect(newNote()).toHaveAccessibleDescription('in Alpha')
     // The tooltip names the destination without a second visible label.
-    expect(newNote()).toHaveAttribute('title', 'in Alpha')
+    expect(newNote()).toHaveAttribute('data-hover-text', 'New note in Alpha')
 
     // The open note's notebook beats the alphabetical fallback.
     fireEvent.click(screen.getByRole('button', { name: /In Zulu/ }))
@@ -1169,7 +1169,7 @@ describe('NotesPage', () => {
       deleteCollection: vi.fn(),
       updateCollectionMeta: vi.fn(),
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Add notebook' }))
+    fireEvent.click(screen.getByRole('button', { name: 'New notebook' }))
     const input = screen.getByRole('textbox', { name: 'Notebook name' })
     fireEvent.change(input, { target: { value: 'Travel' } })
     fireEvent.keyDown(input, { key: 'Enter' })
@@ -1234,7 +1234,7 @@ describe('NotesPage', () => {
     loaded([], [{ id: 'l', name: LONG, color: '#222', visible: true, accessLevel: 2 }])
     renderWithIntl(<NotesPage />)
     expect(notebookPart()).not.toHaveTextContent(LONG)
-    expect(notebookPart()).toHaveAttribute('title', LONG)
+    expect(screen.getAllByRole('button', { name: 'New note' })[0]).toHaveAttribute('data-hover-text', `New note in ${LONG}`)
     namesTarget(LONG)
     expect(screen.getAllByRole('button', { name: 'New note' })[0]).toHaveAccessibleDescription(`in ${LONG}`)
   })
@@ -1481,12 +1481,12 @@ describe('NotesPage', () => {
       expect(within(screen.getByTestId('note-bar')).queryByRole('button', { name: 'Preview' })).toBeNull()
       expect(all[0]).toHaveClass('px-2')
       expect(all[0]).toHaveAccessibleName('Preview')
-      expect(all[0]).toHaveAttribute('title', 'Preview Markdown')
+      expect(all[0]).toHaveAttribute('data-hover-text', 'Preview Markdown')
       expect(all[0]!.closest('[data-testid="note-row-slot"]')?.parentElement).toContainElement(screen.getByRole('textbox', { name: 'Note title' }))
       expect(all[0]).not.toHaveTextContent('Preview')
       fireEvent.click(all[0]!)
       expect(all[0]).toHaveAttribute('aria-pressed', 'true')
-      expect(all[0]).toHaveAttribute('title', 'Return to editor')
+      expect(all[0]).toHaveAttribute('data-hover-text', 'Return to editor')
     })
 
     /** A screen that starts below the breakpoint; the returned function crosses it. */
@@ -2831,7 +2831,7 @@ describe('NotesPage', () => {
       expect(screen.queryByText(/You are offline/)).not.toBeInTheDocument()
       const button = screen.getAllByRole('button', { name: 'New note' })[0]!
       expect(button).toBeEnabled()
-      expect(button).toHaveAttribute('title', expect.stringContaining('in '))
+      expect(button).toHaveAttribute('data-hover-text', expect.stringContaining('New note in '))
       expect(button).toHaveAccessibleDescription('in Personal Notes')
       fireEvent.click(button)
       await vi.waitFor(() => expect(storeMock.noteState.createNote).toHaveBeenCalledTimes(1))

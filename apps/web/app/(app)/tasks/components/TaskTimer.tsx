@@ -76,7 +76,7 @@ export function TaskTimer({ task, opened, disabled }: { task: Task; opened: bool
         void changeTimer(task.id, running ? 'stop' : 'start', running && addLongStretch(task))
       }}
       aria-label={`${t(running ? 'stopTimer' : 'startTimer')}, ${time}`}
-      title={t(running ? 'stopTimer' : 'startTimer')}
+      data-hover-text={t(running ? 'stopTimer' : 'startTimer')}
       className={`inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium max-md:min-h-[44px] max-md:min-w-[44px] max-md:justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 disabled:opacity-50 ${
         running ? 'text-[rgb(var(--primary-text))]' : 'text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))]'
       }`}

@@ -6,6 +6,7 @@ import { DesktopLocaleProvider } from '@/app/providers/desktop-locale-provider'
 import { AndroidLocaleProvider } from '@/app/providers/android-locale-provider'
 import { isDesktopBundle } from '@/app/lib/desktop-bundle'
 import { getLocale, getMessages } from 'next-intl/server'
+import { HoverText } from '@/app/components/hover-text'
 import { RootAuth } from '@/app/providers/root-auth'
 import { ANDROID_APPEARANCE_INIT_SCRIPT } from '@/app/lib/android-accent'
 import { APPEARANCE_INIT_SCRIPT } from '@/app/lib/appearance'
@@ -65,6 +66,7 @@ export default async function RootLayout({
         <NextIntlClientProvider messages={messages}>
           <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
             <RootAuth>{children}</RootAuth>
+            <HoverText />
           </ThemeProvider>
         </NextIntlClientProvider>
       </body>

@@ -75,7 +75,7 @@ it('keeps external connections in Settings and waits for consent before provider
   send.mockResolvedValueOnce(respond({ enabled: true, sources: [] }))
   const panel = renderWithIntl(<CalendarListPanel />)
   expect(screen.queryByRole('link', { name: 'Connect an external calendar' })).toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: 'Add calendar' }))
+  fireEvent.click(screen.getByRole('button', { name: 'New calendar' }))
   expect(screen.getByPlaceholderText('Calendar name')).toBeVisible()
   expect(send).not.toHaveBeenCalled()
   panel.unmount()

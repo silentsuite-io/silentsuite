@@ -1196,7 +1196,7 @@
     "notebooks": "Notizbücher",
     "closeNotebooks": "Notizbücher schließen",
     "notebook": "Notizbuch",
-    "addNotebook": "Notizbuch hinzufügen",
+    "addNotebook": "Neues Notizbuch",
     "notebookName": "Name des Notizbuchs",
     "defaultNotebook": "Standard-Notizbuch",
     "deleteNotebook": "Notizbuch löschen",
@@ -1506,9 +1506,9 @@
       "SETUP_NEEDED": "Einrichtung erforderlich"
     },
     "add": {
-      "calendar": "Kalender hinzufügen",
-      "tasks": "Aufgabenliste hinzufügen",
-      "contacts": "Adressbuch hinzufügen"
+      "calendar": "Neuer Kalender",
+      "tasks": "Neue Aufgabenliste",
+      "contacts": "Neues Adressbuch"
     }
   },
   "CollectionDetails": {
@@ -2109,7 +2109,7 @@
   "CalendarViewsCalendarList": {
     "connect": "Externen Kalender verbinden",
     "title": "Kalender",
-    "add": "Kalender hinzufügen",
+    "add": "Neuer Kalender",
     "defaultLabel": "Standardkalender",
     "deleteLabel": "Kalender löschen",
     "namePlaceholder": "Kalendername",
@@ -2492,7 +2492,7 @@
   },
   "TasksLists": {
     "title": "Aufgabenlisten",
-    "add": "Aufgabenliste hinzufügen",
+    "add": "Neue Aufgabenliste",
     "loading": "Aufgabenlisten werden geladen",
     "itemLabel": "Aufgabenliste",
     "default": "Standard-Aufgabenliste",
@@ -2502,7 +2502,7 @@
   },
   "ContactsLists": {
     "title": "Adressbücher",
-    "add": "Adressbuch hinzufügen",
+    "add": "Neues Adressbuch",
     "itemLabel": "Adressbuch",
     "default": "Standard-Adressbuch",
     "delete": "Adressbuch löschen",

@@ -2,7 +2,7 @@
 
 import { useState, useCallback, useMemo } from 'react'
 import { NewCollectionForm } from './NewCollectionForm'
-import { Plus } from 'lucide-react'
+import { BookPlus } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import { useContactListStore } from '@/app/stores/use-contact-list-store'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
@@ -67,7 +67,7 @@ export function ContactListPanel() {
           className="rounded p-0.5 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:gap-2 max-md:text-sm max-md:font-medium max-md:text-[rgb(var(--primary-text))] text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] transition-colors"
           aria-label={lt('add')}
         >
-          <Plus className="h-3.5 w-3.5" />
+          <BookPlus className="h-4 w-4" aria-hidden="true" />
           <span className="md:hidden">{lt('add')}</span>
         </button>
       </div>

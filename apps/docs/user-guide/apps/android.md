@@ -122,7 +122,7 @@ For anything you sync with your phone's apps, view, add, change and delete it
 there. When you add something, choose a SilentSuite calendar, address book or
 task list. SilentSuite does not sync what you save elsewhere. To get another
 calendar, address book or task list, open that page in SilentSuite and tap
-**Add calendar**, **Add address book** or **Add task list**.
+**New calendar**, **New address book** or **New task list**.
 
 You can change these choices later in **Settings → Sync**.
 

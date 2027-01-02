@@ -1265,7 +1265,7 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
       onClick={() => setPreview((value) => !value)}
       aria-pressed={preview}
       aria-label={t('preview')}
-      title={preview ? t('returnToEditor') : t('previewMarkdown')}
+      data-hover-text={preview ? t('returnToEditor') : t('previewMarkdown')}
       className={`${NOTE_CONTROL} rounded-lg px-2 text-sm text-[rgb(var(--foreground))] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] ${
         preview
           ? 'bg-emerald-500/10'
@@ -2437,7 +2437,6 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
               type="button"
               onClick={() => setSidebarExpanded(true)}
               aria-label={collectionsT('manageNotebooks')}
-              title={collectionsT('manageNotebooks')}
               className={`${NOTE_CONTROL} max-md:hidden rounded-md text-[rgb(var(--muted))] transition-colors hover:bg-[rgb(var(--surface))] hover:text-[rgb(var(--foreground))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] focus-visible:ring-offset-2`}
             >
               {isPhone || isAndroidBundle ? <Layers className="h-5 w-5" /> : <Folder className="h-5 w-5" />}

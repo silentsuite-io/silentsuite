@@ -326,7 +326,7 @@ describe('New note on iOS', () => {
   it('keeps focus in a notebook name being typed, and holds nothing', async () => {
     const finish = pendingCreate()
     renderApp()
-    fireEvent.click(sidebar().getByRole('button', { name: 'Add notebook' }))
+    fireEvent.click(sidebar().getByRole('button', { name: 'New notebook' }))
     const name = sidebar().getByRole('textbox', { name: 'Notebook name' })
     fireEvent.change(name, { target: { value: 'Half a na' } })
     expect(name).toHaveFocus()
@@ -344,7 +344,7 @@ describe('New note on iOS', () => {
     renderApp()
     fireEvent.click(newNote())
     fireEvent.change(held()!, { target: { value: 'Groceries' } })
-    fireEvent.click(sidebar().getByRole('button', { name: 'Add notebook' }))
+    fireEvent.click(sidebar().getByRole('button', { name: 'New notebook' }))
     const name = sidebar().getByRole('textbox', { name: 'Notebook name' })
 
     await finish()

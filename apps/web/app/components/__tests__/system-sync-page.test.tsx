@@ -72,7 +72,10 @@ it('creates a calendar in the page and opens each one on its own page', async ()
   expect(await screen.findByRole('link', { name: 'Family' })).toHaveAttribute('href', '/settings/collection/#calendar/cal-1')
   // An ended calendar may still hold a draft on this phone.
   expect(screen.getByRole('link', { name: 'Left' })).toHaveAttribute('href', '/settings/collection/#calendar/cal-2')
-  fireEvent.click(screen.getByRole('button', { name: 'Add calendar' }))
+  const add = screen.getByRole('button', { name: 'New calendar' })
+  // The plain plus only makes a new entry.
+  expect(add.querySelector('svg')).toHaveClass('lucide-calendar-plus')
+  fireEvent.click(add)
   fireEvent.change(screen.getByRole('textbox', { name: 'Calendar name' }), { target: { value: 'Work' } })
   fireEvent.click(screen.getByRole('button', { name: 'Create' }))
   await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Calendar name' })).toBeNull())

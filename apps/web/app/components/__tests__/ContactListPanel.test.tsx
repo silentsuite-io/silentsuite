@@ -54,7 +54,7 @@ describe('ContactListPanel', () => {
   it('creates a new address book with a custom color', async () => {
     mockEtebaseState.createCollection.mockResolvedValueOnce('new')
     renderWithIntl(<ContactListPanel />)
-    fireEvent.click(screen.getByLabelText('Add address book'))
+    fireEvent.click(screen.getByLabelText('New address book'))
     const input = screen.getByRole('textbox')
     fireEvent.change(input, { target: { value: 'Travel' } })
     fireEvent.blur(input)
@@ -136,7 +136,7 @@ describe('ContactListPanel', () => {
 
   it('gives the add button a mobile-only 44px hit area', () => {
     renderWithIntl(<ContactListPanel />)
-    const add = screen.getByRole('button', { name: 'Add address book' })
+    const add = screen.getByRole('button', { name: 'New address book' })
     expect(add.className).toContain('max-md:min-h-[44px]')
     expect(add.className).toContain('max-md:min-w-[44px]')
     expect(add.className).not.toMatch(/(^|\s)min-h-\[44px\](\s|$)/)

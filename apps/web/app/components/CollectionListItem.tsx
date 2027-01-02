@@ -5,6 +5,7 @@ import { Eye, EyeOff, ListMinus, ListPlus, MoreHorizontal, Palette, Pencil, Plus
 import { useTranslations } from 'next-intl'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { isCompositionKey } from '@/app/lib/composition-key'
+import { EnterForm } from '@/app/components/enter-form'
 import { CollectionDetailsMenuItem } from './collection-details-menu-item'
 
 interface CollectionListItemProps {
@@ -267,34 +268,27 @@ export function CollectionListItem({
 
       <div className="min-w-0 flex-1">
         {isRenaming ? (
-          <input
-            ref={nameInputRef}
-            type="text"
-            value={draftName}
-            onChange={(event) => setDraftName(event.target.value)}
-            onBlur={finishRename}
-            onKeyDown={(event) => {
-              if (isCompositionKey(event)) return
-              if (event.key === 'Enter') {
-                // Chromium and Firefox send the Enter keypress to whatever holds focus once keydown is
-                // done, so without this it would press the actions button the focus just moved to.
-                event.preventDefault()
-                // Still held from the menu item that opened the field.
-                if (event.repeat) return
-                restoreFocusAfterRename.current = true
-                finishRename()
-              }
-              if (event.key === 'Escape') {
-                restoreFocusAfterRename.current = true
-                cancelRename()
-              }
-            }}
-            aria-label={t('renameNamed', { name })}
-            {...(renameWritingAidsOff ? WRITING_AIDS_OFF : {})}
-            className={`-mx-1 -my-0.5 w-[calc(100%+0.5rem)] rounded bg-transparent px-1 py-0.5 text-xs text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))]${
-              renameInputClassName ? ` ${renameInputClassName}` : ''
-            }`}
-          />
+          <EnterForm onEnter={() => { restoreFocusAfterRename.current = true; finishRename() }}>
+            <input
+              ref={nameInputRef}
+              type="text"
+              value={draftName}
+              onChange={(event) => setDraftName(event.target.value)}
+              onBlur={finishRename}
+              onKeyDown={(event) => {
+                if (isCompositionKey(event)) return
+                if (event.key === 'Escape') {
+                  restoreFocusAfterRename.current = true
+                  cancelRename()
+                }
+              }}
+              aria-label={t('renameNamed', { name })}
+              {...(renameWritingAidsOff ? WRITING_AIDS_OFF : {})}
+              className={`-mx-1 -my-0.5 w-[calc(100%+0.5rem)] rounded bg-transparent px-1 py-0.5 text-xs text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))]${
+                renameInputClassName ? ` ${renameInputClassName}` : ''
+              }`}
+            />
+          </EnterForm>
         ) : (
           // Without a selection, out of the Tab order: the swatch before it does the same and
           // names the action, so the toggle is one Tab stop, not two. A pointer click on the name

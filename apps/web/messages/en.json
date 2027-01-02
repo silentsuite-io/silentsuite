@@ -1196,7 +1196,7 @@
     "notebooks": "Notebooks",
     "closeNotebooks": "Close notebooks",
     "notebook": "notebook",
-    "addNotebook": "Add notebook",
+    "addNotebook": "New notebook",
     "notebookName": "Notebook name",
     "defaultNotebook": "Default notebook",
     "deleteNotebook": "Delete notebook",
@@ -1506,9 +1506,9 @@
       "SETUP_NEEDED": "Setup needed"
     },
     "add": {
-      "calendar": "Add calendar",
-      "tasks": "Add task list",
-      "contacts": "Add address book"
+      "calendar": "New calendar",
+      "tasks": "New task list",
+      "contacts": "New address book"
     }
   },
   "CollectionDetails": {
@@ -2109,7 +2109,7 @@
   "CalendarViewsCalendarList": {
     "connect": "Connect an external calendar",
     "title": "Calendars",
-    "add": "Add calendar",
+    "add": "New calendar",
     "defaultLabel": "Default calendar",
     "deleteLabel": "Delete calendar",
     "namePlaceholder": "Calendar name",
@@ -2492,7 +2492,7 @@
   },
   "TasksLists": {
     "title": "Task Lists",
-    "add": "Add task list",
+    "add": "New task list",
     "loading": "Loading task lists",
     "itemLabel": "task list",
     "default": "Default task list",
@@ -2502,7 +2502,7 @@
   },
   "ContactsLists": {
     "title": "Address Books",
-    "add": "Add address book",
+    "add": "New address book",
     "itemLabel": "address book",
     "default": "Default address book",
     "delete": "Delete address book",

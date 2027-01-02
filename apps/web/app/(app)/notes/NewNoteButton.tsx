@@ -177,7 +177,8 @@ export function NewNoteButton({ mainRef, canCreate, loading, canWrite, needsConn
           }}
           disabled={!canCreate}
           aria-describedby={describedBy}
-          title={offReason ?? targetText ?? undefined}
+          title={offReason}
+          data-hover-text={target ? t('newNoteInNotebook', { name: target.name }) : undefined}
         />
         {showPart && (
           <button
@@ -191,7 +192,7 @@ export function NewNoteButton({ mainRef, canCreate, loading, canWrite, needsConn
             }}
             disabled={partOff}
             aria-label={!loading && target ? t('newNoteNotebookButton', { name: target.name }) : t('notebooks')}
-            title={needsConnection ? offReason : loading ? undefined : target?.name}
+            title={needsConnection ? offReason : undefined}
             aria-haspopup="dialog"
             aria-expanded={picker !== null}
             aria-controls={picker ? pickerId : undefined}
