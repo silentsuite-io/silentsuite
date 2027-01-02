@@ -1253,7 +1253,13 @@ export function normalizeImportTimeZones(event: VEvent, definitions = importZone
   if (event.importError) return event;
   const used = new Map<string, string[]>();
   const year = Number(event.dtstart.slice(0, 4));
-  const lastYear = event.rrule ? Math.max(year, new Date().getUTCFullYear()) + 1 : year;
+  // Zones keep their present rules from next year on, so later dates need no look of their own.
+  const limit = Math.max(year, new Date().getUTCFullYear()) + 1;
+  let lastYear = event.rrule ? limit : year;
+  for (const { name, value } of (event.unknownProperties ?? []).map(parseProperty)) {
+    if (name !== 'RDATE') continue;
+    for (const date of value.split(',')) lastYear = Math.min(limit, Math.max(lastYear, Number(date.slice(0, 4)) || year));
+  }
   const rewrite = (line: string) => mapTimeZoneParameters(line, zone => {
     let target = zone;
     if (!isKnownTimeZone(zone)) {

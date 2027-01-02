@@ -62,6 +62,20 @@ describe('file time zone preservation', () => {
         .toEqual(['2026-03-28T20:00:00.000Z', '2026-04-04T21:00:00.000Z', '2026-04-11T21:00:00.000Z'])
     })
 
+    it('looks at the rules in the years of the extra dates too', () => {
+      // Los Angeles and Tijuana had the same rules in 2006, but not in March 2007.
+      const part = (kind: string, start: string, from: string, to: string, rule: string) => [`BEGIN:${kind}`, `DTSTART:${start}T020000`,
+        `TZOFFSETFROM:${from}`, `TZOFFSETTO:${to}`, `RRULE:FREQ=YEARLY;${rule}`, `END:${kind}`]
+      const pacific = ['BEGIN:VTIMEZONE', 'TZID:Customized Time Zone',
+        ...part('DAYLIGHT', '19870405', '-0800', '-0700', 'BYMONTH=4;BYDAY=1SU;UNTIL=20060402T100000Z'),
+        ...part('STANDARD', '19871025', '-0700', '-0800', 'BYMONTH=10;BYDAY=-1SU;UNTIL=20061029T090000Z'),
+        ...part('DAYLIGHT', '20070311', '-0800', '-0700', 'BYMONTH=3;BYDAY=2SU'),
+        ...part('STANDARD', '20071104', '-0700', '-0800', 'BYMONTH=11;BYDAY=1SU'), 'END:VTIMEZONE'].join('\r\n')
+      const saved = imported(['BEGIN:VCALENDAR', pacific, 'BEGIN:VEVENT', 'UID:extra', 'DTSTART;TZID=Customized Time Zone:20060320T090000',
+        'DTEND;TZID=Customized Time Zone:20060320T100000', 'RDATE;TZID=Customized Time Zone:20070320T090000', 'END:VEVENT', 'END:VCALENDAR'].join('\r\n'))
+      expect(starts(saved, '2006-03-19Z', '2007-03-22Z')).toEqual(['2006-03-20T17:00:00.000Z', '2007-03-20T16:00:00.000Z'])
+    })
+
     it('reads a fixed offset', () => {
       const saved = imported(weekly(['BEGIN:VTIMEZONE', 'TZID:Customized Time Zone', 'BEGIN:STANDARD', 'DTSTART:16010101T000000',
         'TZOFFSETFROM:+0200', 'TZOFFSETTO:+0200', 'END:STANDARD', 'END:VTIMEZONE'].join('\r\n'), '20260322'))

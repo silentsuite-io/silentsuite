@@ -172,9 +172,9 @@ try {
 
     await captureExternal(current.app)
     await current.page.goto(APP_ORIGIN + '/settings/desktop/')
-    await current.page.getByRole('link', { name: 'View latest release on GitHub' }).click()
-    await waitFor(async () => (await externalOpens(current.app)).length === 1, 'Bridge release did not open in the browser')
-    assert.deepEqual(await externalOpens(current.app), ['https://github.com/silentsuite-io/silentsuite/releases/latest'])
+    await current.page.getByRole('link', { name: 'Download', exact: true }).click()
+    await waitFor(async () => (await externalOpens(current.app)).length === 1, 'Bridge download did not open in the browser')
+    assert.deepEqual(await externalOpens(current.app), ['https://silentsuite.io/download#bridge'])
 
     // Settings navigation issues a fresh status proof. Reopening within one second can hit the rate limit and skip the summary.
     await delay(1100)
