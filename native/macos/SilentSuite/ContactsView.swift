@@ -267,6 +267,8 @@ struct FavoriteButton: View {
                 .focusMark(gap: 0, color: Look.focusRing)
         }
         .buttonStyle(Bare())
+        // The card has the same button. From a row of the list, macOS 27 does not let the Tab key go on.
+        .focusable(!inList)
         .accessibilityLabel(Text(label))
         .help(Text(label))
         .disabled(!contact.canWrite)
