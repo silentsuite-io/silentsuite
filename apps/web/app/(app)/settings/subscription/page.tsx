@@ -652,13 +652,16 @@ function HostedSubscriptionPage() {
   }
 
   const pendingCode = useRef<(() => Promise<boolean>) | null>(null)
+  const [applyingCode, setApplyingCode] = useState(false)
   async function openPaymentRecovery() {
     // A retained page never opens a payment panel for an account other than its own.
     if (!captureOwner()) return
     captureModalOpener()
     // Billing takes no code after the first payment, so a typed one is applied first.
     if (pendingCode.current) {
+      setApplyingCode(true)
       const applied = await pendingCode.current()
+      setApplyingCode(false)
       if (!captureOwner()) return
       if (!applied) {
         document.getElementById('invitation-code')?.scrollIntoView?.({ block: 'center' })
@@ -1127,7 +1130,7 @@ function HostedSubscriptionPage() {
               </Button>
             )}
             {showPaidRecovery && (
-              <Button size="sm" className="w-full sm:w-auto min-h-11 max-md:scroll-mb-20" onClick={openPaymentRecovery}>
+              <Button size="sm" className="w-full sm:w-auto min-h-11 max-md:scroll-mb-20" disabled={applyingCode} onClick={openPaymentRecovery}>
                 {paidRecoveryLabel}
               </Button>
             )}

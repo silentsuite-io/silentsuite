@@ -90,7 +90,7 @@ function ApplyForm({ account, epoch, pending, focus, onApplied, onRefused }: Pro
     try {
       const result = await createAuthenticatedPaymentFetch(account, epoch)(BILLING_API_URL + '/subscription/invitation', {
         method: 'POST', credentials: 'include', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
-        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }),
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }), signal: AbortSignal.timeout(10_000),
       })
       setState(result.ok ? (await result.json()).months === 3 ? 'bonus' : 'valid'
         : result.status === 409 ? 'unavailable' : result.status === 404 ? 'unknown' : 'failed')

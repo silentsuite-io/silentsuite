@@ -206,9 +206,11 @@ describe('SubscriptionPage billing recovery CTAs', () => {
       fireEvent.change(field, { target: { value: 'abcdefghij' } })
       const buy = screen.getByRole('button', { name: 'Get Premium' })
       fireEvent.click(buy)
+      expect(buy).toBeDisabled()
       fireEvent.click(buy)
       expect(await screen.findByText('Couldn’t check the code. Try again.')).toBeVisible()
       expect(applied).toEqual([{ code: 'ABCDEFGHIJ' }])
+      expect(buy).toBeEnabled()
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 
       fireEvent.click(buy)
