@@ -461,9 +461,6 @@
   "Signup": {
     "loading": "Caricamento della registrazione…",
     "keys": "Creazione delle chiavi di cifratura…",
-    "invite": "Codice di invito (facoltativo)",
-    "inviteHint": "Inserisci il codice di 16 caratteri del tuo invito.",
-    "inviteInvalid": "Inserisci tutti i 16 caratteri (A–Z e 2–7) o svuota il campo.",
     "inviteError": "Non è stato possibile verificare l’invito.",
     "inviteRetry": "Riprova",
     "inviteSkip": "Continua senza invito",
@@ -3712,7 +3709,6 @@
     "valid": "Codice valido.",
     "unknown": "Questo codice non esiste.",
     "failed": "Verifica non riuscita. Riprova.",
-    "format": "Controlla le lettere e i numeri del codice.",
     "checking": "Verifica in corso…",
     "apply": "Applica codice",
     "saved": "Codice applicato.",

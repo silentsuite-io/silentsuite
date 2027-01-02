@@ -461,9 +461,6 @@
   "Signup": {
     "loading": "Loading signup…",
     "keys": "Generating your encryption keys...",
-    "invite": "Invitation code (optional)",
-    "inviteHint": "Enter the 16-character code from your invitation.",
-    "inviteInvalid": "Enter all 16 characters, using letters A–Z and digits 2–7, or clear the field.",
     "inviteError": "Could not check your invitation.",
     "inviteRetry": "Retry invitation",
     "inviteSkip": "Continue without the invitation",
@@ -3712,7 +3709,6 @@
     "valid": "Code accepted.",
     "unknown": "This code doesn’t exist.",
     "failed": "Couldn’t check the code. Try again.",
-    "format": "Check the letters and numbers in the code.",
     "checking": "Checking code…",
     "apply": "Apply code",
     "saved": "Code applied.",

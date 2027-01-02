@@ -461,9 +461,6 @@
   "Signup": {
     "loading": "Registrierung wird geladen…",
     "keys": "Deine Verschlüsselungsschlüssel werden erstellt…",
-    "invite": "Einladungscode (optional)",
-    "inviteHint": "Gib den 16-stelligen Code aus deiner Einladung ein.",
-    "inviteInvalid": "Gib alle 16 Zeichen ein (A–Z und 2–7) oder leere das Feld.",
     "inviteError": "Deine Einladung konnte nicht geprüft werden.",
     "inviteRetry": "Erneut prüfen",
     "inviteSkip": "Ohne Einladung fortfahren",
@@ -3712,7 +3709,6 @@
     "valid": "Code gültig.",
     "unknown": "Diesen Code gibt es nicht.",
     "failed": "Prüfung fehlgeschlagen. Versuch es erneut.",
-    "format": "Prüfe die Buchstaben und Zahlen im Code.",
     "checking": "Code wird geprüft…",
     "apply": "Code anwenden",
     "saved": "Code angewendet.",
