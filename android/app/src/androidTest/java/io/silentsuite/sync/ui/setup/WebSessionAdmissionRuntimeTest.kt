@@ -13,6 +13,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.App
 import io.silentsuite.sync.HttpClient
+import io.silentsuite.sync.LoginName
 import io.silentsuite.sync.SavedSignIn
 import io.silentsuite.sync.loseSavedSignInKeys
 import io.silentsuite.sync.notes.FakeEtebaseServer
@@ -50,13 +51,18 @@ class WebSessionAdmissionRuntimeTest {
     private val account = Account(username, App.accountType)
     private val manager = AccountManager.get(context)
     private var bearer: String? = "synthetic-login-first"
+    private var renamed: String? = null
 
     // Answers the SDK's authenticated reads like the server; whoami is absent, as on older servers.
     private val gate = Interceptor { chain ->
         val request = chain.request()
         val path = request.url.encodedPath
         when {
-            path.endsWith("/api/v1/authentication/whoami/") -> reply(request, 404)
+            path.endsWith("/api/v1/authentication/whoami/") -> renamed?.let { name ->
+                if (bearer == null || request.headers("Authorization") != listOf("Token $bearer")) reply(request, 401)
+                else reply(request, 200).newBuilder()
+                    .body("""{"id": 21, "username": "$name", "loginVersion": 1}""".toResponseBody("application/json".toMediaType())).build()
+            } ?: reply(request, 404)
             request.method == "POST" && path == "/api/v1/collection/list_multi/" && bearer != null &&
                 request.headers("Authorization") == listOf("Token $bearer") -> server.intercept(chain)
             else -> reply(request, 401)
@@ -112,6 +118,7 @@ class WebSessionAdmissionRuntimeTest {
             AccountSettings.setupState(manager, account, PostLoginSetupMigration.isBootstrapped(context)),
             manager.getUserData(account, AccountSettings.KEY_SESSION_SHARED),
             AccountSettings.webHomeChoice(manager, account, creationId))))
+        aChangedLoginEmailIsLearnedByTheSameRow(creationId)
     }
 
     /**
@@ -156,5 +163,29 @@ class WebSessionAdmissionRuntimeTest {
         bearer = null
         assertEquals(WebSessionAdmission.Outcome.Rejected("session"), admit())
         assertTrue("no row", account !in manager.getAccountsByType(App.accountType))
+    }
+
+    /** The login email was changed elsewhere: the row, its session and its data stay, under the new login. */
+    private fun aChangedLoginEmailIsLearnedByTheSameRow(creationId: String) {
+        fun login() = manager.getUserData(account, AccountSettings.KEY_USERNAME)
+        fun learn(creationId: String) {
+            LoginName.askAgainForTesting()
+            val settings = AccountSettings(context, account)
+            HttpClient.Builder(context, settings).build().use { LoginName.refresh(context, account, settings, it.okHttpClient, creationId) }
+        }
+        val session = AccountSettings(context, account).etebaseSession
+        learn(creationId)
+        assertEquals("a server without the answer changes nothing", username, login())
+        renamed = "internal-qa-renamed@example.invalid"
+        learn("another generation")
+        assertEquals(username, login())
+        learn(creationId)
+        assertEquals(renamed, login())
+        assertEquals(session, AccountSettings(context, account).etebaseSession)
+        assertTrue("same row", ExactAccountRouting.validate(account, creationId, App.accountType, manager) != null)
+        bearer = null
+        renamed = "internal-qa-other@example.invalid"
+        learn(creationId)
+        assertEquals("a refused session teaches nothing", "internal-qa-renamed@example.invalid", login())
     }
 }

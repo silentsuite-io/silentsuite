@@ -9,6 +9,7 @@ import com.etebase.client.FetchOptions
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.Constants
 import io.silentsuite.sync.EtebaseLocalCache
+import io.silentsuite.sync.LoginName
 import io.silentsuite.sync.log.Logger
 import okhttp3.OkHttpClient
 import java.util.concurrent.ConcurrentHashMap
@@ -129,6 +130,7 @@ internal object CollectionListRefresh {
             if (!forceRefresh && !discoveryChanged && abs(now - lastCollectionsFetch) <= CACHE_AGE_MILLIS) {
                 return@synchronized
             }
+            LoginName.refresh(context, account, settings, httpClient, creationId)
             guard.check()
 
             if (discoveryChanged) {

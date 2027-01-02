@@ -3056,12 +3056,15 @@ class WebAppActivityRuntimeTest {
     fun theStartPageLoadsFromTheBundleAndNamesItsAccount() {
         if (refusedByAWebViewWithoutProfiles()) return
         val account = addHostedAccount("start")
+        // The login email was changed after the row was added; the row keeps its name.
+        val login = "internal-qa-renamed@example.invalid"
+        check(AccountSettings.writeVerified(manager, account, AccountSettings.KEY_USERNAME, login))
         launch(account).use { scenario ->
             awaitPage(scenario, START_TITLE)
-            val expected = "$ORIGIN/login/#android-account=" + Uri.encode(account.name)
+            val expected = "$ORIGIN/login/#android-account=" + Uri.encode(login)
             assertEquals(expected, url(scenario))
             assertEquals(expected, evaluate(scenario, "location.href"))
-            assertEquals(account.name, evaluate(scenario, "decodeURIComponent(location.hash.slice('#android-account='.length))"))
+            assertEquals(login, evaluate(scenario, "decodeURIComponent(location.hash.slice('#android-account='.length))"))
             assertEquals("The page's own script file comes from the fixture bundle", "object", evaluate(scenario, "typeof window.fixture"))
             if (onMain { WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) }) {
                 awaitWebBars(scenario, dark = false)
