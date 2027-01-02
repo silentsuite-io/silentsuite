@@ -1084,18 +1084,59 @@ class RustSyncRuntimeTest {
 
     @Test fun aReadOnlyCalendarGetsTheServersEventsBack() {
         val (kotlin, rust) = ownCalendars(timed("Kept"), timed("Also kept"))
+        for (side in listOf(kotlin, rust)) fake.setAccessLevel(side.remote.uid, 0L)
         val before = upload(kotlin, rust)
         for (side in listOf(kotlin, rust)) {
             side.rename("Kept", "Changed on the phone")
             side.remove("Also kept")
             side.insert("Only on the phone")
-            fake.setAccessLevel(side.remote.uid, 0L)
         }
         val restored = upload(kotlin, rust)
         assertEquals(before, restored)
         assertEquals(setOf("Kept", "Also kept"), restored.rows.map { it.title }.toSet())
         assertTrue(restored.rows.all { it.dirty == 0L && it.deleted == 0 })
         for (side in listOf(kotlin, rust)) readOnlyRepair(side, "Kept", "Also kept", timed("Owner"), "Owner")
+    }
+
+    /** Unlike the ones above, these edits were made while the phone could still write. */
+    @Test fun editsMadeBeforeACalendarBecameReadOnlyStayOnThePhone() {
+        val (kotlin, rust) = ownCalendars(timed("Edited"), timed("Removed"), weekly("Weekly"))
+        upload(kotlin, rust)
+        for (side in listOf(kotlin, rust)) {
+            side.rename("Edited", "Phone")
+            side.changeOccurrence("Weekly", 1) { put(Events.TITLE, "Only this week") }
+            side.remove("Removed")
+            side.insert("New")
+            fake.setAccessLevel(side.remote.uid, 0L)
+        }
+        // The connection drops after the edits were secured and before anything was listed.
+        val offline = upload(kotlin, rust, mirrored = false) { fake.answer("GET", it.listingPath, null) }
+        assertEquals(SyncManager.ProviderOutcome.FAILURE, offline.outcome)
+        val copies = listOf("New", "Only this week (conflict copy)", "Phone (conflict copy)", "Weekly (conflict copy)")
+        assertTrue("$offline", offline.rows.map { it.title }.containsAll(copies))
+
+        val kept = upload(kotlin, rust, mirrored = false)
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, kept.outcome)
+        assertTrue(kept.sent.isEmpty())
+        assertEquals(0, kept.failed)
+        assertEquals((copies + listOf("Edited", "Removed", "Weekly")).sorted(), kept.rows.mapNotNull { it.title }.sorted())
+        assertTrue(kept.rows.none { it.deleted != 0 })
+
+        // Later edits are still undone, and the kept ones stay out of their way.
+        for (side in listOf(kotlin, rust)) side.rename("Edited", "Later")
+        assertEquals(kept.rows, upload(kotlin, rust, mirrored = false).rows)
+
+        for (side in listOf(kotlin, rust)) {
+            fake.setAccessLevel(side.remote.uid, 1L)
+            side.rust = !side.rust
+        }
+        val sent = listOf(kotlin, rust).map { it.upload() }
+        assertEquals(sent[0], sent[1])
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, sent[0].outcome)
+        assertEquals(listOf(3), sent[0].sent)
+        assertEquals(listOf("Edited", "New", "Phone (conflict copy)", "Removed", "Weekly", "Weekly (conflict copy)"),
+            sent[0].titles)
+        assertTrue(sent[0].rows.none { it.dirty != 0L })
     }
 
     /**
