@@ -1,5 +1,6 @@
 'use client'
 
+import { resolveLocale, type AppLocale } from '@/i18n/locale'
 import { collectionPaused, currentUsage, editableNotes, FREE_NOTES, ownNotes, unlistedNoteIds } from '@/app/lib/hosted-plan'
 import { create } from 'zustand'
 import type { ItemMeta, Note, SyncStatus } from '@silentsuite/core'
@@ -127,6 +128,7 @@ export type NoteCopyFailure = 'note-limit' | 'offline' | 'unconfirmed' | 'delete
  * An editor that opens the note starts from it, so the text outlives its editor.
  */
 export interface HeldNoteDraft {
+  copyLocale?: string
   draft: { title: string; content: string }
   base: SealedEditingBase
   /** How the last save failed. Absent for text carried to a new copy, which is saved when it opens. */
@@ -151,22 +153,20 @@ export type NoteCopyResult =
 export type NewerNoteVersion = LiveNoteRead
 
 const UNTITLED = 'Untitled'
-const CONFLICTED_COPY = '(conflicted copy)'
+// These suffixes become part of the synced title. Recognise copies made in any language.
+const COPY_SUFFIX: Record<AppLocale, string> = {
+  en: '(conflicted copy)', de: '(Konfliktkopie)', it: '(copia in conflitto)', ru: '(конфликтная копия)',
+}
 
 /** A title as a listing shows it: a blank one comes back as "Untitled" (noteFromEtebaseItem in packages/core). */
 function listedTitle(title: string): string {
   return title.trim() ? title : UNTITLED
 }
 
-/**
- * Android's conflicted copy title (NotePushPolicy.conflictCopyTitle): the title as
- * displayed, so a blank one becomes "Untitled (conflicted copy)", and a copy of a
- * copy gets no second suffix. Stored on the server and read by every client, so
- * in English, like "Untitled".
- */
-export function conflictCopyTitle(displayTitle: string): string {
+export function conflictCopyTitle(displayTitle: string, locale = 'en'): string {
   const base = displayTitle.trim() || UNTITLED
-  return base.endsWith(` ${CONFLICTED_COPY}`) ? base : `${base} ${CONFLICTED_COPY}`
+  if (Object.values(COPY_SUFFIX).some((suffix) => base.endsWith(` ${suffix}`))) return base
+  return `${base} ${COPY_SUFFIX[resolveLocale(locale)]}`
 }
 
 /**
@@ -1714,7 +1714,7 @@ async function runNoteCopy(
       }
       noteCopyAttempts.set(id, { attempt, accountEpoch })
     }
-    const title = conflictCopyTitle(held.draft.title)
+    const title = conflictCopyTitle(held.draft.title, held.copyLocale)
     const content = held.draft.content
     // Once a copy was sent with the most revisions, newer text goes onto it after it is confirmed.
     const revisable = !attempt || attempt.sent.length < MAX_NOTE_COPY_REVISIONS

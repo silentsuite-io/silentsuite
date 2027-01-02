@@ -1152,7 +1152,7 @@ describe('#744 the rendered note editor saves only through its captured base', (
 
       expect([titleBox().value, bodyBox().value, titleBox().readOnly]).toEqual([DRAFT_TITLE, BASE_BODY, false])
       expect(saveStatus()).toHaveTextContent('Not saved')
-      expect(ui().getByText(/^This browser could not confirm that the note is unchanged/)).toBeTruthy()
+      expect(ui().getByText(/^SilentSuite couldn’t check whether the note changed/)).toBeTruthy()
       fireEvent.click(ui().getByRole('button', { name: 'Save as a copy' }))
       await settle()
 
@@ -1793,7 +1793,7 @@ describe('#744 the rendered note editor saves only through its captured base', (
       hideTab()
       await settle()
       EtebaseRequest.default = transport
-      expect(within(ui().getByTestId('note-notice')).getByText(/^This browser could not confirm that the note is unchanged/)).toBeTruthy()
+      expect(within(ui().getByTestId('note-notice')).getByText(/^SilentSuite couldn’t check whether the note changed/)).toBeTruthy()
 
       fireEvent.click(newerButton())
       await settle()

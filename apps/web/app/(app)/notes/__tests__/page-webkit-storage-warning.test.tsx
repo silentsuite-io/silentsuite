@@ -218,7 +218,7 @@ describe('the seven-day storage warning in a WebKit tab', () => {
   describe('a refused save', () => {
     it.each([
       ['changed', /^This note changed somewhere else/],
-      ['unproved', /^This browser could not confirm that the note is unchanged/],
+      ['unproved', /^SilentSuite couldn’t check whether the note changed/],
     ] as const)('adds the warning after the reason when the refusal is %s, and keeps both buttons', async (reason, reasonText) => {
       inWebKitTab()
       refuseSaves(reason)
@@ -292,6 +292,7 @@ describe('the seven-day storage warning in a WebKit tab', () => {
       expect(storeMock.noteState.saveNoteCopy).toHaveBeenCalledWith(
         'note-1',
         {
+          copyLocale: 'en',
           draft: { title: 'Original', content: 'draft' },
           base: { title: 'Original', content: 'server body', revision: null },
           failed: 'error',

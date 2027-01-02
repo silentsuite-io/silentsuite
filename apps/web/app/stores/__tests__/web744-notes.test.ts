@@ -432,6 +432,8 @@ describe('#744 the note store saves through the captured editing base', () => {
 
 describe('#1113 D1 conflicted copy title', () => {
   it('matches Android: the displayed title, Untitled when blank, and no second suffix', () => {
+    expect(conflictCopyTitle('Einkauf', 'de')).toBe('Einkauf (Konfliktkopie)')
+    expect(conflictCopyTitle('Einkauf (Konfliktkopie)', 'it')).toBe('Einkauf (Konfliktkopie)')
     expect(conflictCopyTitle('Groceries')).toBe('Groceries (conflicted copy)')
     expect(conflictCopyTitle('  Groceries  ')).toBe('Groceries (conflicted copy)')
     expect(conflictCopyTitle('')).toBe('Untitled (conflicted copy)')

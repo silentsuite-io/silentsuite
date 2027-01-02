@@ -1,5 +1,6 @@
 'use client'
 
+import { reminderLabel } from '@/app/lib/reminder-label'
 import { PrivateLinks } from '@/app/components/PrivateLinks'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -196,6 +197,7 @@ function alarmToVAlarm(minutes: string, title: string, allDay: boolean): VAlarm 
 interface AlarmRow {
   value: string | null
   initial: string | null
+  editingMinutes?: boolean
   source?: VAlarm
   /** The value to return to when All day is switched back. */
   switched?: string
@@ -1477,13 +1479,6 @@ export function EventDialog({
   // Subtitle text
   // ---------------------------------------------------------------------------
 
-  const alarmLabel = (value: string): string => {
-    if (value === '0') return tr('atStart')
-    if (value === '60') return tr('hourBefore')
-    if (value === '1440') return tr('dayBefore')
-    return tr('minutesBefore', { count: Number(value) })
-  }
-
   const subtitle = (() => {
     if (allDay) {
       const sd = formatDateForDisplay(buildStartDate(), undefined, locale)
@@ -1975,14 +1970,15 @@ export function EventDialog({
                       </div>
                     )
                   }
-                  const isCustomAlarm = !isPresetAlarm(alarm)
+                  const wholeHours = alarm !== '' && Number(alarm) % 60 === 0
+                  const isCustomAlarm = row.editingMinutes || (!isPresetAlarm(alarm) && !wholeHours)
                   return (
                   <div key={i} className="flex flex-col gap-2 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--background))]/60 p-2 sm:flex-row sm:items-start">
                     <select
                       value={isCustomAlarm ? 'custom' : alarm}
                       onChange={(e) => {
                         const next = [...alarms]
-                        next[i] = { ...next[i]!, value: e.target.value === 'custom' ? '10' : e.target.value, switched: undefined }
+                        next[i] = { ...next[i]!, value: e.target.value === 'custom' ? '10' : e.target.value, editingMinutes: false, switched: undefined }
                         setAlarms(next)
                       }}
                       disabled={!canWrite || isConnected}
@@ -1995,6 +1991,9 @@ export function EventDialog({
                       <option value="30">{tr('minutesBefore', { count: 30 })}</option>
                       <option value="60">{tr('hourBefore')}</option>
                       <option value="1440">{tr('dayBefore')}</option>
+                      {!isPresetAlarm(alarm) && !isCustomAlarm && (
+                        <option value={alarm}>{reminderLabel(Number(alarm), tr)}</option>
+                      )}
                       <option value="custom">{tr('custom')}</option>
                     </select>
                     {isCustomAlarm && (
@@ -2007,12 +2006,12 @@ export function EventDialog({
                           value={alarm}
                           onChange={(e) => {
                             const next = [...alarms]
-                            next[i] = { ...next[i]!, value: e.target.value, switched: undefined }
+                            next[i] = { ...next[i]!, value: e.target.value, editingMinutes: true, switched: undefined }
                             setAlarms(next)
                           }}
                           onBlur={(e) => {
                             const next = [...alarms]
-                            next[i] = { ...next[i]!, value: normalizeAlarmMinutes(e.target.value, false) ?? '15' }
+                            next[i] = { ...next[i]!, value: normalizeAlarmMinutes(e.target.value, false) ?? '15', editingMinutes: false }
                             setAlarms(next)
                           }}
                           aria-label={tr('customMinutesLabel', { number: i + 1 })}
@@ -2023,7 +2022,7 @@ export function EventDialog({
                       </label>
                     )}
                     {!isCustomAlarm && (
-                      <span className="sr-only">{alarmLabel(alarm)}</span>
+                      <span className="sr-only">{reminderLabel(Number(alarm), tr)}</span>
                     )}
                     {removeButton}
                   </div>
