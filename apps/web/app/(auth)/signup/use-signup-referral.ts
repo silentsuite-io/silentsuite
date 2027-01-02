@@ -7,13 +7,14 @@ export function useSignupReferral(hostedForm: boolean, creator?: string) {
   const [enabled, setEnabled] = useState<boolean | null>(false)
   const [attempt, setAttempt] = useState(0)
   const [code, setCode] = useState('')
+  const [declined, setDeclined] = useState(false)
   const [checking, setChecking] = useState(true)
   const handoffRead = useRef(false)
   useEffect(() => {
     if (!handoffRead.current) {
       handoffRead.current = true
       const invite = takeSignupInvite()
-      if (hostedForm) setCode(invite || creator?.toUpperCase() || '')
+      if (hostedForm) setCode(invite)
     }
     if (!hostedForm) {
       setEnabled(false)
@@ -33,8 +34,12 @@ export function useSignupReferral(hostedForm: boolean, creator?: string) {
     return () => { current = false }
   }, [hostedForm, attempt])
 
-  const check = useInvitationCode(code, enabled === true && hostedForm, true)
+  // The existing creator route remains available while invitation admission is unknown.
+  const linked = !declined && !code ? creator : undefined
+  const shown = code || (enabled && linked ? linked.toUpperCase() : '')
+  const check = useInvitationCode(shown, enabled === true && hostedForm, true)
   const readFailed = !!code && !checking && enabled === null
-  return { check, enabled: enabled === true && hostedForm, code, setCode, readFailed,
-    retry: () => setAttempt(n => n + 1), waitingForInvite: !!code && (checking || readFailed || check.waiting) }
+  return { check, enabled: enabled === true && hostedForm, code: shown, linked, setCode, readFailed,
+    edit: (value: string) => { setDeclined(true); setCode(value) },
+    retry: () => setAttempt(n => n + 1), waitingForInvite: (!!code && (checking || readFailed)) || check.waiting }
 }

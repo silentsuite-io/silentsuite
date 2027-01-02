@@ -738,10 +738,10 @@ function StepCreateAccount({
           <p>{t('inviteError')}</p>
           <div className="flex flex-wrap gap-3">
             <button type="button" className="underline" onClick={referral.retry}>{t('inviteRetry')}</button>
-            <button type="button" className="underline" onClick={() => referral.setCode('')}>{t('inviteSkip')}</button>
+            <button type="button" className="underline" onClick={() => referral.edit('')}>{t('inviteSkip')}</button>
           </div>
         </div>}
-        {referral.enabled && !needsPassword && <InvitationField code={referral.code} setCode={referral.setCode} check={referral.check} />}
+        {referral.enabled && !needsPassword && <InvitationField code={referral.code} setCode={referral.edit} check={referral.check} />}
 
         {/* Advanced Settings */}
         <details className="group">
@@ -1912,7 +1912,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
     && (!verificationEntry || emailProofUnavailable) && !isSelfHosted && !isCustomServer(serverUrl), linkedCreator)
   // A rejected optional code must never block signup or fall back to a replaced link.
   const acceptedCode = referral.enabled && !referral.check.invalid ? referral.code : ''
-  const affiliateCode = referral.enabled ? (/^[A-Z2-7]{8}$/.test(acceptedCode) ? acceptedCode.toLowerCase() : undefined) : linkedCreator
+  const affiliateCode = referral.enabled ? (/^[A-Z2-7]{8}$/.test(acceptedCode) ? acceptedCode.toLowerCase() : undefined) : referral.linked
   const { setCode: setReferralCode } = referral
 
   useEffect(() => {
