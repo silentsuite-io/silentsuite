@@ -483,6 +483,9 @@ impl NotesPage {
 
     fn say_state(&self, state: &str) {
         self.state.set_label(state);
+        // GTK takes the name of a status from nowhere else.
+        self.state
+            .update_property(&[accessible::Property::Label(state)]);
     }
 
     fn say_problem(&self, text: &str) {
