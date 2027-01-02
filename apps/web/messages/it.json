@@ -1957,6 +1957,7 @@
     "selectContactDescription": "Scegli un contatto dall’elenco per visualizzarne i dettagli."
   },
   "CalendarEditor": {
+    "amOrPm": "AM o PM?",
     "birthday": "Compleanno",
     "editEvent": "Modifica evento",
     "newEvent": "Nuovo evento",

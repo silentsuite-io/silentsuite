@@ -28,7 +28,7 @@ import { resolveTimeZone, buildAlarmTrigger, eventOccurrenceWallClock, extraDate
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
 import { useTimeFormat } from '@/app/hooks/use-time-format'
 import { dateFormatExample, formatDate, formatEventDateInput, formatEventTimeInput, formatLocale, parseEventDateInput, parseEventTimeInput } from '@/app/lib/date'
-import { TimeInput } from '@/app/components/time-input'
+import { HalfDayHint, TimeInput } from '@/app/components/time-input'
 import { NotificationPrompt } from '@/app/components/notification-prompt'
 import { canWriteCollection, findItemCollection } from '@/app/lib/collection-access'
 import { useTakesWrites } from '@/app/hooks/use-takes-writes'
@@ -1798,6 +1798,7 @@ export function EventDialog({
                           className={`w-full ${compactFieldClass} ${disabledClass}`}
                         />
                       )}
+                      {!allDay && <HalfDayHint text={startTimeInput} timeFormat={timeFormat} className="text-right sm:col-span-3" />}
                     </div>
                   </div>
 
@@ -1841,6 +1842,7 @@ export function EventDialog({
                           className={`w-full ${compactFieldClass} ${disabledClass}`}
                         />
                       )}
+                      {!allDay && <HalfDayHint text={endTimeInput} timeFormat={timeFormat} className="text-right sm:col-span-3" />}
                     </div>
                   </div>
                 </div>
@@ -1947,7 +1949,7 @@ export function EventDialog({
                     }
                     const dayOptions = ALL_DAY_REMINDER_DAYS.includes(days) ? ALL_DAY_REMINDER_DAYS : [...ALL_DAY_REMINDER_DAYS, days]
                     return (
-                      <div key={i} className="flex items-start gap-2 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--background))]/60 p-2">
+                      <div key={i} className="flex flex-wrap items-start gap-2 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--background))]/60 p-2">
                         <select
                           value={days}
                           onChange={(e) => change(Number(e.target.value), time)}

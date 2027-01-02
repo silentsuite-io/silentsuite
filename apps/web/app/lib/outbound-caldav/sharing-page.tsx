@@ -650,7 +650,6 @@ function ManageShares({ session, manageCalendars, calendars, calendarGrants, aut
 }) {
   const t = useTranslations('ExternalSharing')
   const region = formatLocale(useLocale())
-  const utcDisplay = new Intl.DateTimeFormat(region, { dateStyle: 'medium', timeStyle: 'long', timeZone: 'UTC' })
   const collections = useEtebaseStore((s) => s.collections)
   const [listed, setListed] = useState(automatic)
   useEffect(() => { if (automatic) setListed(automatic) }, [automatic])
@@ -802,7 +801,7 @@ function ManageShares({ session, manageCalendars, calendars, calendarGrants, aut
               <p className="break-words"><span className="font-medium">{grant.label}</span>{parts.map((part) => ` · ${part}`).join('')}</p>
               {grant.publishFailure && <p>{t('failure', { reason: grant.publishFailure })}</p>}
               {grant.lastPublishedAt && <p>{t('lastPublished', { date: new Date(grant.lastPublishedAt).toLocaleString(region) })}</p>}
-              {grant.coverageStart && grant.coverageEnd && <p>{t('coverage', { from: utcDisplay.format(new Date(grant.coverageStart)), to: utcDisplay.format(new Date(grant.coverageEnd)) })}</p>}
+              {grant.coverageStart && grant.coverageEnd && <p>{t('coverage', { from: new Date(grant.coverageStart).toLocaleString(region), to: new Date(grant.coverageEnd).toLocaleString(region) })}</p>}
               {grant.phase === 'conflict' && <p>{t('conflict')}</p>}
               {grant.sources.some((source) => source.token === null) && <p>{t(grant.mode === 'scheduler' ? 'calendarGone' : 'collectionGone')}</p>}
             </div>
