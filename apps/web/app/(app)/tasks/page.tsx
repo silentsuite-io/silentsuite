@@ -32,7 +32,7 @@ import { MobileAddButton } from '@/app/components/MobileAddButton'
 import { usePhoneLayout } from '@/app/hooks/use-match-media'
 import { useCollectionMenu } from '@/app/components/collection-menu'
 import { MobileCollectionSheet } from '@/app/components/MobileCollectionSheet'
-import { EmptyState, TasksEmptyState } from '@/app/components/empty-state'
+import { EmptyState, HiddenItemsState, TasksEmptyState } from '@/app/components/empty-state'
 import { ConfirmDialog, DiscardDialog } from '@/app/components/confirm-dialog'
 import { useFocusTrap } from '@/app/lib/use-focus-trap'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
@@ -643,6 +643,8 @@ function TaskDialog({
   // Untouched dates are omitted on save. Never require a guessed time just to rename a task.
   const dueEdited = dueDate !== dateInputValue(task?.due_date) || dueTime !== taskTime(task?.due_date, task?.due_ical)
   const datesValid = startDate !== null && dueDate !== null && (!dueDate || (dueTime !== null && (!timedStart || !dueEdited || !!dueTime)))
+  // Only for dates changed here: a task that arrived this way from elsewhere can still be renamed.
+  const startAfterDue = !!startDate && !!dueDate && startDate > dueDate && (dueEdited || startDate !== dateInputValue(task?.start_date))
   // After a copy whose upload was not answered, another try could add a second one.
   const [copyUnknown, setCopyUnknown] = useState(false)
   const keepsList = mode === 'edit' && (linked || copyUnknown)
@@ -719,7 +721,7 @@ function TaskDialog({
 
   const handleSave = useCallback(async () => {
     const trimmed = title.trim()
-    if (!trimmed || saving || !canWrite || startDate === null || dueDate === null || !datesValid) return
+    if (!trimmed || saving || !canWrite || startDate === null || dueDate === null || !datesValid || startAfterDue) return
 
     const was = opened.current
     if (replacesDueAnchor(current, startDate, was.start)) return
@@ -825,7 +827,7 @@ function TaskDialog({
       }
     }
     onClose()
-  }, [title, saving, canWrite, datesValid, alarmsChanged, description, startDate, dueDate, dueTime, reminder, priority, status, percentComplete, location, url, categories, selectedListId, currentListId, mode, task, current, createTask, updateTask, moveTask, onClose, tp])
+  }, [title, saving, canWrite, datesValid, startAfterDue, alarmsChanged, description, startDate, dueDate, dueTime, reminder, priority, status, percentComplete, location, url, categories, selectedListId, currentListId, mode, task, current, createTask, updateTask, moveTask, onClose, tp])
 
   const invalidSeriesStart = replacesDueAnchor(current, startDate, opened.current.start)
   if (typeof document === 'undefined') return null
@@ -854,7 +856,7 @@ function TaskDialog({
             </span>
             <button
               onClick={handleSave}
-              disabled={!title.trim() || saving || !canWrite || !datesValid || invalidSeriesStart}
+              disabled={!title.trim() || saving || !canWrite || !datesValid || invalidSeriesStart || startAfterDue}
               className="shrink-0 rounded-md bg-emerald-700 px-3 py-1 max-md:min-h-[44px] text-sm font-medium text-white hover:bg-emerald-800 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               title={!canWrite ? readOnlyTitle : undefined}
             >
@@ -941,6 +943,9 @@ function TaskDialog({
             </div>
             {invalidSeriesStart && (
               <p role="alert" className="text-sm text-[rgb(var(--danger-text))]">{tp('seriesStartConflict')}</p>
+            )}
+            {startAfterDue && (
+              <p role="alert" className="text-sm text-[rgb(var(--danger-text))]">{tp('startAfterDue')}</p>
             )}
 
             {showTime && (dueTime || (dueTime === null && reminderChosen)) && (reminder === null || alarmsChanged ? (
@@ -1734,6 +1739,11 @@ export default function TasksPage() {
         />
       ) : isEmpty ? (
         <TasksEmptyState />
+      ) : visibleTasks.length === 0 && taskLists.some((list) => !list.visible) ? (
+        <HiddenItemsState type="tasks" onShowAll={() => {
+          const { lists, toggleVisibility } = useTaskListStore.getState()
+          for (const list of lists) if (!list.visible) toggleVisibility(list.id)
+        }} />
       ) : taskQuery.trim() && sortedTasks.length === 0 ? (
         <p>{taskText('noMatches')}</p>
       ) : (

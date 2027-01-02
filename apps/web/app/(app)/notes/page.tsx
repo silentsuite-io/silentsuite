@@ -14,7 +14,7 @@ import { useNotesEnabled } from '@/app/hooks/use-notes-enabled'
 import { androidNotesSettingsHref, isAndroidBundle } from '@/app/lib/android-bundle'
 import { FirstNotebookSetup } from './first-notebook-setup'
 import { discardLinkedItem, requestLinkedItem, useLinkedItemSelection } from '@/app/hooks/use-linked-item-selection'
-import { useAndroidOverlayBack } from '@/app/lib/use-android-overlay-back'
+import { useAndroidOverlayBack, usePhoneOverlayBack } from '@/app/lib/use-android-overlay-back'
 import { NOTE_TARGET_EVENT, takeNoteTarget } from '@/app/lib/android-note-target'
 import { NoteContactLinkList, NoteContactPicker, useNoteContactLinkAction } from './NoteContactLinks'
 import { NoteActionsMenu, type NoteAction } from './NoteActionsMenu'
@@ -2221,7 +2221,7 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
     if (selectedNote) setFocusRequest({ kind: 'row', id: selectedNote.id })
     setSelectedId(null)
   }
-  useAndroidOverlayBack(isOnePane && !!selectedNote, closeNote)
+  usePhoneOverlayBack(isOnePane && !!selectedNote, closeNote)
   useAndroidOverlayBack(!!selectedNote && deleteTarget === selectedNote.id, () => setDeleteTarget(null))
   const backRef = useRef<HTMLButtonElement>(null)
   // The heading is hidden while a note is open on a phone, so the New note in the note's row

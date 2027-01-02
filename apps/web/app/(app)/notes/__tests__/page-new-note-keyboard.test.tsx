@@ -44,6 +44,8 @@ const storeMock = vi.hoisted(() => ({
   endClosingNoteSave: vi.fn(),
 }))
 
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }))
+
 vi.mock('@/app/stores/use-etebase-store', () => ({
   useEtebaseStore: (selector: (state: typeof storeMock.etebaseState) => unknown) => selector(storeMock.etebaseState),
 }))

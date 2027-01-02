@@ -38,7 +38,7 @@ import { isSnapshotApplied, useDomainSnapshotStore } from '@/app/stores/use-doma
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { useSyncStore } from '@/app/stores/use-sync-store'
 import { showSuccessToast } from '@/app/stores/use-toast-store'
-import { ContactsEmptyState, SearchEmptyState, ContactDetailEmptyState } from '@/app/components/empty-state'
+import { ContactsEmptyState, HiddenItemsState, SearchEmptyState, ContactDetailEmptyState } from '@/app/components/empty-state'
 import { ConfirmDialog } from '@/app/components/confirm-dialog'
 import { MobileAddButton } from '@/app/components/MobileAddButton'
 import { usePhoneLayout } from '@/app/hooks/use-match-media'
@@ -64,7 +64,7 @@ import { ReportFailureLink } from '@/app/components/report-failure-link'
 import { MoreContactFields } from './MoreContactFields'
 import { extendedRows, isInternalProperty, withoutEmptyProperties } from './contact-fields'
 import { hasContactValue } from '@silentsuite/core/utils/vcard-parser'
-import { isContactGroup, type Contact } from '@silentsuite/core'
+import { isContactGroup, type Contact, type DateFormat } from '@silentsuite/core'
 
 // ── Helpers ──
 
@@ -910,6 +910,15 @@ const YEARLESS_BIRTHDAY = /^--(\d{2})-?(\d{2})$/
 // A leap year, so a yearless 29 February still shows in the date picker.
 const NO_YEAR_PICKER_YEAR = '2000'
 
+/** A stored birthday in the person's date format; anything else stored there is shown as it is. */
+function formatBirthday(value: string, dateFormat: DateFormat, locale: string): string {
+  const yearless = YEARLESS_BIRTHDAY.exec(value)
+  if (!yearless && !/^\d{4}-\d{2}-\d{2}$/.test(value)) return value
+  const date = new Date(`${yearless ? `${NO_YEAR_PICKER_YEAR}-${yearless[1]}-${yearless[2]}` : value}T00:00:00`)
+  if (Number.isNaN(date.getTime())) return value
+  return yearless ? formatDate(date, 'system', { month: 'long', day: 'numeric' }, locale) : formatDate(date, dateFormat, undefined, locale)
+}
+
 /**
  * Birthday as the contact model holds it: `YYYY-MM-DD`, or `--MM-DD` when "No year"
  * is ticked. The picker needs some year, so a yearless birthday shows in 2000; that
@@ -1014,6 +1023,8 @@ function ContactDetail({
   // A contact in an address book shared read-only is read-only, as when the subscription has ended.
   const bookWritable = useContactListStore((s) => canWriteCollection(s.lists.find((list) => list.id === contact.listId)))
   const canWrite = canWriteAccount && bookWritable
+  const dateFormat = usePreferencesStore((s) => s.dateFormat)
+  const locale = useLocale()
   // Every edit below goes through here, so an editor left open when the share turns read-only saves nothing.
   const updateContact = useCallback(
     (id: string, patch: Partial<Contact>) => (canWriteContactBookNow(contact.listId) ? saveContact(id, patch) : Promise.resolve(false)),
@@ -1304,7 +1315,7 @@ function ContactDetail({
               {contact.birthday && (
                 <div className="flex items-center gap-2 text-sm text-[rgb(var(--foreground))]">
                   <Cake className="h-3.5 w-3.5 text-[rgb(var(--muted))]" />
-                  {contact.birthday}
+                  {formatBirthday(contact.birthday, dateFormat, locale)}
                 </div>
               )}
               {contact.notes && (
@@ -1668,7 +1679,11 @@ function ContactsPageBody({ fingerprint }: { fingerprint: string | null }) {
     setChecked(next)
   }
 
-  useAndroidOverlayBack(selectedContact != null, () => setSelectedId(null))
+  useAndroidOverlayBack(selectedContact != null, () => {
+    // After a turn to upright this can close before the editor does. Save the focused field first.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+    setSelectedId(null)
+  })
 
   // An empty list never replaces the selected detail: its draft and save state stay visible (#744).
   const isEmpty = contactView === 'all' && listFilteredContacts.length === 0 && !isLoading && !selectedContact
@@ -1768,6 +1783,11 @@ function ContactsPageBody({ fingerprint }: { fingerprint: string | null }) {
       {/* Content */}
       {isLoading ? (
         <ContactSkeleton />
+      ) : isEmpty && contacts.length > 0 && contactLists.some((list) => !list.visible) ? (
+        <HiddenItemsState type="contacts" onShowAll={() => {
+          const { lists, toggleVisibility } = useContactListStore.getState()
+          for (const list of lists) if (!list.visible) toggleVisibility(list.id)
+        }} />
       ) : isEmpty ? (
         <ContactsEmptyState onAddContact={!phone && canWrite ? openNewForm : undefined} />
       ) : isEmptyFavorites ? (

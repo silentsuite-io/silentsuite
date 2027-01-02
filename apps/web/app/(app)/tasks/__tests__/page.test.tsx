@@ -50,7 +50,10 @@ vi.mock('@/app/stores/use-task-store', () => ({
 }))
 
 vi.mock('@/app/stores/use-task-list-store', () => ({
-  useTaskListStore: (selector: (state: typeof storeMock.taskListState) => unknown) => selector(storeMock.taskListState),
+  useTaskListStore: Object.assign(
+    (selector: (state: typeof storeMock.taskListState) => unknown) => selector(storeMock.taskListState),
+    { getState: () => storeMock.taskListState },
+  ),
 }))
 
 vi.mock('@/app/stores/use-sync-store', () => ({
@@ -167,6 +170,20 @@ describe('TasksPage mobile reachability', () => {
     renderWithIntl(<TasksPage />)
     expect(screen.getByText('No tasks yet')).toBeInTheDocument()
     expect(screen.queryByText(messages.Collections.tasksLoadFailedTitle)).not.toBeInTheDocument()
+  })
+
+  it('offers hidden lists again instead of an empty page', () => {
+    const toggleVisibility = vi.fn()
+    storeMock.taskListState.lists = [
+      { id: 'work', name: 'Work', color: '#3b82f6', visible: false, accessLevel: 2 },
+      { id: 'home', name: 'Home', color: '#3b82f6', visible: true, accessLevel: 2 },
+    ]
+    Object.assign(storeMock.taskListState, { toggleVisibility })
+    storeMock.taskState.tasks = [{ id: 'cached', uid: 'cached', title: 'Cached task', priority: 'none', completed: false, listId: 'work', created: new Date(), updated: new Date() } as unknown as Task]
+    act(() => useEtebaseStore.setState((state) => ({ isInitialized: true, domainLoadState: { ...state.domainLoadState, tasks: 'loaded' } })))
+    renderWithIntl(<TasksPage />)
+    fireEvent.click(screen.getByRole('button', { name: 'Show all' }))
+    expect(toggleVisibility.mock.calls).toEqual([['work']])
   })
 
   it('keeps the desktop create button in the header', () => {

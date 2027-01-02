@@ -1929,6 +1929,8 @@
       "completed": "Erledigt",
       "cancelled": "Abgebrochen"
     },
+    "allHidden": "Alle Aufgaben sind ausgeblendet",
+    "showAll": "Alle anzeigen",
     "emptyTitle": "Noch keine Aufgaben",
     "emptyDescription": "Füge oben deine erste Aufgabe hinzu."
   },
@@ -1943,6 +1945,8 @@
     "list": "Liste",
     "noFavorites": "Keine Favoriten",
     "noFavoritesDescription": "Markiere einen Kontakt als Favoriten, damit er hier erscheint.",
+    "allHidden": "Alle Kontakte sind ausgeblendet",
+    "showAll": "Alle anzeigen",
     "emptyTitle": "Noch keine Kontakte",
     "emptyDescription": "Dein Adressbuch ist leer. Füge deinen ersten Kontakt hinzu.",
     "addContact": "Kontakt hinzufügen",
@@ -2410,6 +2414,7 @@
     "reminder": "Erinnerung",
     "atDueTime": "Zur Fälligkeit",
     "noReminder": "Keine Erinnerung",
+    "startAfterDue": "Der Start liegt nach der Fälligkeit.",
     "seriesStartConflict": "Lösche das Startdatum, um zu speichern. Diese Aufgabe wiederholt sich ab dem Fälligkeitsdatum. Ein Startdatum könnte die Serie ändern.",
     "reminderKept": "Erinnerung in einer anderen App festgelegt",
     "listReadOnly": "Diese Aufgabenliste ist schreibgeschützt",

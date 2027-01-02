@@ -1929,6 +1929,8 @@
       "completed": "Completed",
       "cancelled": "Cancelled"
     },
+    "allHidden": "All tasks are hidden",
+    "showAll": "Show all",
     "emptyTitle": "No tasks yet",
     "emptyDescription": "Stay on top of things. Add a task using the input above to get started."
   },
@@ -1943,6 +1945,8 @@
     "list": "List",
     "noFavorites": "No favorite contacts",
     "noFavoritesDescription": "Star a contact to see it here.",
+    "allHidden": "All contacts are hidden",
+    "showAll": "Show all",
     "emptyTitle": "No contacts yet",
     "emptyDescription": "Your address book is empty. Add your first contact to keep your people close.",
     "addContact": "Add Contact",
@@ -2410,6 +2414,7 @@
     "reminder": "Reminder",
     "atDueTime": "At due time",
     "noReminder": "No reminder",
+    "startAfterDue": "The start is after the due date.",
     "seriesStartConflict": "Clear the start date to save. This task repeats from its due date. Adding a start date could change the series.",
     "reminderKept": "Reminder set in another app",
     "listReadOnly": "This task list is read-only",

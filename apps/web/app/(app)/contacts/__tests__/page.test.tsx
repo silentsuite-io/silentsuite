@@ -241,6 +241,21 @@ describe('ContactsPage mobile reachability', () => {
     expect(screen.getByTestId('contact-total')).toHaveTextContent('1 contact')
   })
 
+  it('offers hidden address books again instead of calling the account empty', () => {
+    const toggleVisibility = vi.fn()
+    storeMock.contactListState.lists = [
+      { id: 'work', name: 'Work', color: '#fff', visible: false, accessLevel: 2 },
+      { id: 'home', name: 'Home', color: '#000', visible: false, accessLevel: 2 },
+    ]
+    Object.assign(storeMock.contactListState, { toggleVisibility })
+    storeMock.contactState.contacts = [contactWith({ listId: 'work' })]
+    useDomainSnapshotStore.setState({ appliedEpoch: { contacts: getAccountEpoch() } })
+    renderWithIntl(<ContactsPage />)
+    expect(screen.queryByText('No contacts yet')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Show all' }))
+    expect(toggleVisibility.mock.calls).toEqual([['work'], ['home']])
+  })
+
   it('shows no total after a failed load, even though the empty list is final', () => {
     useEtebaseStore.setState({ isInitialized: true, domainLoadState: { ...useEtebaseStore.getState().domainLoadState, contacts: 'failed' } })
     renderWithIntl(<ContactsPage />)
@@ -549,7 +564,7 @@ describe('ContactsPage mobile reachability', () => {
       { id: 'work', name: 'Work', color: '#112233', visible: true, accessLevel: 2 },
     ]
     storeMock.contactListState.activeListId = 'work'
-    renderWithIntl(<ContactsPage />)
+    const { unmount } = renderWithIntl(<ContactsPage />)
     const add = screen.getByRole('button', { name: 'New contact' })
     expect(add).toHaveAttribute('data-floating-add')
     fireEvent.click(add)
@@ -557,6 +572,8 @@ describe('ContactsPage mobile reachability', () => {
     expect(dialog.getByRole('button', { name: 'Work' })).toHaveAttribute('aria-pressed', 'true')
     fireEvent.click(dialog.getByRole('button', { name: 'Home' }))
     expect(dialog.getByRole('button', { name: 'Home' })).toHaveAttribute('aria-pressed', 'true')
+    // Closed here, so its history entry is not still being removed when the next test starts.
+    unmount()
   })
 
   it('uses mobile-only 44px classes on contact actions', () => {
@@ -830,6 +847,34 @@ describe('ContactsPage overlays mount above the bottom nav', () => {
     expect(window.location.pathname).toBe('/contacts/')
     expect(storeMock.contactState.deleteContact).not.toHaveBeenCalled()
   })
+
+  it('saves the field being typed when Back follows a turn from wide to upright', async () => {
+    onTestFinished(() => vi.unstubAllGlobals())
+    storeMock.contactState.updateContact.mockClear()
+    let phone = false
+    const turned = new Set<() => void>()
+    vi.stubGlobal('matchMedia', () => ({
+      get matches() { return phone },
+      addEventListener: (_: string, notify: () => void) => turned.add(notify),
+      removeEventListener: (_: string, notify: () => void) => turned.delete(notify),
+    }))
+    window.history.pushState({ page: 'contacts' }, '', '/contacts/')
+    storeMock.contactState.contacts = [ada]
+    const { unmount } = renderWithIntl(<ContactsPage />)
+    fireEvent.click(screen.getByText('Ada'))
+    fireEvent.click(screen.getByRole('button', { name: 'Edit contact' }))
+    const field = screen.getByPlaceholderText('Organization')
+    field.focus()
+    fireEvent.change(field, { target: { value: 'Typed text' } })
+    expect(storeMock.contactState.updateContact).not.toHaveBeenCalled()
+
+    act(() => { phone = true; for (const notify of turned) notify() })
+    await waitFor(() => expect(window.history.state.silentsuiteAndroidOverlays).toHaveLength(2))
+    window.history.back()
+    await waitFor(() => expect(storeMock.contactState.updateContact).toHaveBeenCalledWith('ada', { organization: 'Typed text' }))
+    unmount()
+    await waitFor(() => expect(window.history.state.silentsuiteAndroidOverlays ?? []).toHaveLength(0))
+  })
 })
 
 describe('ContactsPage address books shared read-only', () => {
@@ -1040,6 +1085,17 @@ describe('ContactsPage birthdays without a year', () => {
     fireEvent.change(date, { target: { value: '2000-06-01' } })
     fireEvent.blur(date)
     expect(storeMock.contactState.updateContact).toHaveBeenLastCalledWith('lin', { birthday: '--06-01' })
+  })
+
+  it.each([
+    ['--05-14', 'May 14'],
+    ['1990-05-14', 'May 14, 1990'],
+    ['spring 1990', 'spring 1990'],
+  ])('shows the stored birthday %s as %s', (birthday, shown) => {
+    storeMock.contactState.contacts = [{ ...lin, birthday }]
+    renderWithIntl(<ContactsPage />)
+    fireEvent.click(screen.getByText('Lin'))
+    expect(screen.getByText(shown)).toBeInTheDocument()
   })
 
   it('never invents a year when "No year" is turned off', () => {
