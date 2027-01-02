@@ -31,7 +31,7 @@ export function CalendarSources({ choose, create }: { choose: (source: Source) =
       <button key={source} type="button" className={row} onClick={() => choose(source)}>
         {source === 'ics' ? <FileUp size={22} aria-hidden /> : source === 'other' ? <CalendarDays size={22} aria-hidden /> :
           <span aria-hidden className="size-6 shrink-0 bg-current"
-            style={{ mask: 'url(/calendar-sources/' + logos[source] + ') center / contain no-repeat' }} />}
+            style={{ mask: 'url(/calendar-' + logos[source] + ') center / contain no-repeat' }} />}
         {source === 'other' || source === 'ics' ? t(source) : guide(source)}
         <ChevronRight className="ml-auto" size={17} aria-hidden />
       </button>)}</div>

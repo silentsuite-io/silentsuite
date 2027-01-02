@@ -29,6 +29,11 @@ beforeEach(() => localStorage.clear())
 it('skips the device question, including when returning from Google, and closes once', async () => {
   markNewSignup('alice', getAccountEpoch())
   renderWithIntl(page)
+  // The Android web bundle includes public files at the root, not arbitrary subdirectories.
+  for (const source of ['Google', 'Apple', 'Outlook']) {
+    const row = await screen.findByText(source)
+    expect(row.querySelector('span')?.style.mask).toContain(`/calendar-${source.toLowerCase()}.svg`)
+  }
   fireEvent.click(await screen.findByText('Google'))
   expect(screen.getByText(/This copies your events once/)).toBeVisible()
   fireEvent.click(screen.getByRole('button', { name: 'Back' }))
