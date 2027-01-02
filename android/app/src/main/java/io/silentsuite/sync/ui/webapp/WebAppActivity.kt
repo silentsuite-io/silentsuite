@@ -94,7 +94,7 @@ class WebAppActivity : BaseActivity() {
     private var boundRow: ExactAccountIdentity? = null
     private var boundProfile: String? = null
     internal var reportDraft: Bundle? = null
-    /** Types whose phone access was missing at the last resume. One still being switched on gets its own first sync. */
+    /** Types whose phone access was missing at the last resume. */
     @Volatile private var withoutAccess = emptySet<SystemSyncPolicy.Type>()
     private var listeningForAccounts = false
     private var settingsChannel: WebSettingsChannel? = null
@@ -280,11 +280,9 @@ class WebAppActivity : BaseActivity() {
      * scheduled run. Compared on resume, because access given in Android's settings returns no result.
      */
     private fun syncAfterGrant(policy: SystemSyncPolicy, account: Account, creationId: String) {
-        val types = policy.read(account, creationId)?.takeIf { it.readable }?.types ?: return
-        val granted = withoutAccess.any { types.getValue(it).automatic }
-        withoutAccess = types.filterValues {
-            it.mode.allowsAndroid && it.providerAvailable && !it.permissionGranted && !it.waiting
-        }.keys
+        val access = policy.phoneAccess(account, creationId) ?: return
+        val granted = withoutAccess.any { access[it] == true }
+        withoutAccess = access.filterValues { !it }.keys
         if (granted) requestSync(applicationContext, account, userInitiated = false, expectedCreationId = creationId)
     }
 
