@@ -75,7 +75,8 @@ details, and nothing is changed until every check passes.
 The installer and the updater ask GitHub about the release. GitHub allows 60 such
 requests per hour from one address. If they say that they could not look up the
 release, or that the release publisher could not be verified, although the tag and
-your connection are right, wait an hour and run the same command again.
+your connection are right, wait an hour and run the same command again. If it
+still fails, don't upgrade, and open an issue.
 
 Stage-only checks the tag, manifest, checksum and archive. The upgrade verifies
 the published releases and registry images again before stopping the server.

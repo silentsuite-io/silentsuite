@@ -135,7 +135,7 @@ All downloads are also available from the [GitHub releases](https://github.com/s
 
 ### 1. Start The Bridge And Log In
 
-The Linux and macOS installers and the Windows installer have already started the Bridge. Open the dashboard at `http://localhost:37358/`.
+The installer has already started the Bridge. Open the dashboard at `http://localhost:37358/`.
 
 If you downloaded the file yourself and the Bridge isn't running yet, start it:
 
