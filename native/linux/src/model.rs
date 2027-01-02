@@ -160,6 +160,8 @@ impl Model {
                     CoreChange::Tasks => model.read_tasks().await,
                     CoreChange::Contacts => model.read_contacts().await,
                     CoreChange::Reminders => model.tell(Changed::Reminders),
+                    // The app has no notes yet.
+                    CoreChange::Notes => {}
                 }
             }
         });

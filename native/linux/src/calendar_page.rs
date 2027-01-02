@@ -483,6 +483,11 @@ mod tests {
             calendar_id: "work".to_owned(),
             title: id.to_owned(),
             location: String::new(),
+            notes_start: String::new(),
+            labels: Vec::new(),
+            own_zone: None,
+            birthday_of: None,
+            can_move: false,
             span: EventSpan::AllDay {
                 first_day: date,
                 last_day: date,

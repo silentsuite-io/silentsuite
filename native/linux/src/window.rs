@@ -123,6 +123,7 @@ impl Area {
                 WaitingContent::ForEvent { .. } | WaitingContent::Unknown => Self::Calendar,
                 WaitingContent::ForTask { .. } => Self::Tasks,
                 WaitingContent::ForContact { .. } => Self::Contacts,
+                WaitingContent::ForNote { .. } => Self::Notes,
             },
         }
     }
@@ -1396,6 +1397,7 @@ impl MainWindow {
                 WaitingContent::ForEvent { occurrence_id, .. } => occurrence_id.clone(),
                 WaitingContent::ForTask { task_id, .. } => task_id.clone(),
                 WaitingContent::ForContact { contact_id, .. } => contact_id.clone(),
+                WaitingContent::ForNote { note_id, .. } => note_id.clone(),
                 WaitingContent::Unknown => None,
             },
         };
@@ -1504,7 +1506,8 @@ impl MainWindow {
             WaitingContent::Unknown => "Changes on this device could not be read".to_owned(),
             WaitingContent::ForEvent { draft: None, .. }
             | WaitingContent::ForTask { draft: None, .. }
-            | WaitingContent::ForContact { draft: None, .. } => {
+            | WaitingContent::ForContact { draft: None, .. }
+            | WaitingContent::ForNote { draft: None, .. } => {
                 format!("“{title}” was not deleted")
             }
             _ => format!("“{title}” was not saved"),

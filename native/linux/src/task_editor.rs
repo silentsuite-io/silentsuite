@@ -8,7 +8,7 @@ use adw::prelude::*;
 use gtk::glib;
 use silentsuite_core::{
     device_zone, CivilDate, CoreClient, CoreError, ItemList, TaskDate, TaskDetails, TaskDraft,
-    TaskPriority, TaskProgress, WaitingChange, WaitingContent,
+    TaskPriority, TaskProgress, TaskReminder, WaitingChange, WaitingContent,
 };
 
 use crate::dates::{time_text, today};
@@ -50,6 +50,8 @@ pub struct TaskEditor {
     /// The dates they were filled with. The editor only changes the day.
     stored_start: RefCell<Option<TaskDate>>,
     stored_due: RefCell<Option<TaskDate>>,
+    /// The editor does not show it yet. The core drops it with the due time.
+    reminder: Cell<TaskReminder>,
     was_completed: Cell<bool>,
 
     title: adw::EntryRow,
@@ -105,6 +107,7 @@ impl TaskEditor {
                     progress: TaskProgress::NeedsAction,
                     percent: 0,
                     labels: Vec::new(),
+                    reminder: TaskReminder::Off,
                 });
                 editor.title.grab_focus();
             }
@@ -128,6 +131,7 @@ impl TaskEditor {
             filled: RefCell::default(),
             stored_start: RefCell::default(),
             stored_due: RefCell::default(),
+            reminder: Cell::new(TaskReminder::Off),
             was_completed: Cell::default(),
             title: adw::EntryRow::builder().title("Title").build(),
             start: DayRow::new("Start"),
@@ -232,6 +236,7 @@ impl TaskEditor {
 
         self.stored_start.replace(draft.start.clone());
         self.stored_due.replace(draft.due.clone());
+        self.reminder.set(draft.reminder);
         self.start.set(draft.start.as_ref().map(day_of));
         self.due.set(draft.due.as_ref().map(day_of));
         let progress = PROGRESS.iter().position(|(_, one)| *one == draft.progress);
@@ -298,6 +303,7 @@ impl TaskEditor {
                 self.percent.value() as i32
             },
             labels: self.labels.all(),
+            reminder: self.reminder.get(),
         }
     }
 
@@ -342,7 +348,13 @@ impl TaskEditor {
                     self.frame.set_stored(&revision, can_write);
                 }
             }
-            Ok(_) | Err(CoreError::NotFound) => draft.list_id = self.writable(&draft.list_id),
+            Ok(_) | Err(CoreError::NotFound) => {
+                draft.list_id = self.writable(&draft.list_id);
+                // The alarm of the other app went with the task.
+                if draft.reminder == TaskReminder::Imported {
+                    draft.reminder = TaskReminder::Off;
+                }
+            }
             Err(error) => return Err(error),
         }
         self.fill(&draft);

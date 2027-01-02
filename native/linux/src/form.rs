@@ -1,7 +1,8 @@
 //! The editor's fields. A draft that goes in comes out unchanged unless the user changed it.
 
 use silentsuite_core::{
-    device_zone, CivilDate, EventDraft, EventSpan, RepeatEnd, RepeatFrequency, RepeatRule, Weekday,
+    device_zone, CivilDate, EventDraft, EventSpan, ReminderRow, RepeatEnd, RepeatFrequency,
+    RepeatRule, Weekday,
 };
 
 use crate::dates::{clock, seconds, utc, DAY};
@@ -39,6 +40,10 @@ pub struct EventForm {
     pub ending: Ending,
     pub count: i32,
     pub last_day: i64,
+    /// The editor does not show these yet. They go back to the core as they came.
+    kept_rule: RepeatRule,
+    labels: Option<Vec<String>>,
+    reminders: Option<Vec<ReminderRow>>,
 }
 
 impl EventForm {
@@ -50,6 +55,8 @@ impl EventForm {
             description: String::new(),
             span,
             repeat: RepeatRule::Never,
+            labels: None,
+            reminders: None,
         };
         Self::from_draft(&draft, device_zone())
     }
@@ -86,10 +93,13 @@ impl EventForm {
             ending: Ending::Never,
             count: 10,
             last_day: start,
+            kept_rule: draft.repeat.clone(),
+            labels: draft.labels.clone(),
+            reminders: draft.reminders.clone(),
         };
         match &draft.repeat {
             RepeatRule::Never => {}
-            RepeatRule::Custom => form.repeat = Repeat::Custom,
+            RepeatRule::Pattern { .. } | RepeatRule::Custom => form.repeat = Repeat::Custom,
             RepeatRule::Every {
                 frequency,
                 interval,
@@ -135,7 +145,7 @@ impl EventForm {
             },
             repeat: match self.repeat {
                 Repeat::Never => RepeatRule::Never,
-                Repeat::Custom => RepeatRule::Custom,
+                Repeat::Custom => self.kept_rule.clone(),
                 Repeat::Every(frequency) => RepeatRule::Every {
                     frequency,
                     interval: self.interval,
@@ -228,6 +238,8 @@ mod tests {
             description: "One\nTwo".to_owned(),
             span,
             repeat,
+            labels: Some(vec!["Travel".to_owned()]),
+            reminders: Some(Vec::new()),
         }
     }
 
@@ -274,6 +286,14 @@ mod tests {
         for draft in [
             draft(all_day, RepeatRule::Never),
             draft(timed(None), RepeatRule::Custom),
+            draft(
+                timed(None),
+                RepeatRule::Pattern {
+                    frequency: RepeatFrequency::Monthly,
+                    interval: 2,
+                    ends: RepeatEnd::AfterCount { count: 3 },
+                },
+            ),
             draft(timed(Some("Europe/Berlin")), weekly(RepeatEnd::Forever)),
             draft(timed(None), weekly(RepeatEnd::AfterCount { count: 3 })),
             draft(timed(None), weekly(RepeatEnd::OnDate { last_day: DAY_ONE })),

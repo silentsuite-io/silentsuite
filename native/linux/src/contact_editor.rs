@@ -145,6 +145,9 @@ impl Values {
 
 struct Address {
     kind: Kind,
+    /// The editor does not show these yet.
+    po_box: String,
+    second_line: String,
     group: adw::PreferencesGroup,
     street: adw::EntryRow,
     postal_code: adw::EntryRow,
@@ -181,6 +184,8 @@ impl Addresses {
                 let address = this.add(&AddressRow {
                     stored_row: None,
                     kind: PLACES[0].to_owned(),
+                    po_box: String::new(),
+                    second_line: String::new(),
                     street: String::new(),
                     city: String::new(),
                     region: String::new(),
@@ -202,6 +207,8 @@ impl Addresses {
         };
         let address = Rc::new(Address {
             kind: Kind::new(&self.frame, value.stored_row, &value.kind, &PLACES),
+            po_box: value.po_box.clone(),
+            second_line: value.second_line.clone(),
             group: adw::PreferencesGroup::new(),
             street: field("Street", &value.street),
             postal_code: field("Postal Code", &value.postal_code),
@@ -254,6 +261,8 @@ impl Addresses {
         let all = all.iter().map(|address| AddressRow {
             stored_row: address.kind.stored_row,
             kind: address.kind.name(),
+            po_box: address.po_box.clone(),
+            second_line: address.second_line.clone(),
             street: address.street.text().into(),
             city: address.city.text().into(),
             region: address.region.text().into(),
@@ -608,14 +617,23 @@ impl ContactEditor {
             shown_name: shown_name(source.as_ref(), &given, &family, &company),
             prefix: text(&self.prefix),
             given,
+            middle: source
+                .as_ref()
+                .map_or_else(String::new, |source| source.middle.clone()),
             family,
             suffix: text(&self.suffix),
             company,
+            departments: source
+                .as_ref()
+                .map_or_else(Vec::new, |source| source.departments.clone()),
             job_title: text(&self.job_title),
             notes: self.notes.text(),
             phones: self.phones.all(),
             emails: self.emails.all(),
             addresses: self.addresses.all(),
+            more: source
+                .as_ref()
+                .map_or_else(Vec::new, |source| source.more.clone()),
             born: self.born(),
             labels: self.labels.all(),
             favorite: source.as_ref().is_some_and(|source| source.favorite),
@@ -879,6 +897,9 @@ fn make_new(draft: &mut ContactDraft) {
     for row in &mut draft.addresses {
         row.stored_row = None;
     }
+    for row in &mut draft.more {
+        row.stored_row = None;
+    }
 }
 
 /// Whether `now`, which is stored, came from the new card `draft`. Its rows have a place now, and the
@@ -902,14 +923,17 @@ mod tests {
             shown_name: shown_name.to_owned(),
             prefix: String::new(),
             given: given.to_owned(),
+            middle: String::new(),
             family: String::new(),
             suffix: String::new(),
             company: company.to_owned(),
+            departments: Vec::new(),
             job_title: String::new(),
             notes: String::new(),
             phones: Vec::new(),
             emails: Vec::new(),
             addresses: Vec::new(),
+            more: Vec::new(),
             born: None,
             labels: Vec::new(),
             favorite: false,
