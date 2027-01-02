@@ -3215,6 +3215,7 @@
     "receipts": "Kurz nach der Änderung gehen Kartenbelege an deine neue Adresse.",
     "sent": "Sieh in deinem neuen Postfach nach und öffne dort den Link, um die Änderung abzuschließen.",
     "unknown": "Wenn diese Adresse E-Mails empfangen kann, ist ein Bestätigungslink unterwegs. Öffne ihn, um die Änderung abzuschließen.",
+    "unconfirmed": "Es kam keine Antwort. Wenn an der neuen Adresse ein Link ankommt, öffne ihn. Wenn nicht, versuche es erneut.",
     "rejected": "An diese Adresse konnten wir keine E-Mail zustellen. Prüfe sie und versuche es erneut.",
     "unavailable": "Bei diesem Konto geht die Änderung nur über den Support. Schreib uns, wir helfen dir.",
     "invalid-email": "Gib eine gültige E-Mail-Adresse ein.",
@@ -3265,6 +3266,7 @@
   "DeleteAccount": {
     "changed": "Dein Konto hat gewechselt. Schließe dieses Fenster und versuche es erneut.",
     "failed": "Das Konto konnte nicht gelöscht werden",
+    "unconfirmed": "Es kam keine Antwort, daher ist unklar, ob dein Konto gelöscht wurde. Versuche es erneut.",
     "wrong": "Etwas ist schiefgelaufen",
     "title": "Gefahrenbereich",
     "local": "Konten auf einem eigenen Server lassen sich hier nicht löschen. Beim Abmelden werden die Sitzung auf diesem Gerät und die lokal gespeicherten Daten entfernt, auch noch nicht synchronisierte Änderungen. Dein Konto und deine Daten auf deinem Server werden nicht gelöscht.",

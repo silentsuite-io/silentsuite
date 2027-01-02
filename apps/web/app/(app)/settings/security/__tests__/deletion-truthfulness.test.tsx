@@ -448,6 +448,76 @@ describe('Security page account action when hosted (control)', () => {
     expect(mocks.logout).not.toHaveBeenCalled()
   })
 
+  describe('when the answer to the deletion is lost', () => {
+    const problem = (status: number, type: string, detail = '') =>
+      Response.json({ type: `https://api.silentsuite.io/errors/${type}`, status, detail }, { status })
+    const ended = () => problem(401, 'internal-error', 'Session is no longer current')
+    const unconfirmed = () => problem(503, 'refresh-unconfirmed')
+    const lost = (): Response => { throw new TypeError('Failed to fetch') }
+
+    /** Answers the DELETE with `deletion`; afterwards session checks and renewals get the given answers. */
+    function answers(deletion: () => Response, after: () => Response, renewal: () => Response = unconfirmed) {
+      fetchMock.mockImplementation(async (url: string) => {
+        if (url.endsWith('/auth/refresh')) return renewal()
+        session.mockImplementation(async () => after())
+        return deletion()
+      })
+    }
+    const renewals = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/auth/refresh'))
+
+    it.each<[string, () => Response]>([
+      ['no answer came', lost],
+      ['the browser sent it again after the account was gone', ended],
+      ['a gateway answered', () => new Response('<html>', { status: 502 })],
+    ])('leaves as after any deletion when %s and the account is proven gone', async (_case, deletion) => {
+      answers(deletion, ended)
+      renderWithIntl(<SecurityPage />)
+      await confirmDelete()
+      await waitFor(() => expect(mocks.push).toHaveBeenCalledWith('/'))
+      expect(mocks.logout).toHaveBeenCalledTimes(1)
+      expect(billingAccountDeleteCalls()).toHaveLength(1)
+      expect(renewals()[0]![1].headers.Accept).toContain('session-revoked')
+    })
+
+    it.each<[string, () => Response, () => Response]>([
+      ['the account still answers', () => Response.json({ id: HOSTED_USER.id }), unconfirmed],
+      ['there is still no answer', lost, lost],
+      ['only the access token ran out', () => problem(401, 'internal-error', 'Invalid or expired access token'), unconfirmed],
+      ['the account signed out everywhere', ended, () => problem(401, 'session-revoked')],
+      ['the session can be renewed', ended, () => Response.json({ id: HOSTED_USER.id })],
+      ['the renewal fails', ended, () => problem(503, 'internal-error')],
+    ])('claims nothing and stays signed in when %s', async (_case, after, renewal) => {
+      answers(lost, after, renewal)
+      renderWithIntl(<SecurityPage />)
+      await confirmDelete()
+      expect(await screen.findByText(messages.DeleteAccount.unconfirmed)).toBeInTheDocument()
+      expect(mocks.logout).not.toHaveBeenCalled()
+      expect(mocks.push).not.toHaveBeenCalled()
+      expect(screen.getByRole('button', { name: 'Confirm Delete' })).toBeEnabled()
+    })
+
+    it('leaves on the next try when the deletion finished later', async () => {
+      answers(lost, () => Response.json({ id: HOSTED_USER.id }))
+      renderWithIntl(<SecurityPage />)
+      await confirmDelete()
+      await screen.findByText(messages.DeleteAccount.unconfirmed)
+      session.mockImplementation(async () => ended())
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm Delete' }))
+      await waitFor(() => expect(mocks.push).toHaveBeenCalledWith('/'))
+      expect(billingAccountDeleteCalls()).toHaveLength(1)
+    })
+
+    it('leaves another account alone that signed in meanwhile', async () => {
+      answers(() => { authStore.setState({ user: { ...HOSTED_USER, id: 'hosted-user-2' } }); return lost() }, ended)
+      renderWithIntl(<SecurityPage />)
+      await confirmDelete()
+      await waitFor(() => expect(billingAccountDeleteCalls()).toHaveLength(1))
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
+      expect(renewals()).toHaveLength(0)
+      expect(mocks.logout).not.toHaveBeenCalled()
+    })
+  })
+
   it('explains what account deletion leaves behind and keeps typed DELETE confirmation', async () => {
     renderWithIntl(<SecurityPage />)
 

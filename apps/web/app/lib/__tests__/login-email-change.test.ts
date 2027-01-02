@@ -258,6 +258,41 @@ describe('requestLoginEmailChange', () => {
     expect(core.logout).toHaveBeenCalledWith(fresh)
   })
 
+  describe('when the answer about the mail is lost', () => {
+    const handoff = () => json(200, { handoff: 'h'.repeat(43) })
+    const unavailable = () => json(409, { type: 'https://api.silentsuite.io/errors/email-change-unavailable' })
+    const lost = () => { throw new TypeError('connection closed') }
+    const gateway = () => new Response('<html>', { status: 502 })
+
+    it.each<[string, (() => Response)[], string]>([
+      ['the same request again says the link was sent', [lost, () => json(200, { status: 'unknown' })], 'unknown'],
+      ['the first one never arrived', [lost, () => json(200, { status: 'sent' })], 'sent'],
+      ['the address refused the mail', [lost, () => json(200, { status: 'rejected' })], 'rejected'],
+      ['the error came from a gateway', [gateway, () => json(200, { status: 'unknown' })], 'unknown'],
+      ['the request counts as used', [lost, unavailable], 'unconfirmed'],
+      ['the limit is reached', [lost, () => json(429, {})], 'unconfirmed'],
+      ['there is no answer again', [lost, lost], 'unconfirmed'],
+    ])('%s', async (_label, answers, expected) => {
+      fetchMock.mockImplementationOnce(async () => handoff())
+      for (const answer of answers) fetchMock.mockImplementationOnce(async () => answer())
+      expect(await requestLoginEmailChange('new@example.test', 'pw')).toBe(expected)
+      // One signature, and the very same request twice.
+      expect(core.signLoginEmailChange).toHaveBeenCalledTimes(1)
+      expect(fetchMock).toHaveBeenCalledTimes(3)
+      expect(fetchMock.mock.calls[2]).toEqual(fetchMock.mock.calls[1])
+      expect(core.logout).toHaveBeenCalledTimes(1)
+    })
+
+    it('does not ask again once another account is signed in', async () => {
+      fetchMock.mockImplementationOnce(async () => handoff()).mockImplementationOnce(async () => {
+        state.user = { ...state.user, id: 'billing-2' }
+        return lost()
+      })
+      expect(await requestLoginEmailChange('new@example.test', 'pw')).toBe('account-changed')
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+    })
+  })
+
   it('logs the fresh account out when signing or the network throws', async () => {
     core.signLoginEmailChange.mockRejectedValueOnce(new Error('challenge failed'))
     expect(await requestLoginEmailChange('new@example.test', 'pw')).toBe('failed')

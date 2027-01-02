@@ -3215,6 +3215,7 @@
     "receipts": "Card receipts go to your new address soon after the change.",
     "sent": "Check your new inbox and open the link there to finish the change.",
     "unknown": "If that address can receive email, a confirmation link is on its way. Open it to finish the change.",
+    "unconfirmed": "We got no answer. If a link arrives at the new address, open it. If not, try again.",
     "rejected": "We could not deliver email to that address. Check it and try again.",
     "unavailable": "This account needs support to change its email. Contact support and we will help.",
     "invalid-email": "Enter a valid email address.",
@@ -3265,6 +3266,7 @@
   "DeleteAccount": {
     "changed": "Your account changed. Close this dialog and try again.",
     "failed": "Failed to delete account",
+    "unconfirmed": "We got no answer, so we can’t tell whether your account was deleted. Try again.",
     "wrong": "Something went wrong",
     "title": "Danger Zone",
     "local": "Self-hosted accounts can't be deleted from here. Signing out removes this device's session and locally cached data, including changes not yet synced. Your account and data on your server are not deleted.",
