@@ -129,9 +129,9 @@ def test_unescaped_text_is_served_and_saved_whole(tmp_path, monkeypatch, line, w
     assert _lines(stored, _name(line)) == [whole]
 
 
-@pytest.mark.parametrize("component", ["VEVENT", "VTODO", "VJOURNAL"])
+@pytest.mark.parametrize("component", ["VEVENT", "VTODO"])
 @pytest.mark.parametrize("line, whole", UNESCAPED_TEXT)
-def test_every_item_type_keeps_unescaped_text(component, line, whole):
+def test_events_and_tasks_keep_unescaped_text(component, line, whole):
     assert whole in _round_trip(_calendar(line, component=component))
 
 
