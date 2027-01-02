@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { bumpAccountEpoch, getAccountEpoch } from '@/app/lib/account-epoch'
 import { SharingTabs } from '@/app/lib/outbound-caldav/settings-entry'
 import { ExternalSharingPublisher } from '@/app/lib/outbound-caldav/mount'
@@ -892,6 +892,23 @@ it('reports an unapproved published scheduling share with no sharing page open',
   report()
   renderWithIntl(<ExternalSharingPublisher />)
   await waitFor(() => expect(reports()).toEqual([{ generation: 1, sourceToken: 'token-a' }]))
+})
+
+it('shows how far a share reaches in local time, like its other dates', async () => {
+  useMixedCollections()
+  vi.stubEnv('TZ', 'Europe/Berlin')
+  onTestFinished(() => { vi.unstubAllEnvs() })
+  const [from, to] = ['2026-12-01T00:00:00Z', '2027-12-01T00:00:00Z']
+  vi.stubGlobal('fetch', vi.fn(async (url: string | URL | Request) => {
+    const endpoint = new URL(String(url)).pathname
+    if (endpoint.endsWith('/capability')) return Response.json({ enabled: true })
+    if (endpoint.endsWith('/sources')) return Response.json({ sourceUids: [] })
+    return Response.json({ grants: [{ ...grant, coverageStart: from, coverageEnd: to }] })
+  }))
+  renderWithIntl(<ExternalSharingPage />)
+  await waitFor(() => expect(screen.getByRole('button', { name: 'List shares' })).toBeEnabled())
+  fireEvent.click(screen.getByRole('button', { name: 'List shares' }))
+  expect(await screen.findByText(/^Coverage .*1:00:00.* to .*1:00:00/)).toBeInTheDocument()
 })
 
 it('creates a single full-access calendar share in the original request shape on a server without kinds', async () => {

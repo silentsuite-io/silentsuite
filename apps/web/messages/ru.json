@@ -1001,6 +1001,7 @@
     "publicHolidaysRegionNeeded": "Выберите штат или регион, чтобы показать праздники."
   },
   "Notifications": {
+    "eventIn": "Событие {when}",
     "snooze10Minutes": "Отложить на 10 мин",
     "snooze1Hour": "Отложить на час",
     "snooze5Minutes": "Отложить на 5 мин",
@@ -1957,6 +1958,7 @@
     "selectContactDescription": "Выберите контакт в списке, чтобы посмотреть сведения о нём."
   },
   "CalendarEditor": {
+    "amOrPm": "AM или PM?",
     "birthday": "День рождения",
     "editEvent": "Изменить событие",
     "newEvent": "Новое событие",

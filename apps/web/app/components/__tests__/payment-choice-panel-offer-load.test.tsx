@@ -124,6 +124,13 @@ describe('PaymentChoicePanel initial offer failures', () => {
     expect(screen.queryByText(TRANSIENT)).toBeNull()
   })
 
+  it.each([true, false])('names the months of a friend\'s code above the payment methods (%s)', async friend => {
+    serve([() => response(friend ? { ...annualOffer, friendMonths: 3 } : annualOffer)])
+    render(<PaymentChoicePanel onSuccess={vi.fn()} onCancel={vi.fn()} />)
+    expect(await screen.findByRole('button', { name: /Continue to card payment/ })).toBeTruthy()
+    expect(!!screen.queryByText('3 months extra with your first year')).toBe(friend)
+  })
+
   it('moves from temporary unavailability to a completed refusal on retry', async () => {
     serve([() => problem(503, 'offer-unavailable'), () => problem(409, 'plan-not-purchasable')])
     render(<PaymentChoicePanel onSuccess={vi.fn()} onCancel={vi.fn()} />)
@@ -149,7 +156,7 @@ describe('PaymentChoicePanel initial offer failures', () => {
     expect(screen.queryByRole('link')).toBeNull()
     expect(screen.getByRole('button', { name: /^Cancel/ })).toHaveProperty('disabled', false)
     expect(calls()).toBe(1)
-    expect(vi.mocked(fetch).mock.calls.map(([url]) => String(url)).every(url => /\/subscription\/(offers\/v2\?preview=1&partnerBonus=1|payment-flows\/current\?preview=1)$/.test(url))).toBe(true)
+    expect(vi.mocked(fetch).mock.calls.map(([url]) => String(url)).every(url => /\/subscription\/(offers\/v2\?preview=1&friendMonths=1&partnerBonus=1|payment-flows\/current\?preview=1)$/.test(url))).toBe(true)
   })
 
   it.each([

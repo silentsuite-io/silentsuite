@@ -123,7 +123,7 @@ function mockSubscription(
     if (isCurrentFlow(url)) {
       return { ok: true, json: async () => ({ flow: currentFlow }) }
     }
-    if (url === 'https://billing.test/subscription/offers/v2?preview=1&partnerBonus=1') {
+    if (url === 'https://billing.test/subscription/offers/v2?preview=1&friendMonths=1&partnerBonus=1') {
       return { ok: true, json: async () => previewOffer }
     }
     if (url === 'https://billing.test/subscription/offers/v2/activate') {
@@ -477,7 +477,7 @@ describe('SubscriptionPage billing recovery CTAs', () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
       if (url === 'https://billing.test/subscription' && !init?.method) return { ok: true, json: async () => noCardSubscription }
       if (isCurrentFlow(url)) return { ok: false, json: async () => ({}) }
-      if (url === 'https://billing.test/subscription/offers/v2?preview=1&partnerBonus=1') return { ok: true, json: async () => previewOffer }
+      if (url === 'https://billing.test/subscription/offers/v2?preview=1&friendMonths=1&partnerBonus=1') return { ok: true, json: async () => previewOffer }
       if (url === 'https://billing.test/subscription/payment-flows/cancel') return { ok: false, json: async () => ({ detail: 'Cancellation could not be confirmed.' }) }
       return { ok: false, status: 404, json: async () => ({}) }
     }))
@@ -717,7 +717,7 @@ describe('SubscriptionPage billing recovery CTAs', () => {
         }) }
       }
       if (isCurrentFlow(url)) return { ok: true, json: async () => ({ flow: null }) }
-      if (url === 'https://billing.test/subscription/offers/v2?preview=1&partnerBonus=1') return { ok: true, json: async () => previewOffer }
+      if (url === 'https://billing.test/subscription/offers/v2?preview=1&friendMonths=1&partnerBonus=1') return { ok: true, json: async () => previewOffer }
       if (url === 'https://billing.test/subscription/offers/v2/activate') return { ok: true, json: async () => annualActivation }
       if (url === 'https://billing.test/subscription/payment-flows/v2') {
         return { ok: false, status: 500, json: async () => ({ detail: 'Payment setup failed safely' }) }
@@ -753,7 +753,7 @@ describe('SubscriptionPage billing recovery CTAs', () => {
             } }
       }
       if (isCurrentFlow(url)) return { ok: true, json: async () => ({ flow: null }) }
-      if (url === 'https://billing.test/subscription/offers/v2?preview=1&partnerBonus=1') return { ok: true, json: async () => previewOffer }
+      if (url === 'https://billing.test/subscription/offers/v2?preview=1&friendMonths=1&partnerBonus=1') return { ok: true, json: async () => previewOffer }
       if (url === 'https://billing.test/subscription/offers/v2/activate') return { ok: true, json: async () => annualActivation }
       if (url === 'https://billing.test/subscription/payment-flows/v2') return { ok: true, json: async () => annualStripePayment }
       return { ok: false, status: 404, json: async () => ({}) }

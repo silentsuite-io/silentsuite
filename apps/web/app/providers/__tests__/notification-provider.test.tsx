@@ -20,7 +20,8 @@ const state = vi.hoisted(() => ({
 
 vi.mock('next-intl', () => ({
   useLocale: () => state.locale,
-  useTranslations: () => (key: string) => ({
+  useTranslations: () => (key: string, values?: { when: string }) => ({
+    eventIn: `${state.locale === 'de' ? 'Termin' : 'Event'} ${values?.when}`,
     snooze5Minutes: 'Snooze 5 min', snooze10Minutes: 'Snooze 10 min', snooze1Hour: 'Snooze 1 hour', dismiss: 'Dismiss',
   } as Record<string, string>)[key] ?? key,
 }))
@@ -34,8 +35,8 @@ vi.mock('@/app/stores/use-task-store', () => ({
 }))
 
 vi.mock('@/app/stores/use-preferences-store', () => ({
-  usePreferencesStore: (selector: (s: { notificationSound: boolean; notificationSnoozeMinutes: 5 | 10 | 60 }) => unknown) =>
-    selector({ notificationSound: state.notificationSound, notificationSnoozeMinutes: state.notificationSnoozeMinutes }),
+  usePreferencesStore: (selector: (s: object) => unknown) =>
+    selector({ timeFormat: '12h', notificationSound: state.notificationSound, notificationSnoozeMinutes: state.notificationSnoozeMinutes }),
 }))
 
 const SERIES_ICS = [
@@ -239,7 +240,7 @@ describe('NotificationProvider schedules zone-correct alarms for a UTC-anchored 
     expect(showNotification).toHaveBeenCalledTimes(1)
     expect(showNotification).toHaveBeenCalledWith(
       'Event in 15 minutes',
-      expect.objectContaining({ tag: id, data: { alarmId: id } }),
+      expect.objectContaining({ tag: id, data: { alarmId: id, triggerAt: ms('2026-03-09T17:45:00.000Z') } }),
     )
     expect(notificationConstructed).not.toHaveBeenCalled()
 
@@ -250,6 +251,40 @@ describe('NotificationProvider schedules zone-correct alarms for a UTC-anchored 
     expect(showNotification).toHaveBeenCalledTimes(1)
 
     view!.unmount()
+  })
+
+  it('writes the reminder in the language of the app', async () => {
+    vi.setSystemTime(new Date('2026-03-09T12:00:00.000Z'))
+    state.locale = 'de'
+    const view = render(<NotificationProvider>{null}</NotificationProvider>)
+    await flushAsync()
+    await act(async () => { await vi.advanceTimersByTimeAsync(5 * 60 * 60 * 1000 + 45 * 60 * 1000) })
+    await flushAsync()
+    const time = new Date('2026-03-09T18:00:00Z').toLocaleTimeString('de', { hour: 'numeric', minute: '2-digit' })
+    expect(showNotification).toHaveBeenCalledWith('Termin in 15 Minuten',
+      expect.objectContaining({ body: `Synthetic alarm series · ${time}` }))
+    view.unmount()
+  })
+
+  it.each([
+    ['this reminder', 0, { silent: true, renotify: false, vibrate: undefined }],
+    ['an earlier time of the same event', 60_000, { silent: false, renotify: true, vibrate: [200, 100, 200] }],
+  ])('with %s already on screen (%i ms earlier), it shows the full text with %o', async (_, earlier, alert) => {
+    vi.setSystemTime(new Date('2026-03-09T12:00:00.000Z'))
+    state.notificationSound = true
+    const getNotifications = vi.fn(async () => [{ data: { triggerAt: ms('2026-03-09T17:45:00.000Z') - earlier } }])
+    Object.defineProperty(navigator, 'serviceWorker', {
+      configurable: true, value: { controller: { postMessage }, ready: Promise.resolve({ showNotification, getNotifications }) },
+    })
+    const view = render(<NotificationProvider>{null}</NotificationProvider>)
+    await flushAsync()
+    await act(async () => { await vi.advanceTimersByTimeAsync(5 * 60 * 60 * 1000 + 45 * 60 * 1000) })
+    await flushAsync()
+    expect(getNotifications).toHaveBeenCalledWith({ tag: scheduleMessages().at(-1)![0]!.id })
+    expect(showNotification).toHaveBeenCalledTimes(1)
+    expect(showNotification).toHaveBeenCalledWith('Event in 15 minutes', expect.objectContaining(alert))
+    expect(notificationConstructed).not.toHaveBeenCalled()
+    view.unmount()
   })
 
   it('case B (clock 2026-03-15T12:00Z): one alarm for 03-23 18:00Z, 03-16 excluded, 03-30 outside the window', async () => {
@@ -276,7 +311,7 @@ describe('NotificationProvider schedules zone-correct alarms for a UTC-anchored 
     view!.unmount()
   })
   it.each([
-    ['TRIGGER:-PT1H30M', '2026-11-17T13:30:00Z', 'Event in 1.5 hour(s)'],
+    ['TRIGGER:-PT1H30M', '2026-11-17T13:30:00Z', 'Event in 1.5 hours'],
     ['TRIGGER:PT0S', '2026-11-17T15:00:00Z', 'Reminder title'],
     ['TRIGGER:PT15M', '2026-11-17T15:15:00Z', 'Reminder title'],
     ['TRIGGER;RELATED=END:-PT15M', '2026-11-17T15:45:00Z', 'Reminder title'],

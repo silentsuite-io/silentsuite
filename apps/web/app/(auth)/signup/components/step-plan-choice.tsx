@@ -27,7 +27,7 @@ function Features({ items }: { items: string[] }) {
 export function StepPlanChoice({ busy, freeLocked, error, price, onFree, onPremium, onBack, onCancelSelection }: {
   busy: boolean
   /** Premium price from the loaded offer; omitted until Billing has quoted it. */
-  price?: { monthly: string; annual: string; partner?: string } | null
+  price?: { monthly: string; annual: string; partner?: string; friend?: boolean } | null
   /** An existing reservation or payment must be finished or cancelled before Free. */
   freeLocked: boolean
   error: string | null
@@ -38,6 +38,7 @@ export function StepPlanChoice({ busy, freeLocked, error, price, onFree, onPremi
   onCancelSelection?: () => void
 }) {
   const t = useTranslations('SignupSteps')
+  const invitation = useTranslations('InvitationCode')
   const locale = useLocale()
   // Keep the features in sync with public pricing.
   const freeFeatures = [t('collections'), t('notebook'), t('accept'), t('bridge'), t('importExport')]
@@ -59,13 +60,13 @@ export function StepPlanChoice({ busy, freeLocked, error, price, onFree, onPremi
         <section aria-labelledby="signup-plan-premium" className={`${card} border-[rgb(var(--primary))]`}>
           <div className="flex items-center justify-between gap-2">
             <h3 id="signup-plan-premium" className="text-lg font-semibold text-[rgb(var(--foreground))]">Premium</h3>
-            <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-semibold text-emerald-800 dark:text-emerald-400">{price?.partner ? t('bonus') : t('recommended')}</span>
+            <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-semibold text-emerald-800 dark:text-emerald-400">{price?.partner || price?.friend ? t('bonus') : t('recommended')}</span>
           </div>
           <p className="mb-4 mt-2 flex h-10 items-end gap-1.5">
             {price && <><span className={amount}>{price.monthly}</span><span className="pb-1 text-sm text-[rgb(var(--muted))]">{t('month')}</span></>}
           </p>
           <Button type="button" className="w-full" disabled={busy} onClick={onPremium}>{busy ? t('loading') : t('premium')}</Button>
-          {price?.partner && <p className="mt-3 break-words text-center text-sm font-semibold text-[rgb(var(--primary-text))]">{t('partner', { partner: price.partner })}</p>}
+          {(price?.partner || price?.friend) && <p className="mt-3 break-words text-center text-sm font-semibold text-[rgb(var(--primary-text))]">{price.partner ? t('partner', { partner: price.partner }) : invitation('bonus')}</p>}
           <Features items={premiumFeatures} />
           {/* Pinned to the card bottom so both columns end together on desktop. */}
           {price && <p className="mt-auto pt-4"><span className="block border-t border-[rgb(var(--border))] pt-3 text-center text-sm text-[rgb(var(--muted))]">{t('annual', { annual: price.annual })}</span></p>}

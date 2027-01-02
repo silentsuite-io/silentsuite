@@ -1001,6 +1001,7 @@
     "publicHolidaysRegionNeeded": "Choose a state or region to show holidays."
   },
   "Notifications": {
+    "eventIn": "Event {when}",
     "snooze10Minutes": "Snooze 10 min",
     "snooze1Hour": "Snooze 1 hour",
     "snooze5Minutes": "Snooze 5 min",
@@ -1957,6 +1958,7 @@
     "selectContactDescription": "Choose a contact from the list to view their details."
   },
   "CalendarEditor": {
+    "amOrPm": "AM or PM?",
     "birthday": "Birthday",
     "editEvent": "Edit event",
     "newEvent": "New event",

@@ -155,6 +155,11 @@ final class SignIn: XCTestCase {
     private var recoveryStage: String?
 
     override func record(_ issue: XCTIssue) {
+        // The whole screen: taking it from an app that is not running would fail again.
+        let screen = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        screen.name = "Failure"
+        screen.lifetime = .keepAlways
+        add(screen)
         if let stage = hostedStage ?? recoveryStage {
             let marker = XCTAttachment(string: "")
             marker.name = (hostedStage == nil ? "RecoveryStage-" : "HostedStage-") + stage

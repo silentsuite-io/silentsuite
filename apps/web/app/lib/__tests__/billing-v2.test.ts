@@ -82,7 +82,7 @@ describe('billing v2 public authority client', () => {
     await startSignupAnnualPayment({ fetcher, billingApiUrl: 'https://billing.example.test', checkoutIntentToken: signedCheckoutIntent, email: 'customer@example.test', requestKey, recoverySecret: token, wantsProductUpdates: true, rememberDevice: false, returnUrl: 'https://app.example.test/signup/success' })
     await expect(startAuthenticatedAnnualPayment({ fetcher, billingApiUrl: 'https://billing.example.test', checkoutIntentToken: signedCheckoutIntent, returnUrl: 'https://app.example.test/settings/subscription' }))
       .resolves.toEqual({ contractVersion: 2, kind: 'stripe', authorityId, clientSecret: 'pi_secret' })
-    expect(fetcher.mock.calls.map(([url]) => url)).toEqual(['https://billing.example.test/auth/signup-email-verifications/v2', 'https://billing.example.test/auth/signup-email-verifications/v2/consume?partnerBonus=1', 'https://billing.example.test/subscription/offers/v2?preview=1&partnerBonus=1', 'https://billing.example.test/subscription/offers/v2/activate', 'https://billing.example.test/auth/signup/payment-session/v2', 'https://billing.example.test/subscription/payment-flows/v2'])
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual(['https://billing.example.test/auth/signup-email-verifications/v2', 'https://billing.example.test/auth/signup-email-verifications/v2/consume?friendMonths=1&partnerBonus=1', 'https://billing.example.test/subscription/offers/v2?preview=1&friendMonths=1&partnerBonus=1', 'https://billing.example.test/subscription/offers/v2/activate', 'https://billing.example.test/auth/signup/payment-session/v2', 'https://billing.example.test/subscription/payment-flows/v2'])
     expect(JSON.parse(String(fetcher.mock.calls[4][1]?.body))).toEqual({ contractVersion: 2, checkoutIntentToken: signedCheckoutIntent, email: 'customer@example.test', requestKey, recoverySecret: token, wantsProductUpdates: true, rememberDevice: false, returnUrl: 'https://app.example.test/signup/success' })
     expect(JSON.parse(String(fetcher.mock.calls[5][1]?.body))).toEqual({ contractVersion: 2, checkoutIntentToken: signedCheckoutIntent, returnUrl: 'https://app.example.test/settings/subscription' })
   })
@@ -145,6 +145,20 @@ describe('billing v2 public authority client', () => {
       fetcher: async () => Response.json({ ...offer, partnerBonus }), billingApiUrl: 'https://billing.example.test',
     })
     expect(result.offer.partnerBonus).toEqual(partnerBonus)
+  })
+
+  it('takes the months of a friend\'s code only as 3, alone and with the mail proof', async () => {
+    const read = (extra: object) => fetchAuthenticatedAccountOffer({
+      fetcher: async () => Response.json({ ...offer, ...extra }), billingApiUrl: 'https://billing.example.test',
+    })
+    expect((await read({ friendMonths: 3 })).offer.friendMonths).toBe(3)
+    for (const extra of [{ friendMonths: 6 }, { friendMonths: 3, partnerBonus: { months: 3, partner: 'Example' } }]) {
+      await expect(read(extra)).rejects.toThrow()
+    }
+    await expect(fetchAnonymousAnnualOffer({
+      fetcher: async () => Response.json({ ...offer, friendMonths: 3 }), billingApiUrl: 'https://billing.example.test',
+      email: 'person@example.test', requestId: offer.requestId,
+    })).rejects.toThrow('ownership proof')
   })
 
   it('requires proof and an exact partner bonus on signup quotes', async () => {

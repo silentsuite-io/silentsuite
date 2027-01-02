@@ -6,6 +6,8 @@ import { sendReminderSchedule } from '@/app/lib/reminder-schedule'
 import { reminderNotificationActions, reminderNotificationOptions, type SnoozeMinutes } from '@/app/lib/notification-actions'
 import { useCalendarStore } from '@/app/stores/use-calendar-store'
 import { useTaskStore } from '@/app/stores/use-task-store'
+import { useTimeFormat } from '@/app/hooks/use-time-format'
+import { formatLocale } from '@/app/lib/date'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
 import { NOTIFICATION_LOOKAHEAD_MS, NOTIFICATION_MAX_FUTURE_MS, MS_PER_MINUTE } from '@/app/lib/constants'
 import { reminderOccurrences, checkOverdue } from '@silentsuite/core'
@@ -25,15 +27,18 @@ export function useNotifications() {
   return useContext(NotificationContext)
 }
 
-function formatNotificationTime(date: Date): string {
-  return date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+interface ReminderText {
+  locale: string | undefined
+  hour12: boolean
+  eventIn: (when: string) => string
 }
 
-function formatTimeLabel(triggerMs: number): string {
-  const triggerMinutes = triggerMs / (60 * 1000)
-  if (triggerMinutes >= 1440) return `${triggerMinutes / 1440} day(s)`
-  if (triggerMinutes >= 60) return `${triggerMinutes / 60} hour(s)`
-  return `${triggerMinutes} minutes`
+/** "in 15 minutes", in the app's language. */
+function timeUntil(ms: number, locale: string | undefined): string {
+  const minutes = ms / MS_PER_MINUTE
+  const [value, unit] = minutes >= 1440 ? [minutes / 1440, 'day' as const]
+    : minutes >= 60 ? [minutes / 60, 'hour' as const] : [minutes, 'minute' as const]
+  return new Intl.RelativeTimeFormat(locale).format(value, unit)
 }
 
 /** Play a notification sound using the Web Audio API */
@@ -78,19 +83,19 @@ interface Reminder extends ReminderOccurrence {
 
 type PendingReminder = { reminder: Reminder; handle: ReturnType<typeof setTimeout> }
 
-function notification(item: CalendarEvent | Task, reminder: ReminderOccurrence): Reminder {
+function notification(item: CalendarEvent | Task, reminder: ReminderOccurrence, { locale, hour12, eventIn }: ReminderText): Reminder {
   const { absoluteAt, offset, relatedEnd, occurrence: { start, end, title } } = reminder
   const task = 'completed' in item
   if (task || item.allDay) {
     // These reminders can come days early, so the day is shown, with the time a task is due.
-    const time = task && item.due_ical?.kind !== 'date' ? { hour: 'numeric', minute: '2-digit' } as const : {}
+    const time = task && item.due_ical?.kind !== 'date' ? { hour: 'numeric', minute: '2-digit', hour12 } as const : {}
     const day = task ? item.due_date && end : start
-    return { ...reminder, item, title, body: day ? day.toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', ...time }) : '' }
+    return { ...reminder, item, title, body: day ? day.toLocaleString(locale, { weekday: 'short', day: 'numeric', month: 'short', ...time }) : '' }
   }
-  const time = formatNotificationTime(absoluteAt !== undefined ? new Date(absoluteAt) : start)
+  const time = (absoluteAt !== undefined ? new Date(absoluteAt) : start).toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit', hour12 })
   return {
     ...reminder, item,
-    title: offset < 0 && !relatedEnd ? `Event in ${formatTimeLabel(-offset)}` : title,
+    title: offset < 0 && !relatedEnd ? eventIn(timeUntil(-offset, locale)) : title,
     body: `${title} · ${time}`,
   }
 }
@@ -106,6 +111,7 @@ export function NotificationProvider({ children, disabled = false }: { children:
   const notificationSound = usePreferencesStore((s) => s.notificationSound)
   const notificationSnoozeMinutes = usePreferencesStore((s) => s.notificationSnoozeMinutes)
   const locale = useLocale()
+  const hour12 = useTimeFormat() !== '24h'
   const t = useTranslations('Notifications')
   const [permission, setPermission] = useState<NotificationPermission | 'unsupported'>('unsupported')
   const pending = useRef(new Map<string, PendingReminder>())
@@ -123,6 +129,8 @@ export function NotificationProvider({ children, disabled = false }: { children:
       : notificationSnoozeMinutes === 10 ? 'snooze10Minutes' : 'snooze5Minutes'),
     dismiss: t('dismiss'),
   }
+  const textRef = useRef<ReminderText>(null!)
+  textRef.current = { locale: formatLocale(locale), hour12, eventIn: (when) => t('eventIn', { when }) }
 
   // Keep sound preference ref in sync
   useEffect(() => {
@@ -170,7 +178,7 @@ export function NotificationProvider({ children, disabled = false }: { children:
         // Tasks.org adds "when due" to tasks without a time. Here that would mean midnight.
         if ('completed' in item && reminder.relatedEnd && item.due_ical?.kind === 'date') continue
         const { id, triggerAt, occurrence } = reminder
-        if (triggerAt < now + NOTIFICATION_LOOKAHEAD_MS) desired.set(id, notification(item, reminder))
+        if (triggerAt < now + NOTIFICATION_LOOKAHEAD_MS) desired.set(id, notification(item, reminder, textRef.current))
         const handle = handles.current.get(id) ?? crypto.randomUUID()
         nextHandles.set(id, handle)
         swAlarmData.push({ id: handle, title: occurrence.title, triggerAt })
@@ -186,7 +194,7 @@ export function NotificationProvider({ children, disabled = false }: { children:
         if (item === entry.reminder.item) desired.set(id, entry.reminder)
         else if (item) {
           const current = checkOverdue(entry.reminder, item)
-          if (current) desired.set(id, notification(item, current))
+          if (current) desired.set(id, notification(item, current, textRef.current))
         }
       }
       const current = desired.get(id)
@@ -209,16 +217,23 @@ export function NotificationProvider({ children, disabled = false }: { children:
         const { title, body } = entry.reminder
         const canDeliver = () => lifecycle.current === generation && Notification.permission === 'granted'
         if (!canDeliver()) return
-        if (notificationSoundRef.current) playNotificationSound()
         const options = reminderNotificationOptions({ body, tag, timestamp: entry.reminder.triggerAt, locale: localeRef.current, silent: !notificationSoundRef.current })
+        let chimed = false
         if ('serviceWorker' in navigator) {
           try {
             const registration = await navigator.serviceWorker.ready
+            // After sleep the worker can be first, often without the event's name. Put the full text
+            // in its place without alerting a second time.
+            const shown = await registration.getNotifications?.({ tag }).catch(() => [])
             if (!canDeliver()) return
+            const alerted = shown?.some((other) => other.data?.triggerAt === entry.reminder.triggerAt)
+            if (notificationSoundRef.current && !alerted) playNotificationSound()
+            chimed = true
             await registration.showNotification(title, {
               ...options,
+              ...(alerted ? { silent: true, renotify: false, vibrate: undefined } : {}),
               actions: reminderNotificationActions(actionLabelsRef.current, snoozeMinutesRef.current, (Notification as typeof Notification & { maxActions?: number }).maxActions ?? 2),
-              data: { alarmId: tag },
+              data: { alarmId: tag, triggerAt: entry.reminder.triggerAt },
             } as NotificationOptions)
             navigator.serviceWorker?.controller?.postMessage({ type: 'MARK_ALARM_FIRED', alarmId: tag })
             return
@@ -227,6 +242,7 @@ export function NotificationProvider({ children, disabled = false }: { children:
           }
         }
         if (canDeliver()) {
+          if (notificationSoundRef.current && !chimed) playNotificationSound()
           new Notification(title, options)
           navigator.serviceWorker?.controller?.postMessage({ type: 'MARK_ALARM_FIRED', alarmId: tag })
         }
@@ -301,7 +317,7 @@ export function NotificationProvider({ children, disabled = false }: { children:
   useEffect(() => {
     itemsRef.current = [...events, ...tasks]
     if (!disabled && permission === 'granted') schedule()
-  }, [disabled, events, tasks, permission, schedule, locale, notificationSound, notificationSnoozeMinutes])
+  }, [disabled, events, tasks, permission, schedule, locale, hour12, notificationSound, notificationSnoozeMinutes])
 
   return (
     <NotificationContext.Provider value={{ permission, requestPermission }}>

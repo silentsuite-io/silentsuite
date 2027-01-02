@@ -494,6 +494,16 @@ describe('EventDialog edit calendar selection', () => {
     expect(screen.getByLabelText('End time')).toHaveValue('3:30 PM')
   })
 
+  it.each(['Start time', 'End time'])('asks for the half of the day when the %s has none', (label) => {
+    mocks.preferences.timeFormat = '12h'
+    renderWithIntl(<EventDialog mode="edit" event={makeEvent({ startDate: new Date('2026-06-01T14:00:00Z'), endDate: new Date('2026-06-01T15:30:00Z') })} onClose={mocks.onClose} />)
+    expect(screen.queryByText('AM or PM?')).not.toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText(label), { target: { value: '4:00' } })
+    expect(screen.getByText('AM or PM?')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText(label), { target: { value: '4:00 PM' } })
+    expect(screen.queryByText('AM or PM?')).not.toBeInTheDocument()
+  })
+
   it('accepts 24-hour typed values and saves unchanged HH:mm wall-clock times', async () => {
     mocks.preferences.timeFormat = '24h'
 

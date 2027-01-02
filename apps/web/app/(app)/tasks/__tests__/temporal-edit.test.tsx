@@ -610,7 +610,9 @@ describe('Task due time and reminder', () => {
     fireEvent.blur(within(dialog).getByLabelText('Due time'))
     expect(within(dialog).getByLabelText('Due time')).toHaveValue('6:30')
     expect(within(dialog).getByRole('button', { name: 'Save' })).toBeDisabled()
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('AM or PM?')
     type(dialog, '6:30 pm')
+    expect(within(dialog).queryByRole('alert')).toBeNull()
     expect(within(dialog).getByRole('button', { name: 'Save' })).toBeEnabled()
   })
 

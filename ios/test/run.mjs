@@ -35,15 +35,15 @@ function build(config) {
 }
 
 // Only named, synthetic screenshots may leave the runner.
-function screenshots(result, names) {
+function screenshots(result, names, prefix = '') {
   const out = result + '-attachments'
-  run('xcrun', 'xcresulttool', 'export', 'attachments', '--path', result, '--output-path', out)
+  if (!existsSync(out)) run('xcrun', 'xcresulttool', 'export', 'attachments', '--path', result, '--output-path', out)
   const manifest = JSON.parse(readFileSync(join(out, 'manifest.json')))
   for (const test of manifest) {
     for (const attachment of test.attachments) {
       const name = attachment.suggestedHumanReadableName.split(/[_.]/)[0]
       if (names.includes(name) && attachment.exportedFileName.endsWith('.png')) {
-        copyFileSync(join(out, attachment.exportedFileName), join(evidence, name + '.png'))
+        copyFileSync(join(out, attachment.exportedFileName), join(evidence, prefix + name + '.png'))
       }
     }
   }
@@ -73,6 +73,7 @@ function scenario(name, verify, test = name) {
           if (stage && stage[1] === name) console.error(name, 'failed during', stage[2])
         }
       }
+      screenshots(result, ['Failure'], name + '-')
     }
     throw error
   } finally {

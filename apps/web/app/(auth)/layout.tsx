@@ -31,8 +31,9 @@ export default function AuthLayout({
     : 'items-center py-4 sm:py-8'
 
   // overflow-hidden on both axes: with only x hidden, the glow below the page edge gives <main> a second scrollbar.
+  // overflow-clip where the browser has it: hidden content can still be scrolled by focus, which moved the card off centre.
   return (
-    <main data-android-first-run={androidLogin || undefined} className={`relative flex min-h-dvh justify-center overflow-hidden transition-colors duration-300 ${verticalAlignment} ${
+    <main data-android-first-run={androidLogin || undefined} className={`relative flex min-h-dvh justify-center overflow-hidden overflow-clip transition-colors duration-300 ${verticalAlignment} ${
       androidLogin ? '' : isDark ? 'bg-gradient-to-br from-navy-950 via-navy-900 to-emerald-950/20' : 'bg-gradient-to-br from-gray-50 via-white to-emerald-50/30'
     }`}>
       <PublicWebVitals />
