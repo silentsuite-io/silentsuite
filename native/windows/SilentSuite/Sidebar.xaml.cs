@@ -43,6 +43,7 @@ public sealed partial class Sidebar : UserControl
         TrialLink.Click += (_, _) => TrialRequested?.Invoke();
         Hint.Add(TrialLink, PlacementMode.Right, 8,
             () => isCollapsed && TrialLink.Visibility == Visibility.Visible ? TrialWords.Text : null);
+        Hint.Add(CollapseButton, PlacementMode.Right, 8, () => isCollapsed ? translate("Expand sidebar") : null);
         SetCollapsed(false);
     }
 
@@ -222,7 +223,7 @@ public sealed partial class Sidebar : UserControl
             {
                 var choice = new Button { Tag = hex, Content = new Border
                     { Background = Collection.BrushFor(hex), Width = 20, Height = 20, CornerRadius = new CornerRadius(10) } };
-                AutomationProperties.SetName(choice, $"Select color {hex.ToLowerInvariant()}");
+                Hint.Name(choice, $"Select color {hex.ToLowerInvariant()}");
                 choice.Click += (_, _) => SelectColor(hex);
                 choices.Add(choice);
             }

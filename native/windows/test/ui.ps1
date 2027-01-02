@@ -61,6 +61,12 @@ Check 'a button with only a symbol says what it does' {
             Where-Object { $_.Current.Name -match '^Sync now\s+\S' }
     } | Out-Null
     Send '{ESC}'
+    Invoke-Element (Wait-Name 'Collapse sidebar' $types::Button)
+    try {
+        (Wait-Name 'Expand sidebar' $types::Button).SetFocus()
+        Send '{TAB}+{TAB}'
+        Wait-Name 'Expand sidebar' $types::ToolTip | Out-Null
+    } finally { Invoke-Element (Wait-Name 'Expand sidebar' $types::Button) }
 }
 
 Check 'calendar actions, default and confirmed deletion' {
