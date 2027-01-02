@@ -67,7 +67,8 @@ internal suspend fun importFileEntries(
             DeviceImport.fileUid(identity.creationId, uid, identity.collectionType, entry)
         }
         if (identity.collectionType == ETEBASE_TYPE_CALENDAR) {
-            val events = Event.eventsFromReader(importReader, missingUid = missingUid)
+            // A changed date without its series must not be offered as an update of the whole series.
+            val events = Event.eventsFromReader(importReader, missingUid = missingUid).filterNot { it.isDetachedDate }
 
             if (events.isEmpty()) {
                 Logger.log.warning("No calendar events found in selected file.")

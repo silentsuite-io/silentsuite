@@ -65,6 +65,10 @@ class Event: ICalendar() {
     val categories = LinkedList<String>()
     val unknownProperties = LinkedList<Property>()
 
+    /** Whether this is a changed date of a series that isn't there, see [eventsFromReader]. */
+    val isDetachedDate: Boolean
+        get() = unknownProperties.any { it is RecurrenceId }
+
     companion object {
         /**
          * Parses an iCalendar resource, applies [ICalPreprocessor] to increase compatibility
@@ -145,6 +149,21 @@ class Event: ICalendar() {
                 // make sure that exceptions have at least a SUMMARY
                 event.exceptions.forEach { it.summary = it.summary ?: event.summary }
 
+                events += event
+            }
+
+            // Changed dates whose series isn't in this resource, like an invitation to a single date of one.
+            // They become one event, so that the calendar shows them and an edit uploads all of them again.
+            for ((uid, detached) in exceptions) {
+                if (uid in mainEvents)
+                    continue
+                val dates = detached.values.map { fromVEvent(it) }
+                val event = dates.first()
+                importUids[uid]?.let { event.uid = it }
+                // Kept for the upload only: with a recurrenceId this would be a change of a stored series.
+                event.recurrenceId?.let { event.unknownProperties += it }
+                event.recurrenceId = null
+                event.exceptions.addAll(dates.drop(1))
                 events += event
             }
 
