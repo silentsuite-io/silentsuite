@@ -1,16 +1,20 @@
-//! What the user can choose. All of it is about reminders.
+//! What the user can choose: about reminders, and whether the data stays on this device.
 
 use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::glib;
+use silentsuite_core::{OfflineCopy, SessionState};
 
 use crate::look::{at_once, use_icons};
+use crate::model::{message, Model};
+use crate::question;
 use crate::reminders::Reminders;
 
-/// `chosen` is called after each choice and says whether it could be stored.
+/// `chosen` is called after each choice about reminders and says whether it could be stored.
 pub fn open(
     reminders: &Rc<Reminders>,
+    model: &Rc<Model>,
     window: &adw::ApplicationWindow,
     chosen: impl Fn(bool) + 'static,
 ) {
@@ -80,10 +84,58 @@ pub fn open(
     ));
 
     let page = adw::PreferencesPage::new();
-    page.add(&group);
+    if reminders.are_offered() {
+        page.add(&group);
+    }
+    let data = adw::PreferencesGroup::new();
+    data.add(&offline_copy(model));
+    page.add(&data);
     let dialog = adw::PreferencesDialog::new();
     dialog.set_title("Preferences");
     dialog.add(&page);
     at_once(|| dialog.present(Some(window)));
     use_icons(&dialog);
+}
+
+/// It is off at first, as in the web app. Changes that wait are kept either way.
+fn offline_copy(model: &Rc<Model>) -> adw::SwitchRow {
+    let state = |model: &Model| model.sync().map(|sync| sync.copy_state);
+    let is_remembered = matches!(
+        model.session(),
+        Some(SessionState::SignedIn {
+            remembered: true,
+            ..
+        })
+    );
+    let can_change = matches!(
+        state(model),
+        Some(OfflineCopy::Kept | OfflineCopy::NotKept)
+    );
+    let row = adw::SwitchRow::builder()
+        .title("Keep an offline copy on this device")
+        .subtitle("Encrypted. Signing out removes it.")
+        .active(state(model) == Some(OfflineCopy::Kept))
+        .sensitive(is_remembered && can_change)
+        .build();
+    row.connect_active_notify(glib::clone!(
+        #[strong]
+        model,
+        move |row| {
+            if row.is_active() == (state(&model) == Some(OfflineCopy::Kept)) {
+                return;
+            }
+            let (row, model) = (row.clone(), model.clone());
+            glib::spawn_future_local(async move {
+                let answer = model.client.set_offline_copy(row.is_active()).await;
+                // A failure can change the state as well.
+                model.read_sync().await;
+                row.set_active(state(&model) == Some(OfflineCopy::Kept));
+                if let Err(error) = answer {
+                    let what = "The offline copy could not be changed";
+                    question::say(&row, what, &message(&error)).await;
+                }
+            });
+        }
+    ));
+    row
 }
