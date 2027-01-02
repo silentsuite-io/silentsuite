@@ -4,16 +4,17 @@ Sync SilentSuite with Microsoft Outlook through the [SilentSuite Bridge](./dav-b
 
 ## Prerequisites
 
-1. The [SilentSuite Bridge](./dav-bridge.md) running on your PC.
-2. Your **account credentials** from the bridge's web UI at `http://localhost:37358/`.
+1. Classic Outlook for Windows. The new Outlook can't run this plugin.
+2. The [SilentSuite Bridge](./dav-bridge.md) running on your PC.
+3. Your **account credentials** from the bridge's web UI at `http://localhost:37358/`.
 
 ## Microsoft Outlook (with CalDav Synchronizer)
 
-Outlook does not support CalDAV natively. The free, open-source [CalDav Synchronizer](https://github.com/niclas5891/OutlookCalDavSynchronizer) plugin adds full CalDAV/CardDAV support.
+Outlook does not support CalDAV natively. The free, open-source [CalDav Synchronizer](https://github.com/aluxnimm/outlookcaldavsynchronizer) plugin adds full CalDAV/CardDAV support.
 
 ### Install the Plugin
 
-1. Download the latest release from [GitHub](https://github.com/niclas5891/OutlookCalDavSynchronizer/releases).
+1. Download the latest release from [GitHub](https://github.com/aluxnimm/outlookcaldavsynchronizer/releases).
 2. Close Outlook.
 3. Run the installer (.msi file).
 4. Re-open Outlook. You should see a **CalDav Synchronizer** tab in the ribbon.
