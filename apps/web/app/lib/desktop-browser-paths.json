@@ -8,7 +8,11 @@
     "https://f-droid.org/packages/io.silentsuite.android",
     "https://zapstore.dev/apps/io.silentsuite.android",
     "https://silentsuite.io/terms",
-    "https://silentsuite.io/privacy#problem-reports"
+    "https://silentsuite.io/privacy#problem-reports",
+    "https://calendar.google.com/calendar/u/0/r/settings/export?pli=1",
+    "https://myaccount.google.com/connections",
+    "https://account.live.com/consent/Manage",
+    "https://myapps.microsoft.com/"
   ],
   "paths": [
     "/signup/",
