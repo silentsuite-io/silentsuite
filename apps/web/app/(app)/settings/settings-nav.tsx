@@ -1,11 +1,11 @@
 'use client'
 
 import { usePhoneLayout } from '@/app/hooks/use-match-media'
-import { useAffiliateAvailability } from './affiliate/availability'
+import { useInvitationAvailability } from './invite/availability'
 import { useTranslations } from 'next-intl'
 import { DesktopBrowserLink } from '@/app/components/desktop-browser-link'
 import {
-  BadgePercent, CalendarClock, CalendarDays, ChevronRight, CircleUser, CreditCard,
+  Gift, CalendarClock, CalendarDays, ChevronRight, CircleUser, CreditCard,
   Download, FlaskConical, Languages, LayoutGrid, MessageCircle, Monitor, Shield, Smartphone,
   SunMoon, Upload, Users, type LucideIcon,
 } from 'lucide-react'
@@ -18,7 +18,7 @@ import { isDesktopBundle } from '@/app/lib/desktop-bundle'
 
 const phoneIcons: Record<string, LucideIcon> = {
   '/settings/account': CircleUser, '/settings/security': Shield, '/settings/subscription': CreditCard,
-  '/settings/affiliate': BadgePercent, '/settings/region': CalendarClock, '/settings/calendar': CalendarDays,
+  '/settings/invite': Gift, '/settings/region': CalendarClock, '/settings/calendar': CalendarDays,
   '/settings/appearance': SunMoon, '/settings/extras': LayoutGrid, '/settings/sharing': Users,
   '/settings/import': Upload, '/settings/export': Download, '/settings/mobile': Smartphone,
   '/settings/desktop': Monitor, '/settings/experimental': FlaskConical, '/settings/report': MessageCircle,
@@ -36,7 +36,7 @@ function useVisibleGroups(withAdmin: boolean): SettingsGroup[] {
   const appearance = useTranslations('SettingsExperimental.Appearance')
   const language = useTranslations('SettingsAccount.Preferences.Language')
   const android = useTranslations('AndroidSettings')
-  const affiliate = useAffiliateAvailability()
+  const invitations = useInvitationAvailability()
   const ownServer = useAuthStore((s) => isSelfHosted || s.user?.id === 'self-hosted')
   // The desktop sidebar links Admin; the sidebar is hidden on phones, so the overview
   // (shown only below lg) lists it too. The rail sits beside the sidebar and leaves it out.
@@ -54,7 +54,7 @@ function useVisibleGroups(withAdmin: boolean): SettingsGroup[] {
         { label: language('title'), href: '/settings/language', hint: t('languageHint'), desktopOnly: true },
         { label: t('security'), href: '/settings/security', hint: isIOSStore ? text('fingerprint') : t('securityHint') },
         { label: copy('subscription'), href: '/settings/subscription', hint: copy('billing'), hostedOnly: true },
-        ...(affiliate.enabled ? [{ label: text('affiliate'), href: '/settings/affiliate', hint: text('affiliateHint'), hostedOnly: true }] : []),
+        ...(invitations.open ? [{ label: text('invite'), href: '/settings/invite', hint: text('inviteHint'), hostedOnly: true }] : []),
       ],
     },
     {

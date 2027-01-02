@@ -346,7 +346,9 @@
     "whatYouGet": "Cosa ottengo?",
     "sharedWithYou": "Condivisi con te",
     "includes": "Free include un calendario, un elenco di attività, una rubrica, un blocco appunti con un massimo di 10 note e una raccolta cifrata condivisa con te.",
-    "checkUsage": "Controlla spazio e raccolte",
+    "checkUsage": "Controlla di nuovo",
+    "collectionCount": "Raccolte",
+    "refund": "Non fa per te? Rimborso completo entro 14 giorni.",
     "chooseCollections": "Scegli quali raccolte usare con Free. Le altre restano leggibili ed esportabili. Le altre raccolte condivise con te vengono sospese.",
     "chooseCollection": "Scegli una raccolta",
     "choiceFailed": "Impossibile confermare le tue scelte. Controlla la connessione e riprova.",
@@ -917,8 +919,6 @@
     "noteImport": "Importa note Markdown",
     "googleTasks": "Importa da Google Tasks",
     "googleImport": "Importa da Google",
-    "referralsTitle": "Invita un amico",
-    "referrals": "Mostra il tuo codice di invito in Abbonamento. Vale per questo browser.",
     "eventInvitationsTitle": "Inviti agli eventi",
     "eventInvitations": "Invita persone a un evento via email. Vale per questo browser.",
     "eventInvitationsApp": "Invita persone a un evento via email.",
@@ -3188,9 +3188,8 @@
     "liveOn": "Connesso per gli aggiornamenti in tempo reale.",
     "liveNone": "Questo server non offre aggiornamenti in tempo reale.",
     "liveWaiting": "Fino alla connessione si usa la sincronizzazione normale.",
-    "affiliate": "Invita un amico",
-    "affiliateHint": "Link e premi",
-    "affiliateExperiment": "Quando chi inviti paga il primo anno, entrambi ricevete 3 mesi di Premium in più.",
+    "invite": "Invita un amico",
+    "inviteHint": "Link e premi",
     "adminGroup": "Amministrazione",
     "adminHint": "Amministrazione del server",
     "fingerprint": "Impronta dell’account"
@@ -3450,26 +3449,7 @@
     "incomplete": "Pagamento incompleto. Riprova.",
     "activates": "Il tuo abbonamento si attiverà al completamento del pagamento.",
     "getPremium": "Passa a Premium",
-    "pricePerYear": "{price} all’anno",
-    "startingTrial": "Avvio della prova…",
-    "trialStarted": "Prova avviata",
-    "tryPremium": "Prova Premium per 7 giorni",
-    "trialUnavailable": "Questa prova non è disponibile. Ricarica la pagina per controllare l’abbonamento.",
-    "trialUnconfirmed": "Impossibile confermare la prova. Controlla l’abbonamento o riprova.",
-    "trialHint": "Nessuna carta necessaria. Tornerai a Free se non ti abboni."
-  },
-  "InviteFriend": {
-    "failed": "Impossibile ottenere il codice di invito. Riprova.",
-    "linkCopied": "Link di invito copiato.",
-    "codeCopied": "Codice di invito copiato.",
-    "copyManually": "Seleziona e copia il codice qui sotto per condividerlo.",
-    "title": "Invita un amico",
-    "text": "Chi si registra con il tuo codice riceve 30 giorni in più al primo pagamento di Premium. Per ciascuno ricevi 30 giorni di Premium, 30 giorni dopo il pagamento.",
-    "counts": "{pending} in attesa · {earned} ottenuti",
-    "code": "Il tuo codice di invito",
-    "copyLink": "Copia il link di invito",
-    "copyCode": "Copia il codice",
-    "get": "Ottieni il codice di invito"
+    "pricePerYear": "{price} all’anno"
   },
   "ConnectedSetup": {
     "login": "Il fornitore ha rifiutato l’accesso. Controlla nome utente e password per l’app.",
@@ -3714,7 +3694,7 @@
     "saved": "Codice applicato.",
     "unavailable": "Non puoi usare questo codice per questo account."
   },
-  "AffiliatePage": {
+  "InvitePage": {
     "checking": "Verifica della disponibilità…",
     "unavailable": "Inviti non disponibili.",
     "loadFailed": "Impossibile caricare gli inviti.",
@@ -3727,7 +3707,7 @@
     "title": "Invita un amico",
     "onlyYou": "Quando chi inviti paga il primo anno, entrambi ricevete 3 mesi di Premium in più.",
     "rules": "Non puoi invitare te stesso. Un solo codice per account. In caso di rimborso mantieni i tuoi 3 mesi.",
-    "accept": "Accetto le condizioni degli inviti",
+    "accept": "Accetto le <terms>condizioni degli inviti</terms>",
     "get": "Ottieni il mio link",
     "yourLink": "Il tuo link",
     "copy": "Copia link",

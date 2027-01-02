@@ -150,10 +150,10 @@ describe('SubscriptionPage billing recovery CTAs', () => {
     vi.useRealTimers()
   })
 
-  it.each([true, false])('keeps Free upgrades visible with trial eligibility %s', async canStartFreeTrial => {
+  it('shows usage as rows and only Get Premium on Free', async () => {
     seedAccount(ACCOUNT_A)
     mockSubscription({
-      status: 'expired', hostedPlan: 'free', canStartFreeTrial, plan: 'free', planLabel: 'Free', renewalDate: null,
+      status: 'expired', hostedPlan: 'free', plan: 'free', planLabel: 'Free', renewalDate: null,
       capabilities: { ...baseSubscription.capabilities, canStartPaidSubscription: true },
     })
     useFreeSelection.setState({ epoch: getAccountEpoch(), usage: {
@@ -167,7 +167,9 @@ describe('SubscriptionPage billing recovery CTAs', () => {
       expect(screen.getByText('More storage')).toBeInTheDocument()
       expect(screen.getByRole('button', { name: 'Get Premium' })).toBeInTheDocument()
       expect(screen.queryByText(/Free includes/)).not.toBeInTheDocument()
-      expect(Boolean(screen.queryByRole('button', { name: 'Try Premium for 7 days' }))).toBe(canStartFreeTrial)
+      expect(screen.getByText('Collections').nextSibling).toHaveTextContent(/^\d+$/)
+      expect(screen.getByText('Not for you? Get a full refund within 14 days.')).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /7 days|Check again/ })).not.toBeInTheDocument()
       expect(screen.queryByText(/read-only|cancel subscription|trial ended|MB|MiB/i)).not.toBeInTheDocument()
     } finally {
       cleanup()
@@ -235,7 +237,7 @@ describe('SubscriptionPage billing recovery CTAs', () => {
     try {
       render(<SubscriptionPage />)
       fireEvent.click(await screen.findByRole('button', { name: 'Continue on Free' }))
-      expect(await screen.findByRole('button', { name: 'Check storage and collections' })).toBeInTheDocument()
+      expect(await screen.findByRole('button', { name: 'Check again' })).toBeInTheDocument()
       expect(screen.queryByRole('button', { name: 'Continue on Free' })).not.toBeInTheDocument()
     } finally {
       cleanup()

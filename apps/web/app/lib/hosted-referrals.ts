@@ -17,17 +17,9 @@ export function takeSignupInvite(): string {
   } catch { return '' }
 }
 
-export function referralsAvailable() {
-  return availability('availability')
-}
-
-export function affiliateAvailable() {
-  return availability('affiliate-availability')
-}
-
-async function availability(path: string): Promise<boolean | null> {
+export async function invitationsAvailable(): Promise<boolean | null> {
   try {
-    const response = await fetch(`${BILLING_API_URL}/referrals/${path}`, {
+    const response = await fetch(`${BILLING_API_URL}/referrals/affiliate-availability`, {
       cache: 'no-store', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer',
     })
     if (response.status === 404 || response.status === 410) return false
@@ -36,50 +28,16 @@ async function availability(path: string): Promise<boolean | null> {
   } catch { return null }
 }
 
-export interface ReferralSummary {
-  canApply?: boolean
-  eligible: boolean
-  code: string | null
-  pendingCount: number
-  earnedCount: number
-}
-
-export async function fetchReferralSummary(fetcher: BillingV2Fetch, create: boolean): Promise<ReferralSummary | null> {
-  const response = await fetcher(`${BILLING_API_URL}/subscription/referrals${create ? '/code' : ''}`, {
-    method: create ? 'POST' : 'GET', cache: 'no-store', credentials: 'include', redirect: 'error',
-    referrerPolicy: 'no-referrer',
-    ...(create ? { headers: { 'Content-Type': 'application/json' }, body: '{}' } : {}),
+export async function fetchCanApplyInvitation(fetcher: BillingV2Fetch): Promise<boolean> {
+  const response = await fetcher(`${BILLING_API_URL}/subscription/referrals`, {
+    method: 'GET', cache: 'no-store', credentials: 'include', redirect: 'error', referrerPolicy: 'no-referrer',
   })
-  if (!response.ok) return null
-  const body = await response.json()
-  // Billing no longer limits referrals; older Billing still sends `cap`, which is ignored.
-  if (typeof body?.eligible !== 'boolean'
-    || !(body.code === null || (body.eligible && isReferralCode(body.code)))
-    || !Number.isSafeInteger(body.pendingCount) || body.pendingCount < 0
-    || !Number.isSafeInteger(body.earnedCount) || body.earnedCount < 0) return null
-  return { ...(body.canApply === true && { canApply: true }), eligible: body.eligible, code: body.code, pendingCount: body.pendingCount, earnedCount: body.earnedCount }
+  return response.ok && (await response.json())?.canApply === true
 }
 
-// Settings › Experimental switch (per browser, off by default) for hosted invitations.
-const EXPERIMENT_KEY = 'silentsuite-experimental-referrals-v1'
-
-export function readReferralExperiment(): boolean {
-  try {
-    return localStorage.getItem(EXPERIMENT_KEY) === 'on'
-  } catch {
-    return false
-  }
-}
-
-export function writeReferralExperiment(enabled: boolean): void {
-  if (enabled) localStorage.setItem(EXPERIMENT_KEY, 'on')
-  else localStorage.removeItem(EXPERIMENT_KEY)
-  window.dispatchEvent(new Event('referral-experiment-change'))
-}
-
-type AffiliateReward = 'time'
-export interface AffiliateSummary {
-  reward: AffiliateReward | null
+type InviteReward = 'time'
+export interface InviteSummary {
+  reward: InviteReward | null
   code: string | null
   percent: number
   months: 3
@@ -92,7 +50,7 @@ export interface AffiliateSummary {
   payoutEnabled: false
 }
 
-export async function fetchAffiliate(fetcher: BillingV2Fetch, reward?: AffiliateReward): Promise<AffiliateSummary | null> {
+export async function fetchInvite(fetcher: BillingV2Fetch, reward?: InviteReward): Promise<InviteSummary | null> {
   const response = await fetcher(`${BILLING_API_URL}/subscription/affiliate`, {
     method: reward ? 'POST' : 'GET', cache: 'no-store', credentials: 'include', redirect: 'error',
     referrerPolicy: 'no-referrer',

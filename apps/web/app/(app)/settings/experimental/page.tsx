@@ -20,7 +20,6 @@ import { PublicHolidaysSetting } from './public-holidays-setting'
 import { CalendarViewsSetting } from './calendar-views-setting'
 import { PrivateLinksSetting } from './private-links-setting'
 import { GoogleImportSetting } from './google-import-setting'
-import { ReferralSetting } from './referral-setting'
 import { EventInvitationsSetting } from './event-invitations-setting'
 import { CloudBackupSetting } from './cloud-backup-setting'
 import { PluginsSetting } from './plugins-setting'
@@ -73,8 +72,6 @@ function ExperimentalSettings() {
         <>
           {isIOSStore && <AppearanceSetting />}
           {!isIOSStore && <GoogleImportSetting />}
-          {/* Subscription, where the invitation card is, is not part of the iOS or Android app. */}
-          {!isIOSStore && <ReferralSetting />}
         </>
       )}
     </section>

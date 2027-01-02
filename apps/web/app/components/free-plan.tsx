@@ -4,6 +4,7 @@ import { saveNoteChoice, usePreferencesSyncStore } from '@/app/stores/use-prefer
 import { useHiddenCalendarIds } from '@/app/lib/birthday-calendar/shown'
 import { useEffect, useState } from 'react'
 import { useTranslations } from 'next-intl'
+import { Button } from '@silentsuite/ui'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { loadUsage } from '@/app/lib/hosted-plan-api'
 import { cacheFreeChoices, editableNotes, FREE_NOTES, ownNotes, useFreeSelection } from '@/app/lib/hosted-plan'
@@ -58,7 +59,8 @@ function useFreeChoices() {
   groups.push({ name: t('sharedWithYou'), ids: usage?.incomingCollections ?? [] })
   const choices = groups.filter(group => group.ids.length > 1 || (group.ids.length === 1 && !usage?.editableCollections.includes(group.ids[0]!)))
   const noteChoices = ownNotes(notes, usage).filter(note => usage?.editableCollections.includes(note.notebookId ?? ''))
-  return { selection, collections, notes, usage, choices, noteChoices }
+  const count = groups.reduce((sum, group) => sum + group.ids.length, 0)
+  return { selection, collections, notes, usage, count, choices, noteChoices }
 }
 
 /** Whether there is something to choose on Settings › Subscription; null until the usage is known. */
@@ -69,7 +71,7 @@ export function useFreeChoiceNeeded(): boolean | null {
 
 export function FreePlanDetails({ preview = false }: { preview?: boolean }) {
   const t = useTranslations('Premium')
-  const { selection, collections, notes, usage, choices, noteChoices } = useFreeChoices()
+  const { selection, collections, notes, usage, count, choices, noteChoices } = useFreeChoices()
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
   const selected = editableNotes(notes, selection)
@@ -96,23 +98,32 @@ export function FreePlanDetails({ preview = false }: { preview?: boolean }) {
     setFailed(!ok)
     setBusy(false)
   }
-  useEffect(() => { void loadUsage() }, [])
+  const [loaded, setLoaded] = useState(false)
+  useEffect(() => { void loadUsage().catch(() => false).then(() => setLoaded(true)) }, [])
   const all = COLLECTION_TYPES.flatMap(type => collections[type])
+  const storage = usage?.storagePercent ?? null
   return (
     <div className="space-y-3 text-sm text-[rgb(var(--foreground))]">
       {preview && <p>{t('includes')}</p>}
-      {!preview && (usage && usage.storagePercent !== null ? (
-        <div>
-          <p className="flex justify-between gap-3">
-            <span className="text-[rgb(var(--muted))]">{t('storage')}</span>
-            <span className="font-semibold">{usage.storagePercent}%</span>
-          </p>
-          <div role="progressbar" aria-label={t('storage')} aria-valuenow={usage.storagePercent}
-            className="mt-2 h-2 overflow-hidden rounded-full bg-[rgb(var(--background))] ring-1 ring-[rgb(var(--border))]">
-            <div className={`h-full rounded-full ${usage.storagePercent >= 80 ? 'bg-amber-500' : 'bg-[rgb(var(--primary-text))] text-[rgb(var(--background))]'}`} style={{ width: usage.storagePercent + '%' }} />
+      {!preview && (
+        <dl className="space-y-3">
+          <div>
+            <div className="flex items-center justify-between gap-3">
+              <dt className="text-[rgb(var(--muted))]">{t('storage')}</dt>
+              <dd className="font-semibold">{storage === null ? '–' : storage + '%'}</dd>
+            </div>
+            {storage !== null && <div role="progressbar" aria-label={t('storage')} aria-valuenow={storage}
+              className="mt-2 h-2 overflow-hidden rounded-full bg-[rgb(var(--background))] ring-1 ring-[rgb(var(--border))]">
+              <div className={`h-full rounded-full ${storage >= 80 ? 'bg-amber-500' : 'bg-[rgb(var(--primary-text))]'}`} style={{ width: storage + '%' }} />
+            </div>}
           </div>
-        </div>
-      ) : <button type="button" className="underline" disabled={busy} onClick={() => void choose()}>{t('checkUsage')}</button>)}
+          <div className="flex items-center justify-between gap-3">
+            <dt className="text-[rgb(var(--muted))]">{t('collectionCount')}</dt>
+            <dd className="font-semibold">{usage ? count : '–'}</dd>
+          </div>
+        </dl>
+      )}
+      {!preview && loaded && !usage && <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void choose()}>{t('checkUsage')}</Button>}
       {choices.length > 0 && <p>{t('chooseCollections')}</p>}
       {choices.map(group => (
         <label key={group.name} className="block">

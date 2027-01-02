@@ -1912,13 +1912,15 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
     && (!verificationEntry || emailProofUnavailable) && !isSelfHosted && !isCustomServer(serverUrl), linkedCreator)
   // A rejected optional code must never block signup or fall back to a replaced link.
   const acceptedCode = referral.enabled && !referral.check.invalid ? referral.code : ''
-  const affiliateCode = referral.enabled ? (/^[A-Z2-7]{8}$/.test(acceptedCode) ? acceptedCode.toLowerCase() : undefined) : referral.linked
+  // A creator's name can look like a friend's code. Billing's answer decides.
+  const referralCode = isReferralCode(acceptedCode) && !referral.check.creator ? acceptedCode : undefined
+  const affiliateCode = referral.enabled ? (referralCode ? undefined : acceptedCode.toLowerCase() || undefined) : referral.linked
   const { setCode: setReferralCode } = referral
 
   useEffect(() => {
-    const currentCode = isReferralCode(acceptedCode) ? acceptedCode : affiliateCode
+    const currentCode = referralCode ?? affiliateCode
     if (unconfirmedInvite.current?.code !== currentCode) unconfirmedInvite.current = null
-  }, [affiliateCode, acceptedCode])
+  }, [affiliateCode, referralCode])
 
   useEffect(() => {
     mountedRef.current = true
@@ -2216,7 +2218,6 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
     setProvisionError(null)
     setPlanView('cards')
     setUsingSelfHostedServer(false)
-    const referralCode = isReferralCode(acceptedCode) ? acceptedCode : undefined
     const code = referralCode ?? affiliateCode
     const previous = unconfirmedInvite.current
     const requestId = previous && previous.email === identifier && previous.code === code ? previous.requestId : crypto.randomUUID()
@@ -2255,7 +2256,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
     } finally {
       if (mountedRef.current && sentRequestRef.current === requestId) setSendingEmail(false)
     }
-  }, [affiliateCode, signupSource, setReferralCode, createEtebaseAccount, prepareSignupDraft, acceptedCode, rememberDevice, returnTo, serverUrl, startResendCooldown, trackIssuedLink])
+  }, [affiliateCode, signupSource, setReferralCode, createEtebaseAccount, prepareSignupDraft, referralCode, rememberDevice, returnTo, serverUrl, startResendCooldown, trackIssuedLink])
 
   const handleSelfHostChoice = useCallback(async () => {
     try {

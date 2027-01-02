@@ -346,7 +346,9 @@
     "whatYouGet": "Was bekomme ich?",
     "sharedWithYou": "Mit dir geteilt",
     "includes": "Free umfasst einen Kalender, eine Aufgabenliste, ein Adressbuch, ein Notizbuch mit bis zu 10 Notizen und eine mit dir geteilte verschlüsselte Sammlung.",
-    "checkUsage": "Speicher und Sammlungen prüfen",
+    "checkUsage": "Erneut prüfen",
+    "collectionCount": "Sammlungen",
+    "refund": "Nicht das Richtige? Innerhalb von 14 Tagen bekommst du dein Geld zurück.",
     "chooseCollections": "Wähle, welche Sammlungen du mit Free nutzt. Deine anderen Sammlungen kannst du weiter lesen und exportieren. Weitere mit dir geteilte Sammlungen pausieren.",
     "chooseCollection": "Sammlung wählen",
     "choiceFailed": "Deine Auswahl konnte nicht bestätigt werden. Prüfe die Verbindung und versuche es erneut.",
@@ -917,8 +919,6 @@
     "noteImport": "Markdown-Notizen importieren",
     "googleTasks": "Google Tasks importieren",
     "googleImport": "Aus Google importieren",
-    "referralsTitle": "Freunde einladen",
-    "referrals": "Zeigt deinen Einladungscode unter Abonnement. Gilt für diesen Browser.",
     "eventInvitationsTitle": "Termineinladungen",
     "eventInvitations": "Lade Personen per E-Mail zu einem Termin ein. Gilt für diesen Browser.",
     "eventInvitationsApp": "Lade Personen per E-Mail zu einem Termin ein.",
@@ -3188,9 +3188,8 @@
     "liveOn": "Für Live-Aktualisierungen verbunden.",
     "liveNone": "Dieser Server bietet keine Live-Aktualisierungen.",
     "liveWaiting": "Bis zur Verbindung läuft die normale Synchronisierung.",
-    "affiliate": "Freunde einladen",
-    "affiliateHint": "Link und Prämien",
-    "affiliateExperiment": "Sobald die eingeladene Person für das erste Jahr bezahlt, bekommt ihr beide 3 Monate Premium extra.",
+    "invite": "Freunde einladen",
+    "inviteHint": "Link und Prämien",
     "adminGroup": "Verwaltung",
     "adminHint": "Serververwaltung",
     "fingerprint": "Konto-Fingerabdruck"
@@ -3450,26 +3449,7 @@
     "incomplete": "Zahlung unvollständig. Versuch es erneut.",
     "activates": "Dein Abonnement wird aktiv, sobald die Zahlung abgeschlossen ist.",
     "getPremium": "Premium holen",
-    "pricePerYear": "{price} pro Jahr",
-    "startingTrial": "Test wird gestartet…",
-    "trialStarted": "Test gestartet",
-    "tryPremium": "Premium 7 Tage testen",
-    "trialUnavailable": "Dieser Test ist nicht verfügbar. Lade die Seite neu, um dein Abonnement zu prüfen.",
-    "trialUnconfirmed": "Dein Test konnte nicht bestätigt werden. Prüfe dein Abonnement oder versuch es erneut.",
-    "trialHint": "Keine Karte nötig. Ohne Abonnement wechselst du danach zurück zu Free."
-  },
-  "InviteFriend": {
-    "failed": "Dein Einladungscode konnte nicht geladen werden. Versuch es erneut.",
-    "linkCopied": "Einladungslink kopiert.",
-    "codeCopied": "Einladungscode kopiert.",
-    "copyManually": "Markiere und kopiere den Code unten, um ihn zu teilen.",
-    "title": "Freunde einladen",
-    "text": "Wer sich mit deinem Code registriert, bekommt bei der ersten Zahlung für Premium 30 Tage extra. Du bekommst für jede Einladung 30 Tage Premium, 30 Tage nach der Zahlung.",
-    "counts": "{pending} ausstehend · {earned} erhalten",
-    "code": "Dein Einladungscode",
-    "copyLink": "Einladungslink kopieren",
-    "copyCode": "Code kopieren",
-    "get": "Einladungscode holen"
+    "pricePerYear": "{price} pro Jahr"
   },
   "ConnectedSetup": {
     "login": "Der Anbieter hat deine Anmeldung abgelehnt. Prüfe Benutzernamen und App-Passwort.",
@@ -3714,7 +3694,7 @@
     "saved": "Code angewendet.",
     "unavailable": "Du kannst diesen Code für dieses Konto nicht verwenden."
   },
-  "AffiliatePage": {
+  "InvitePage": {
     "checking": "Verfügbarkeit wird geprüft…",
     "unavailable": "Einladungen sind nicht verfügbar.",
     "loadFailed": "Einladungen konnten nicht geladen werden.",
@@ -3727,7 +3707,7 @@
     "title": "Freunde einladen",
     "onlyYou": "Sobald die eingeladene Person für das erste Jahr bezahlt, bekommt ihr beide 3 Monate Premium extra.",
     "rules": "Du kannst dich nicht selbst einladen. Pro Konto gilt ein Code. Bei einer Rückerstattung behältst du deine 3 Monate.",
-    "accept": "Ich akzeptiere die Einladungsbedingungen",
+    "accept": "Ich akzeptiere die <terms>Einladungsbedingungen</terms>",
     "get": "Meinen Link holen",
     "yourLink": "Dein Link",
     "copy": "Link kopieren",

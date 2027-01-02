@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { referralsAvailable, takeSignupInvite } from '@/app/lib/hosted-referrals'
+import { invitationsAvailable, takeSignupInvite } from '@/app/lib/hosted-referrals'
 
 import { useInvitationCode } from '@/app/lib/invitation-field'
 
@@ -25,7 +25,7 @@ export function useSignupReferral(hostedForm: boolean, creator?: string) {
     setChecking(true)
     // Navigation restores an email or payment checkpoint in its first effect.
     // Let that render retire this read before contacting Billing.
-    void Promise.resolve().then(() => current && referralsAvailable()).then(available => {
+    void Promise.resolve().then(() => current && invitationsAvailable()).then(available => {
       if (!current) return
       setEnabled(available)
       if (available === false) setCode('')

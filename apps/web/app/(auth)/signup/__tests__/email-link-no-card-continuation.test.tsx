@@ -3,7 +3,7 @@ import { renderWithIntl as render } from '@/src/__tests__/render-with-intl'
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { BillingResponseError, type AnnualDisclosure } from '@/app/lib/billing-v2'
-import { referralsAvailable } from '@/app/lib/hosted-referrals'
+import { invitationsAvailable } from '@/app/lib/hosted-referrals'
 import SignupPage from '../page'
 import VerificationCallbackPage from '../verify-email/page'
 import { StrictMode } from 'react'
@@ -42,7 +42,7 @@ const storeState: { pendingSignup: Record<string, unknown> | null } = { pendingS
 
 vi.mock('@/app/lib/hosted-referrals', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/app/lib/hosted-referrals')>(),
-  referralsAvailable: vi.fn(async () => false),
+  invitationsAvailable: vi.fn(async () => false),
 }))
 vi.mock('@/app/stores/use-auth-store', () => {
   function useAuthStore<T>(selector: (state: typeof authState) => T): T { return selector(authState) }
@@ -101,16 +101,17 @@ describe('email-link seven-day no-card continuation', () => {
   })
 
   it.each(['link', 'typed'] as const)('sends a %s invitation only in the verification body and clears it on Back', async source => {
-    const code = 'ABCDEFGHIJKLMNOP'
+    const code = 'ABCDEFGHIJ'
     if (source === 'link') sessionStorage.setItem('silentsuite-signup-invite', JSON.stringify({ code, expiresAt: Date.now() + 60_000 }))
-    vi.mocked(referralsAvailable).mockResolvedValueOnce(true)
-    const send = vi.fn(async () => new Response('{}', { status: 202 }))
+    vi.mocked(invitationsAvailable).mockResolvedValueOnce(true)
+    const send = vi.fn(async input => String(input).endsWith('/referrals/check')
+      ? Response.json({ months: 3 }) : new Response('{}', { status: 202 }))
     vi.stubGlobal('fetch', send)
     render(<StrictMode><SignupPage /></StrictMode>)
     if (source === 'typed') fireEvent.click(await screen.findByText('Have a code?'))
     const field = await screen.findByLabelText('Invitation code (optional)')
     if (source === 'typed') {
-      fireEvent.change(field, { target: { value: 'bad' } })
+      fireEvent.change(field, { target: { value: 'bad!' } })
       expect(field).toHaveAttribute('aria-invalid', 'true')
       fireEvent.change(field, { target: { value: code.toLowerCase() } })
     }
@@ -120,7 +121,7 @@ describe('email-link seven-day no-card continuation', () => {
     await waitFor(() => expect(next).toBeEnabled())
     fireEvent.click(next)
     await screen.findByText(/Check your email and open/)
-    expect(send.mock.calls).toHaveLength(1)
+    expect(send.mock.calls.map(([url]) => String(url).split('/').at(-1))).toEqual(['check', 'v2'])
     expect(send).toHaveBeenCalledWith('https://billing.test/auth/signup-email-verifications/v2', expect.objectContaining({
       method: 'POST', redirect: 'error', body: expect.stringContaining(`"referralCode":"${code}"`),
     }))
@@ -131,7 +132,7 @@ describe('email-link seven-day no-card continuation', () => {
 
   it('checks a linked creator code and sends only the friend code that replaces it', async () => {
     window.history.replaceState({}, '', '/signup?via=abcdefgh')
-    vi.mocked(referralsAvailable).mockResolvedValueOnce(true)
+    vi.mocked(invitationsAvailable).mockResolvedValueOnce(true)
     const send = vi.fn().mockResolvedValueOnce(Response.json({ months: 0 }))
       .mockResolvedValueOnce(Response.json({}, { status: 404 }))
       .mockResolvedValueOnce(Response.json({ months: 3 }))
@@ -155,8 +156,27 @@ describe('email-link seven-day no-card continuation', () => {
     expect(body).not.toHaveProperty('affiliateCode')
   })
 
+  it.each(['some-name', 'creatorabc'])('sends a creator’s name as the creator code (%s)', async name => {
+    vi.mocked(invitationsAvailable).mockResolvedValueOnce(true)
+    const send = vi.fn(async input => String(input).endsWith('/referrals/check')
+      ? Response.json({ months: 0, creator: true }) : new Response('{}', { status: 202 }))
+    vi.stubGlobal('fetch', send)
+    render(<SignupPage />)
+    fireEvent.click(await screen.findByText('Have a code?'))
+    fireEvent.change(screen.getByLabelText('Invitation code (optional)'), { target: { value: name } })
+    await screen.findByText('Code accepted.')
+    fireEvent.change(screen.getByLabelText(/^email$/i), { target: { value: 'friend@example.test' } })
+    const next = screen.getByRole('button', { name: /^continue$/i })
+    await waitFor(() => expect(next).toBeEnabled())
+    fireEvent.click(next)
+    await screen.findByText(/Check your email and open/)
+    const body = JSON.parse(String(vi.mocked(fetch).mock.calls.at(-1)![1]?.body))
+    expect(body.affiliateCode).toBe(name)
+    expect(body).not.toHaveProperty('referralCode')
+  })
+
   it.each(['', 'BAD', 'ABCDEFGH', 'ABCDEFGHIJ'])('continues signup without a rejected or empty code (%s)', async code => {
-    vi.mocked(referralsAvailable).mockResolvedValueOnce(true)
+    vi.mocked(invitationsAvailable).mockResolvedValueOnce(true)
     const send = vi.fn(async input => String(input).endsWith('/referrals/check')
       ? Response.json({}, { status: 404 }) : new Response('{}', { status: 202 }))
     vi.stubGlobal('fetch', send)
@@ -179,9 +199,9 @@ describe('email-link seven-day no-card continuation', () => {
     if (mode === 'skip') sessionStorage.setItem('silentsuite-signup-invite', JSON.stringify({
       code: 'ABCDEFGHIJ', expiresAt: Date.now() + 60_000,
     }))
-    vi.mocked(referralsAvailable).mockResolvedValue(true)
-    if (mode === 'unavailable' || mode === 'skip') vi.mocked(referralsAvailable).mockResolvedValueOnce(null)
-    if (mode === 'pending') vi.mocked(referralsAvailable).mockReturnValueOnce(new Promise(() => {}))
+    vi.mocked(invitationsAvailable).mockResolvedValue(true)
+    if (mode === 'unavailable' || mode === 'skip') vi.mocked(invitationsAvailable).mockResolvedValueOnce(null)
+    if (mode === 'pending') vi.mocked(invitationsAvailable).mockReturnValueOnce(new Promise(() => {}))
     const send = vi.fn(async input => String(input).endsWith('/referrals/check')
       ? Response.json({ months: 3 }, { status: mode === 'limited' ? 429 : 200 })
       : new Response('{}', { status: 202 }))
@@ -203,19 +223,20 @@ describe('email-link seven-day no-card continuation', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Wrong address? Edit email' }))
       await submit('second@example.test')
     }
-    vi.mocked(referralsAvailable).mockResolvedValue(false)
+    vi.mocked(invitationsAvailable).mockResolvedValue(false)
   })
 
   it('keeps a linked invitation through a temporary availability failure', async () => {
-    sessionStorage.setItem('silentsuite-signup-invite', JSON.stringify({ code: 'ABCDEFGHIJKLMNOP', expiresAt: Date.now() + 60_000 }))
-    vi.mocked(referralsAvailable).mockResolvedValueOnce(null).mockResolvedValueOnce(true)
+    sessionStorage.setItem('silentsuite-signup-invite', JSON.stringify({ code: 'ABCDEFGHIJ', expiresAt: Date.now() + 60_000 }))
+    vi.mocked(invitationsAvailable).mockResolvedValueOnce(null).mockResolvedValueOnce(true)
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ months: 3 })))
     render(<SignupPage />)
     const retry = await screen.findByRole('button', { name: 'Retry invitation' })
     fireEvent.change(screen.getByLabelText(/^email$/i), { target: { value: 'friend@example.test' } })
     expect(screen.getByRole('button', { name: /^continue$/i })).toBeDisabled()
     fireEvent.click(retry)
-    expect(await screen.findByLabelText('Invitation code (optional)')).toHaveValue('ABCDEFGHIJKLMNOP')
-    expect(screen.getByRole('button', { name: /^continue$/i })).toBeEnabled()
+    expect(await screen.findByLabelText('Invitation code (optional)')).toHaveValue('ABCDEFGHIJ')
+    await waitFor(() => expect(screen.getByRole('button', { name: /^continue$/i })).toBeEnabled())
   })
 
   it('resends a referred signup from a replacement tab without the invitation or a new request ID', async () => {
@@ -255,14 +276,14 @@ describe('email-link seven-day no-card continuation', () => {
   })
 
   it('lets the buyer clear an unaccepted invitation and submit a fresh signup', async () => {
-    vi.mocked(referralsAvailable).mockResolvedValueOnce(true)
-    const send = vi.fn().mockResolvedValueOnce(Response.json({}, { status: 409 }))
+    vi.mocked(invitationsAvailable).mockResolvedValueOnce(true)
+    const send = vi.fn().mockResolvedValueOnce(Response.json({ months: 3 })).mockResolvedValueOnce(Response.json({}, { status: 409 }))
       .mockResolvedValueOnce(new Response('{}', { status: 202 }))
     vi.stubGlobal('fetch', send)
     render(<SignupPage />)
     fireEvent.click(await screen.findByText('Have a code?'))
     const field = await screen.findByLabelText('Invitation code (optional)')
-    fireEvent.change(field, { target: { value: 'ABCDEFGHIJKLMNOP' } })
+    fireEvent.change(field, { target: { value: 'ABCDEFGHIJ' } })
     fireEvent.change(screen.getByLabelText(/^email$/i), { target: { value: 'retry@example.test' } })
     const next = screen.getByRole('button', { name: /^continue$/i })
     await waitFor(() => expect(next).toBeEnabled())
@@ -271,7 +292,7 @@ describe('email-link seven-day no-card continuation', () => {
     fireEvent.change(await screen.findByLabelText('Invitation code (optional)'), { target: { value: '' } })
     fireEvent.click(screen.getByRole('button', { name: /^continue$/i }))
     await screen.findByText(/Check your email and open/)
-    expect(JSON.parse(send.mock.calls[1][1].body)).not.toHaveProperty('referralCode')
+    expect(JSON.parse(send.mock.calls[2][1].body)).not.toHaveProperty('referralCode')
   })
 
   it.each([['?via=abcdefgh', 'abcdefgh'], ['?via=BAD', undefined]])('passes the affiliate link code of /signup%s to Billing as %s, with no visible or stored trace', async (search, affiliateCode) => {
