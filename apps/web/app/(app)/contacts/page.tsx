@@ -1188,7 +1188,6 @@ function ContactDetail({
             }}
             disabled={retrying}
             aria-label={ct('retrySave')}
-            title={ct('retrySave')}
             className="touch-target rounded text-amber-800 dark:text-amber-400"
           >
             <RefreshCw className={`h-4 w-4 ${retrying ? 'animate-spin motion-reduce:animate-none' : ''}`} />
