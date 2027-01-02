@@ -30,7 +30,7 @@ export function CollectionColorPicker({ value, onChange, label }: {
           <span className={`h-5 w-5 rounded-full ${current === color ? selected : ''}`} style={{ backgroundColor: color }} />
         </button>
       ))}
-      <label title={customLabel} className="relative grid h-7 w-7 place-items-center rounded-full focus-within:outline focus-within:outline-2 focus-within:outline-[rgb(var(--focus-ring))] max-md:h-11 max-md:w-11">
+      <label data-hover-text={customLabel} className="relative grid h-7 w-7 place-items-center rounded-full focus-within:outline focus-within:outline-2 focus-within:outline-[rgb(var(--focus-ring))] max-md:h-11 max-md:w-11">
         <span
           className={`grid h-5 w-5 place-items-center rounded-full text-[rgb(var(--foreground))] ${custom ? selected : 'border border-current'}`}
           style={{ backgroundColor: custom ? value : undefined }}

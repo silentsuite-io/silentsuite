@@ -1,7 +1,7 @@
 'use client'
 
 import { createContext, useState, useCallback, useContext, useEffect, useRef } from 'react'
-import { Layers, Plus } from 'lucide-react'
+import { FolderPlus, Layers } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import { getAccountEpoch } from '@/app/lib/account-epoch'
 import { collectionPaused, useFreeSelection } from '@/app/lib/hosted-plan'
@@ -156,7 +156,7 @@ export function NotebookListPanel() {
           className="rounded p-0.5 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:gap-2 max-md:text-sm max-md:font-medium max-md:text-[rgb(var(--primary-text))] text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] transition-colors"
           aria-label={t('addNotebook')}
         >
-          <Plus className="h-3.5 w-3.5" />
+          <FolderPlus className="h-4 w-4" aria-hidden="true" />
           <span className="md:hidden">{t('addNotebook')}</span>
         </button>
       </div>

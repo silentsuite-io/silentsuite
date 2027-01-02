@@ -66,7 +66,6 @@ export function NotebookFilterLabel({ notebooks, onClear }: {
         onKeyUp={release}
         onBlur={release}
         aria-label={t('clearNotebookFilter')}
-        title={t('clearNotebookFilter')}
         className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md hover:bg-[rgb(var(--primary))]/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))]"
       >
         <X className="h-4 w-4" aria-hidden="true" />

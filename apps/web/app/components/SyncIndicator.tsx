@@ -11,6 +11,7 @@ import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { ACTIVITY_DOMAINS } from '@/app/lib/activity-log'
 import { busyDot, useSystemSyncProgress } from './android-sync-status'
+import { HOVER_TEXT_STYLE } from './hover-text'
 import { ReportFailureLink } from './report-failure-link'
 import { RefreshCw } from 'lucide-react'
 import { useSyncStore } from '@/app/stores/use-sync-store'
@@ -178,6 +179,8 @@ export function SyncIndicator() {
       className="relative max-md:static flex items-center gap-1.5"
       onMouseEnter={() => setShowTooltip(true)}
       onMouseLeave={() => setShowTooltip(false)}
+      onFocus={(event) => { if (event.target.matches(':focus-visible')) setShowTooltip(true) }}
+      onBlur={() => setShowTooltip(false)}
     >
       {/* Status dot with smooth transition */}
       <div className="relative">
@@ -237,7 +240,8 @@ export function SyncIndicator() {
         disabled={isSyncing || isOffline}
         className="rounded-md p-1.5 min-h-[44px] min-w-[44px] md:min-h-0 md:min-w-0 flex items-center justify-center text-[rgb(var(--muted))] transition-colors hover:bg-[rgb(var(--surface))] hover:text-[rgb(var(--foreground))] disabled:cursor-not-allowed disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
         aria-label={t('syncNow')}
-        title={t('syncNow')}
+        // The status below says it instead, in one text.
+        data-hover-text=""
       >
         <RefreshCw
           className={`h-3.5 w-3.5 transition-transform duration-300 ${compact ? (turning ? 'android-sync-turn' : '') : isSyncing ? 'animate-spin' : ''}`}
@@ -249,9 +253,9 @@ export function SyncIndicator() {
       </button>
 
       {showTooltip && (
-        <div className="absolute top-full right-0 z-50 mt-2 max-md:max-w-full md:whitespace-nowrap rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--background))] px-2.5 py-1.5 text-xs text-[rgb(var(--foreground))] shadow-md">
-          {tooltipText}
-          <div className="absolute bottom-full max-md:hidden right-3 border-4 border-transparent border-b-[rgb(var(--border))]" />
+        <div className={`${HOVER_TEXT_STYLE} absolute right-0 top-full z-50 mt-1.5 max-md:max-w-full`}>
+          {!isSyncing && !isOffline && <div>{t('syncNow')}</div>}
+          <div>{tooltipText}</div>
         </div>
       )}
     </div>

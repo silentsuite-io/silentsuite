@@ -13,10 +13,10 @@ import { TaskListPanel } from '../TaskListPanel'
 vi.mock('@/app/lib/billing-v2', () => ({ fetchAuthenticatedAccountOffer: vi.fn(async () => { throw new Error('offline') }) }))
 
 const PANELS = [
-  ['calendar', CalendarListPanel, 'Add calendar', 'Add another calendar with Premium'],
-  ['tasks', TaskListPanel, 'Add task list', 'Add another task list with Premium'],
-  ['contacts', ContactListPanel, 'Add address book', 'Add another address book with Premium'],
-  ['notes', NotebookListPanel, 'Add notebook', 'Add another notebook with Premium'],
+  ['calendar', CalendarListPanel, 'New calendar', 'Add another calendar with Premium'],
+  ['tasks', TaskListPanel, 'New task list', 'Add another task list with Premium'],
+  ['contacts', ContactListPanel, 'New address book', 'Add another address book with Premium'],
+  ['notes', NotebookListPanel, 'New notebook', 'Add another notebook with Premium'],
 ] as const
 
 function own(type: string, count: number) {
@@ -51,13 +51,13 @@ describe('"+" on a Free account at its limit', () => {
 
   it('opens the name field when Free still has room or the plan is Premium', () => {
     const free = render(<><CalendarListPanel /><PremiumDialog /></>)
-    fireEvent.click(screen.getByRole('button', { name: 'Add calendar' }))
+    fireEvent.click(screen.getByRole('button', { name: 'New calendar' }))
     expect(screen.getByRole('textbox')).toBeInTheDocument()
     free.unmount()
     act(() => useAuthStore.setState({ hostedPlan: 'premium' }))
     own('calendar', 1)
     render(<><CalendarListPanel /><PremiumDialog /></>)
-    fireEvent.click(screen.getByRole('button', { name: 'Add calendar' }))
+    fireEvent.click(screen.getByRole('button', { name: 'New calendar' }))
     expect(screen.getByRole('textbox')).toBeInTheDocument()
     expect(screen.queryByRole('dialog')).toBeNull()
   })

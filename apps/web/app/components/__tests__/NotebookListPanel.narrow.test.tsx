@@ -42,7 +42,7 @@ describe('Show all notebooks', () => {
     expect(screen.queryByRole('button', { name: 'All notebooks' })).toBeNull()
     all().focus()
     fireEvent.click(all())
-    expect(name('Add notebook')).toHaveFocus()
+    expect(name('New notebook')).toHaveFocus()
     expect(visible('ideas')).toBe(true)
     expect(screen.queryByRole('button', { name: 'Show all notebooks' })).toBeNull()
     fireEvent.click(name('Work'))
@@ -154,7 +154,7 @@ describe('in the phone notebooks sheet', () => {
   it('stays open on a choice while a name is typed or kept in the add field', async () => {
     etebase.createCollection.mockRejectedValue(new Error('refused'))
     const close = renderInSheet()
-    fireEvent.click(screen.getByRole('button', { name: 'Add notebook' }))
+    fireEvent.click(screen.getByRole('button', { name: 'New notebook' }))
     const field = screen.getByRole('textbox', { name: 'Notebook name' })
     fireEvent.change(field, { target: { value: 'Travel' } })
 
@@ -175,7 +175,7 @@ describe('in the phone notebooks sheet', () => {
     let refuse = (_error: Error) => {}
     etebase.createCollection.mockReturnValue(new Promise((_resolve, reject) => { refuse = reject }))
     const close = renderInSheet()
-    fireEvent.click(screen.getByRole('button', { name: 'Add notebook' }))
+    fireEvent.click(screen.getByRole('button', { name: 'New notebook' }))
     const field = screen.getByRole('textbox', { name: 'Notebook name' })
     fireEvent.change(field, { target: { value: 'Travel' } })
     fireEvent.keyDown(field, { key: 'Enter' })

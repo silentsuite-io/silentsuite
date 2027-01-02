@@ -42,7 +42,7 @@ describe('CalendarListPanel', () => {
   it('keeps the name while picking a color and creates only on confirmation', async () => {
     mockEtebaseState.createCollection.mockResolvedValueOnce('new')
     render(<CalendarListPanel />)
-    fireEvent.click(screen.getByRole('button', { name: 'Add calendar' }))
+    fireEvent.click(screen.getByRole('button', { name: 'New calendar' }))
     const input = screen.getByRole('textbox')
     fireEvent.change(input, { target: { value: '  Travel  ' } })
     fireEvent.blur(input)
@@ -94,7 +94,7 @@ describe('CalendarListPanel', () => {
 
   it('gives the add button a mobile-only 44px hit area', () => {
     render(<CalendarListPanel />)
-    const add = screen.getByRole('button', { name: 'Add calendar' })
+    const add = screen.getByRole('button', { name: 'New calendar' })
     expect(add.className).toContain('max-md:min-h-[44px]')
     expect(add.className).toContain('max-md:min-w-[44px]')
     expect(add.className).not.toMatch(/(^|\s)min-h-\[44px\](\s|$)/)

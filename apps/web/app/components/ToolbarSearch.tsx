@@ -30,7 +30,6 @@ export function ToolbarSearch({ search, label, placeholder = label, children }: 
         type="button"
         aria-expanded={search.open}
         aria-label={label}
-        title={label}
         className="no-min-size grid h-10 w-10 shrink-0 place-items-center rounded-xl text-[rgb(var(--muted))] hover:bg-[rgb(var(--surface))] focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))]"
         onClick={() => search.setOpen(true)}
       >

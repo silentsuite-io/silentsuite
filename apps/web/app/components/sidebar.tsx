@@ -66,6 +66,7 @@ export function Sidebar() {
       aria-label={t('mainNavigation')}
       className="relative hidden shrink-0 md:flex flex-col pb-[var(--android-bottom,0px)] bg-[rgb(var(--surface))] z-[41] overflow-visible"
       style={{ width: isExpanded ? width : 56 }}
+      data-hover-side={isExpanded ? undefined : 'right'}
     >
       {/* Logo */}
       <div className={`flex h-12 items-center gap-2 overflow-hidden px-3${isExpanded ? ' shrink-0' : ''}`}>
@@ -80,8 +81,7 @@ export function Sidebar() {
       </div>
 
       {/* Middle: it scrolls when the window is short, so the logo and the bottom section stay
-          in view. Collapsed, it must not be a scroll area: that would clip the tooltips, and the
-          logo row gives way instead. Leave the scrollbar clear of the inner half of the resize handle. */}
+          in view. Collapsed, the logo row gives way instead. Leave the scrollbar clear of the inner half of the resize handle. */}
       <div
         className={`flex flex-1 flex-col${isExpanded ? ' mr-2 min-h-0 overflow-x-hidden overflow-y-auto scroll-py-1' : ''}`}
         onFocus={isExpanded ? keepFocusInView : undefined}
@@ -106,7 +106,7 @@ export function Sidebar() {
               <Link
                 key={href}
                 href={href}
-                className={`group relative flex items-center gap-3 rounded-md px-2 py-2 text-sm transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[rgb(var(--surface))] ${
+                className={`flex items-center gap-3 rounded-md px-2 py-2 text-sm transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[rgb(var(--surface))] ${
                   isActive
                     ? 'bg-[rgb(var(--primary))]/10 text-[rgb(var(--primary-text))] font-medium'
                     : 'text-[rgb(var(--muted))] hover:bg-[rgb(var(--background))] hover:text-[rgb(var(--foreground))]'
@@ -115,13 +115,7 @@ export function Sidebar() {
                 aria-label={!isExpanded ? label : undefined}
               >
                 <Icon className="h-5 w-5 shrink-0" />
-                {isExpanded ? (
-                  <span className="truncate">{label}</span>
-                ) : (
-                  <span className="pointer-events-none absolute left-full ml-2 z-[100] hidden whitespace-nowrap rounded-md bg-[rgb(var(--foreground))] px-2 py-1 text-xs text-[rgb(var(--background))] shadow-lg group-hover:block group-focus-within:block">
-                    {label}
-                  </span>
-                )}
+                {isExpanded && <span className="truncate">{label}</span>}
               </Link>
             )
           })}
@@ -136,7 +130,7 @@ export function Sidebar() {
         {isAdmin && !isAndroidBundle && !isIOSStore && (
           <DesktopBrowserLink
             href="/admin"
-            className={`group relative flex items-center gap-3 rounded-md px-2 py-2 text-sm transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[rgb(var(--surface))] ${
+            className={`flex items-center gap-3 rounded-md px-2 py-2 text-sm transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[rgb(var(--surface))] ${
               pathname.startsWith('/admin')
                 ? 'bg-[rgb(var(--primary))]/10 text-[rgb(var(--primary-text))] font-medium'
                 : 'text-[rgb(var(--muted))] hover:bg-[rgb(var(--background))] hover:text-[rgb(var(--foreground))]'
@@ -145,19 +139,13 @@ export function Sidebar() {
             aria-label={!isExpanded ? t('admin') : undefined}
           >
             <Shield className="h-5 w-5 shrink-0" />
-            {isExpanded ? (
-              <span className="truncate">{t('admin')}</span>
-            ) : (
-              <span className="pointer-events-none absolute left-full ml-2 z-[100] hidden whitespace-nowrap rounded-md bg-[rgb(var(--foreground))] px-2 py-1 text-xs text-[rgb(var(--background))] shadow-lg group-hover:block group-focus-within:block">
-                {t('admin')}
-              </span>
-            )}
+            {isExpanded && <span className="truncate">{t('admin')}</span>}
           </DesktopBrowserLink>
         )}
         {!isAndroidBundle && !isIOSStore && <TrialStatusLink expanded={isExpanded} />}
         {!isAndroidBundle && <Link
           href="/settings"
-          className={`group relative flex items-center gap-3 rounded-md px-2 py-2 text-sm transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[rgb(var(--surface))] ${
+          className={`flex items-center gap-3 rounded-md px-2 py-2 text-sm transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[rgb(var(--surface))] ${
             pathname.startsWith('/settings')
               ? 'bg-[rgb(var(--primary))]/10 text-[rgb(var(--primary-text))] font-medium'
               : 'text-[rgb(var(--muted))] hover:bg-[rgb(var(--background))] hover:text-[rgb(var(--foreground))]'
@@ -166,13 +154,7 @@ export function Sidebar() {
           aria-label={!isExpanded ? t('settings') : undefined}
         >
           <Settings className="h-5 w-5 shrink-0" />
-          {isExpanded ? (
-            <span className="truncate">{t('settings')}</span>
-          ) : (
-            <span className="pointer-events-none absolute left-full ml-2 z-[100] hidden whitespace-nowrap rounded-md bg-[rgb(var(--foreground))] px-2 py-1 text-xs text-[rgb(var(--background))] shadow-lg group-hover:block group-focus-within:block">
-              {t('settings')}
-            </span>
-          )}
+          {isExpanded && <span className="truncate">{t('settings')}</span>}
         </Link>}
 
         <button

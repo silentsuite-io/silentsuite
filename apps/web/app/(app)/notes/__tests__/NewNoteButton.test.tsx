@@ -262,12 +262,12 @@ describe('the two parts of New note', () => {
     expect(storeMock.noteState.createNote).toHaveBeenCalledWith({ notebookId: 'personal' })
   })
 
-  it('names the target in the tooltip and accessible label only', () => {
+  it('names the target in the accessible label only, which is also its hover text', () => {
     const long = 'Quarterly planning for the regional offices, shared with finance'
     renderApp([{ ...PERSONAL, name: long }])
 
     expect(opener()).toHaveAccessibleName(`Choose the notebook for a new note: ${long}`)
-    expect(opener()).toHaveAttribute('title', long)
+    expect(opener()).not.toHaveAttribute('title')
     expect(opener()).toHaveAttribute('aria-haspopup', 'dialog')
     expect(opener()).toHaveAttribute('aria-expanded', 'false')
     expect(opener()).toHaveAttribute('translate', 'no')
@@ -357,7 +357,7 @@ describe('the notebook list of the split button', () => {
     storeMock.etebaseState.createCollection.mockReset().mockRejectedValue(new Error('refused'))
     renderApp()
     const sidebar = within(screen.getByTestId('sidebar'))
-    fireEvent.click(sidebar.getByRole('button', { name: 'Add notebook' }))
+    fireEvent.click(sidebar.getByRole('button', { name: 'New notebook' }))
     const name = sidebar.getByRole('textbox', { name: 'Notebook name' })
     fireEvent.change(name, { target: { value: 'Plans' } })
     await act(async () => { fireEvent.keyDown(name, { key: 'Enter' }) })

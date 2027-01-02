@@ -259,7 +259,7 @@ export function TaskDatePicker({
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={`${t('openCalendar')}: ${fieldLabel}`}
-        title={t('openCalendar')}
+        data-hover-text={t('openCalendar')}
         onClick={() => (open ? close(false) : openPicker())}
         className={`flex shrink-0 items-center justify-center self-stretch rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-2 text-[rgb(var(--muted))] transition-colors hover:border-[rgb(var(--primary-text))] hover:text-[rgb(var(--primary-text))] max-md:min-h-[44px] max-md:min-w-[44px] disabled:cursor-not-allowed disabled:opacity-40 ${focusRing}`}
       >

@@ -117,21 +117,16 @@ describe('Sidebar preference readiness', () => {
     expect(bottom).toContainElement(screen.getByRole('button', { name: 'collapseSidebar' }))
   })
 
-  it('leaves the collapsed sidebar with no scroll area that would clip its tooltips', () => {
+  it('puts the hover texts beside the collapsed sidebar, and leaves the names to them', () => {
     state.expanded = false
     render(<Sidebar />)
     expect(screen.queryByRole('separator')).toBeNull()
     const nav = screen.getByRole('navigation')
+    expect(nav).toHaveAttribute('data-hover-side', 'right')
 
     // In a very short window the logo row gives way, so the bottom section stays put.
     expect(nav.firstElementChild).not.toHaveClass('shrink-0')
-    for (const name of ['calendar', 'settings']) {
-      const link = screen.getByRole('link', { name })
-      expect(link.querySelector('span')).toHaveClass('left-full')
-      for (let element = link.parentElement; element && element !== nav.parentElement; element = element.parentElement) {
-        expect(element.className).not.toMatch(/overflow(-[xy])?-(auto|scroll|hidden|clip)/)
-      }
-    }
+    for (const name of ['calendar', 'settings']) expect(screen.getByRole('link', { name })).toHaveTextContent('')
   })
 
   it('brings keyboard focus fully into the scroll area, and leaves a clicked control where it is', () => {

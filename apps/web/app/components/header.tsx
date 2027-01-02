@@ -170,7 +170,6 @@ export function Header() {
         <span
           role="img"
           aria-label={chrome('e2eEncrypted')}
-          title={chrome('e2eEncrypted')}
           className="flex shrink-0 text-success-500"
         >
           <Lock aria-hidden="true" className="h-4 w-4" />
@@ -194,6 +193,8 @@ export function Header() {
             onClick={() => setMenuOpen(!menuOpen)}
             className="flex items-center gap-1 rounded-md max-md:min-w-[44px] max-md:justify-center md:px-2 py-1.5 min-h-[44px] md:min-h-0 text-sm text-[rgb(var(--foreground))] hover:bg-[rgb(var(--surface))] focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 transition-colors"
             aria-label={chrome('userMenu')}
+            // Also beside the address, which says whose menu it is but not what it opens.
+            data-hover-text={menuOpen ? '' : chrome('userMenu')}
             aria-haspopup="true"
             aria-expanded={menuOpen}
           >
