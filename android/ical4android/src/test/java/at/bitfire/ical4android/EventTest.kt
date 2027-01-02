@@ -124,6 +124,14 @@ class EventTest {
         }
     }
 
+    @Test
+    fun testUnreadableChangedDateBesideAnotherEvent() {
+        val broken = changedDates("05").replace(Regex("(?m)^DTSTART.*\r\n"), "")
+        val other = "BEGIN:VEVENT\r\nUID:other\r\nDTSTART:20270106T090000Z\r\nSUMMARY:Other\r\nEND:VEVENT\r\n"
+        val events = Event.eventsFromReader(StringReader(broken.replace("END:VCALENDAR", other + "END:VCALENDAR")))
+        assertEquals(listOf("Other"), events.map { it.summary })
+    }
+
     private fun changedDates(vararg days: String) =
         (listOf("BEGIN:VCALENDAR", "VERSION:2.0") + days.flatMap { day ->
             listOf("BEGIN:VEVENT", "UID:changed-date", "RECURRENCE-ID;TZID=Europe/Vienna:202701${day}T090000",

@@ -154,9 +154,8 @@ class Event: ICalendar() {
 
             // Changed dates whose series isn't in this resource, like an invitation to a single date of one.
             // They become one event, so that the calendar shows them and an edit uploads all of them again.
-            for ((uid, detached) in exceptions) {
-                if (uid in mainEvents)
-                    continue
+            // Beside other events they are left out, and can't make those unreadable.
+            if (events.isEmpty()) for ((uid, detached) in exceptions) {
                 val dates = detached.values.map { fromVEvent(it) }
                 val event = dates.first()
                 importUids[uid]?.let { event.uid = it }
