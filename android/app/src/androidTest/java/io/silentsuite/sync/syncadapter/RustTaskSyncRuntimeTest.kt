@@ -308,12 +308,12 @@ class RustTaskSyncRuntimeTest {
 
     @Test fun aReadOnlyListGetsTheServersTasksBack() {
         val (kotlin, rust) = pair(todo("Kept"), todo("Also kept"))
+        for (side in listOf(kotlin, rust)) fake.setAccessLevel(side.remote.uid, 0L)
         val before = both(kotlin, rust)
         for (side in listOf(kotlin, rust)) {
             side.edit("Kept") { summary = "Changed on the phone" }
             side.remove("Also kept")
             side.insert("Only on the phone")
-            fake.setAccessLevel(side.remote.uid, 0L)
         }
         assertEquals(before, both(kotlin, rust))
         assertTrue(before.rows.none { it.pending })
@@ -338,6 +338,34 @@ class RustTaskSyncRuntimeTest {
             assertTrue(repaired.rows.none { it.pending })
             assertTrue(side.sync().sent.isEmpty())
         }
+    }
+
+    /** Unlike the ones above, these edits were made while the phone could still write. */
+    @Test fun editsMadeBeforeAListBecameReadOnlyStayOnThePhone() {
+        val (kotlin, rust) = pair(todo("Edited"), todo("Removed"))
+        both(kotlin, rust)
+        for (side in listOf(kotlin, rust)) {
+            side.edit("Edited") { summary = "Phone" }
+            side.remove("Removed")
+            side.insert("New")
+            fake.setAccessLevel(side.remote.uid, 0L)
+        }
+        val kept = both(kotlin, rust)
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, kept.outcome)
+        assertTrue(kept.sent.isEmpty())
+        assertEquals(0, kept.failed)
+        assertEquals(setOf("Edited" to false, "Removed" to false, "New" to true, "Phone (conflict copy)" to true),
+            kept.rows.map { title(it.text) to it.pending }.toSet())
+
+        for (side in listOf(kotlin, rust)) side.edit("Edited") { summary = "Later" }
+        assertEquals(kept.rows, both(kotlin, rust).rows)
+
+        for (side in listOf(kotlin, rust)) fake.setAccessLevel(side.remote.uid, 1L)
+        val sent = both(kotlin, rust)
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, sent.outcome)
+        assertEquals(listOf(2), sent.sent)
+        assertEquals(listOf("Edited", "New", "Phone (conflict copy)", "Removed"), sent.titles)
+        assertTrue(sent.rows.none { it.pending })
     }
 
     /** Times whole first downloads. `-e listingEvents 500` sets the size. */
