@@ -2189,6 +2189,8 @@ class Storage(BaseStorage):
 
         if not all(meta_mappings.holds(item) for item in uploaded):
             raise external_dav.DavResult(403)
+        if len({item.uid for item in uploaded}) != len(uploaded):
+            raise ValueError("the file carries one UID twice")
         suffix = ".vcf" if col_type == "etebase.vcard" else ".ics"
         entries = []
         for item in uploaded:
