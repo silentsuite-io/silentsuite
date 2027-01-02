@@ -91,7 +91,7 @@ export function HoverText() {
     }
     const closest = (target: EventTarget | null) => target instanceof Element ? target.closest(HOVERED) : null
 
-    const position = (event: PointerEvent) => `${event.screenX} ${event.screenY}`
+    const position = (event: PointerEvent) => `${event.clientX} ${event.clientY}`
     const onMove = (event: PointerEvent) => { mouse = position(event) }
     const onOver = (event: PointerEvent) => {
       if (event.pointerType === 'touch' || event.buttons) return
