@@ -1300,6 +1300,30 @@ class NoteTests(AppTestCase):
         self.see_no('This note changed')
         self.see('Changed elsewhere,')
 
+    def test_move(self):
+        self.launch_notes()
+        self.open_note('Lisbon in December')
+        self.press('Move note')
+        self.screenshot('notes-move')
+        self.press('Work')
+        self.see('Move note?')
+        self.screenshot('notes-move-question')
+        self.press('Cancel')
+        self.assertNotIn(', Work', self.see('Lisbon in December,').get_name())
+        self.type('Lisbon in spring', 'Note title')
+        self.press('Move note')
+        self.press('Work')
+        self.see('Move note?')
+        self.press('Move note')
+        self.wait(lambda: ', Work' in self.see('Lisbon in spring,').get_name(), 'the note does not move')
+        self.wait(lambda: self.value('Note title') == 'Lisbon in spring', 'the moved note is not open')
+        # It can go back.
+        self.press('Move note')
+        self.press('Personal Notes')
+        self.see('Move note?')
+        self.press('Move note')
+        self.wait(lambda: 'Personal Notes' in self.see('Lisbon in spring,').get_name(), 'it does not go back')
+
     def test_typing_waits_for_the_answer(self):
         """What is typed meanwhile would be lost with the text that the answer replaces."""
         self.launch('--demo', '--slow-notes')
@@ -2354,6 +2378,44 @@ class RealTests(AppTestCase):
         self.see('Hide Fixture notes', timeout=60)
         time.sleep(3)
         self.assertFalse(self.nodes('Hide Personal Notes'))
+
+    @unittest.skipUnless('SS_FIXTURE_SERVER' in os.environ, 'run.mjs starts the server')
+    def test_move_a_note(self):
+        """The other client has it in one notebook, then in none of that name, then back with the same text."""
+        password = self.new_account('linux-move@example.test')
+        self.addCleanup(KEYRING.forget_the_session)
+        self.other_client('notes', 'make')
+        self.other_client('notes', 'make', 'Archive')
+        self.other_client('notes', 'add', text='# Oats\n\n- [ ] Milk')
+
+        def stored():
+            return json.loads(self.other_client('notes', 'show'))
+
+        def move_to(name):
+            self.press('Move note')
+            self.press(name)
+            self.see('Move note?')
+            self.press('Move note')
+        self.launch()
+        self.sign_in(password)
+        self.see('First,', timeout=30)
+        key('alt+4')
+        self.see('fixture,', timeout=30)
+        self.press('fixture,', with_key='Return')
+        self.type('Shopping', 'Note title')
+        move_to('Archive')
+        self.wait(lambda: not stored(), 'the note stays where it was', 30)
+        self.wait(lambda: self.value('Note title') == 'Shopping', 'the moved note is not open')
+        self.start_again()
+        self.see('First,', timeout=30)
+        key('alt+4')
+        self.see('Shopping,', timeout=30)
+        self.assertEqual(len(self.nodes('Shopping,')), 1)
+        self.press('Shopping,', with_key='Return')
+        move_to('Fixture notes')
+        [note] = self.wait(stored, 'the note does not come back', 30)
+        self.assertEqual(note['content'], '# Oats\n\n- [ ] Milk')
+        self.assertEqual((note['meta']['name'], note['meta']['other']), ('Shopping', {'kept': True}))
 
     @unittest.skipUnless('SS_FIXTURE_SERVER' in os.environ, 'run.mjs starts the server')
     def test_note_that_the_fields_cannot_show(self):

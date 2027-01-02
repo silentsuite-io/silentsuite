@@ -576,6 +576,11 @@ impl MainWindow {
                 main.find_events();
             }
         });
+        self.on(&action("move-note", Some(text)), |main, value| {
+            if let Some(id) = value.and_then(|value| value.get()) {
+                glib::spawn_future_local(main.notes.clone().move_to(id));
+            }
+        });
         self.on(&self.new, |main, _| {
             match main.area.get() {
                 Area::Calendar => {}

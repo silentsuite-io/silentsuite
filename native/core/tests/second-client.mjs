@@ -13,7 +13,7 @@
 //   two-factor     turns it on, which ends all other sessions, and prints the recovery codes
 //   expire         makes the access tokens of all sessions that can be renewed too old
 //   renewals       prints how often a session was renewed at most
-// With `tasks`, `contacts` or `notes` before it, `make` creates such a list, and add, show, edit and delete are
+// With `tasks`, `contacts` or `notes` before it, `make [name]` creates such a list, and add, show, edit and delete are
 // about what is in it.
 import { createHmac } from 'node:crypto'
 import { lookup } from 'node:dns/promises'
@@ -280,7 +280,7 @@ if (command === 'fixture-code') {
       await addList(account, 'Birthdays', marker)
     }
   } else if (command === 'make') {
-    await addList(account, listName, '')
+    await addList(account, uid ?? listName, '')
   } else if (command === 'two-factor') {
     const { response, signature } = await account.signMfaAction('mfaEnroll')
     const { secret, enrollmentToken } = await post(account, 'enroll', { response, signature })

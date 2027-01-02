@@ -9,7 +9,8 @@ use std::time::Duration;
 use adw::prelude::*;
 use gtk::{accessible, gio, glib, pango};
 use silentsuite_core::{
-    note_blocks, CoreClient, CoreError, ItemList, NoteDetails, NoteDraft, NoteEntry, SaveResult,
+    note_blocks, AccountAccess, CoreClient, CoreError, ItemList, MoveResult, NoteDetails,
+    NoteDraft, NoteEntry, SaveResult, SessionState,
 };
 
 use crate::dates::{civil, text, time_text, today};
@@ -17,13 +18,28 @@ use crate::event::title_label;
 use crate::look::{fill, icon};
 use crate::model::{message, refusal};
 use crate::note_preview;
-use crate::question;
+use crate::popup::{Item, Menu};
+use crate::question::{self, Kind};
 use crate::search::Search;
+use crate::shell::icon_button;
 
 const SAVE_AFTER: Duration = Duration::from_millis(1500);
 const CHANGED: &str =
     "This note changed somewhere else after you started editing, so your text was not saved over \
      it. Your text is still here.";
+
+const NOT_MOVED: &str = "The note was not moved";
+const NOT_SYNCED: &str = "It is not synced yet. Try again after the next sync.";
+const CHANGED_MEANWHILE: &str = "The note or the notebook was changed elsewhere.";
+const CHECK_LINKS: &str = "Check its contact links after the next sync.";
+// Moving it again could make another copy.
+const NOT_FINISHED: &str = "The move is not finished";
+const COPY_PENDING: &str =
+    "The note stays where it was, and a copy may still arrive. Check both notebooks after the \
+     next sync, and do not move it again.";
+const REMOVAL_PENDING: &str =
+    "The note arrived, but may also still be where it was. Check both notebooks after the next \
+     sync, and do not move it again.";
 
 /// The note on the right.
 struct Open {
@@ -55,6 +71,11 @@ pub struct NotesPage {
     rows: RefCell<Vec<String>>,
     sides: gtk::Stack,
     notebook: gtk::Box,
+    notebook_name: gtk::Box,
+    move_button: gtk::Button,
+    /// The notebooks of this user, which a note can leave and come to.
+    owned: RefCell<Vec<String>>,
+    latest_owned: Cell<u32>,
     state: gtk::Label,
     preview: gtk::ToggleButton,
     delete: gtk::Button,
@@ -130,6 +151,10 @@ impl NotesPage {
                 .valign(gtk::Align::Center)
                 .css_classes(["note-notebook"])
                 .build(),
+            notebook_name: gtk::Box::builder().spacing(8).build(),
+            move_button: icon_button("chevron-down", 14, "Move note", &["tiny-button"]),
+            owned: RefCell::default(),
+            latest_owned: Cell::default(),
             state: gtk::Label::builder()
                 .xalign(0.0)
                 .hexpand(true)
@@ -232,6 +257,10 @@ impl NotesPage {
         self.sides.add_named(&nothing, Some("nothing"));
 
         let tools = gtk::Box::builder().spacing(8).build();
+        self.notebook.append(&self.notebook_name);
+        self.notebook.append(&self.move_button);
+        self.move_button
+            .update_property(&[accessible::Property::HasPopup(true)]);
         tools.append(&self.notebook);
         tools.append(&self.state);
         let eye = gtk::Box::builder().spacing(6).build();
@@ -340,6 +369,11 @@ impl NotesPage {
                 glib::spawn_future_local(page.show_preview());
             }
         ));
+        self.move_button.connect_clicked(glib::clone!(
+            #[weak(rename_to = page)]
+            self,
+            move |_| page.choose_notebook()
+        ));
         self.delete.connect_clicked(glib::clone!(
             #[weak(rename_to = page)]
             self,
@@ -355,8 +389,11 @@ impl NotesPage {
     }
 
     /// The notes of the notebooks that are shown. `notebooks` are all of them.
-    pub fn draw(&self, notes: &[NoteEntry], notebooks: &[ItemList]) {
-        self.notebooks.replace(notebooks.to_vec());
+    pub fn draw(self: &Rc<Self>, notes: &[NoteEntry], notebooks: &[ItemList]) {
+        if self.notebooks.replace(notebooks.to_vec()) != notebooks {
+            let page = self.clone();
+            glib::spawn_future_local(async move { page.find_owned().await });
+        }
         self.rows.borrow_mut().clear();
         self.list.remove_all();
         // The web names the notebook only where it says something.
@@ -433,6 +470,7 @@ impl NotesPage {
         self.stop_timer();
         self.open.take();
         self.notebooks.take();
+        self.owned.take();
         self.setup_text.set_text("");
         self.search.entry.set_text("");
         self.fill(&NoteDraft {
@@ -543,22 +581,156 @@ impl NotesPage {
     }
 
     fn show_notebook(&self) {
-        while let Some(child) = self.notebook.first_child() {
-            self.notebook.remove(&child);
+        while let Some(child) = self.notebook_name.first_child() {
+            self.notebook_name.remove(&child);
         }
         let open = self.open.borrow();
         let id = open.as_ref().map(|open| &open.saved.notebook_id);
         let notebooks = self.notebooks.borrow();
         let book = notebooks.iter().find(|book| Some(&book.id) == id);
         if let Some(book) = book {
-            self.notebook.append(&square(&book.color));
+            self.notebook_name.append(&square(&book.color));
             let name = title_label(&book.name);
             name.set_max_width_chars(20);
-            self.notebook.append(&name);
+            self.notebook_name.append(&name);
         }
         self.notebook.set_visible(book.is_some());
+        let can_move = !self.destinations().is_empty();
+        self.move_button.set_visible(can_move);
         // Filled before its page is shown, it kept the width it had without a name.
         self.notebook.queue_resize();
+    }
+
+    /// The notebooks that the open note can move to.
+    fn destinations(&self) -> Vec<ItemList> {
+        let open = self.open.borrow();
+        let can_move = |open: &&Open| open.can_change() && !open.is_outdated && !open.is_waiting;
+        let Some(open) = open.as_ref().filter(can_move) else {
+            return Vec::new();
+        };
+        let owned = self.owned.borrow();
+        let from = &open.stored.draft.notebook_id;
+        if !owned.contains(from) {
+            return Vec::new();
+        }
+        let mut books = self.notebooks.borrow().clone();
+        books.retain(|book| book.id != *from && owned.contains(&book.id));
+        books
+    }
+
+    /// Moving deletes the note where it was, so both notebooks have to belong to the user.
+    async fn find_owned(&self) {
+        let latest = self.latest_owned.get() + 1;
+        self.latest_owned.set(latest);
+        let session = self.client.session_state().await;
+        let is_possible = matches!(
+            session,
+            Ok(SessionState::SignedIn {
+                hosted: false,
+                access: AccountAccess::ReadWrite,
+                ..
+            })
+        );
+        let mut owned = Vec::new();
+        let books = self.notebooks.borrow().clone();
+        for book in books.iter().filter(|book| is_possible && book.can_write) {
+            let controls = self.client.list_controls(book.id.clone()).await;
+            if controls.is_ok_and(|controls| controls.can_edit && controls.delete_block.is_none()) {
+                owned.push(book.id.clone());
+            }
+        }
+        if latest == self.latest_owned.get() {
+            self.owned.replace(owned);
+            self.show_notebook();
+        }
+    }
+
+    fn choose_notebook(&self) {
+        let menu = Menu::new("Move note", 192, false);
+        let books = self.destinations();
+        // A short menu that scrolls has an empty line at its end.
+        if books.len() > 8 {
+            menu.scroll();
+        }
+        for book in books {
+            menu.add(Item {
+                icon: "folder",
+                title: &book.name,
+                action: "win.move-note",
+                target: Some(book.id.to_variant()),
+                classes: &[],
+            });
+        }
+        menu.open(&self.move_button, &self.move_button);
+    }
+
+    /// Asks first. Then what was typed is saved, and exactly that version moves.
+    pub async fn move_to(self: Rc<Self>, notebook_id: String) {
+        let Some(id) = self.open_id() else { return };
+        let books = self.destinations();
+        let Some(book) = books.into_iter().find(|book| book.id == notebook_id) else {
+            return;
+        };
+        let title = self.title.text();
+        let title = if title.trim().is_empty() {
+            "Untitled"
+        } else {
+            title.trim()
+        };
+        let text = format!("Move “{title}” to “{}”?", book.name);
+        let answers = [("Cancel", Kind::Quiet), ("Move note", Kind::Main)];
+        if question::ask(&self.root, "Move note?", Some(&text), &answers).await != 1
+            || self.open_id().as_ref() != Some(&id)
+            || !self.save().await
+        {
+            return;
+        }
+        let version = {
+            let open = self.open.borrow();
+            let open = open.as_ref().filter(|open| open.stored.note_id == id);
+            open.map(|open| (open.is_waiting, open.stored.revision.clone()))
+        };
+        let Some((is_waiting, revision)) = version else {
+            return;
+        };
+        if is_waiting {
+            return question::say(&self.root, NOT_MOVED, NOT_SYNCED).await;
+        }
+        self.saving.set(true);
+        self.say_state("Moving…");
+        let moving = self.client.move_note(id.clone(), revision, notebook_id);
+        let answer = self.hold(moving).await;
+        self.saving.set(false);
+        self.say_state("");
+        if self.open_id() != Some(id) {
+            return;
+        }
+        let answer = answer.map(|answer| (answer.outcome, answer.links_confirmed));
+        let (what, text) = match answer {
+            Ok((MoveResult::Saved { item_id }, has_links)) => {
+                match self.hold(self.client.note_details(item_id)).await {
+                    Ok(moved) => self.set_open(moved),
+                    Err(_) => self.close(),
+                }
+                if has_links {
+                    return;
+                }
+                ("The note was moved", CHECK_LINKS.to_owned())
+            }
+            Ok((MoveResult::Conflict, _)) => (NOT_MOVED, CHANGED_MEANWHILE.to_owned()),
+            Ok((MoveResult::Refused { reason }, _)) => (NOT_MOVED, refusal(reason).to_owned()),
+            Ok((MoveResult::CopyPending { .. }, _)) => {
+                self.close();
+                (NOT_FINISHED, COPY_PENDING.to_owned())
+            }
+            Ok((MoveResult::RemovalPending { .. } | MoveResult::CheckBoth { .. }, _)) => {
+                self.close();
+                (NOT_FINISHED, REMOVAL_PENDING.to_owned())
+            }
+            Err(error) => (NOT_MOVED, message(&error)),
+        };
+        question::say(&self.root, what, &text).await;
+        self.refresh().await;
     }
 
     fn say_state(&self, state: &str) {
@@ -681,6 +853,7 @@ impl NotesPage {
                 None => open.is_outdated = true,
             }
         }
+        self.show_notebook();
         self.notice.set_visible(false);
         self.say_state(if is_waiting {
             "Saved on this device. Waiting to sync."
@@ -693,12 +866,15 @@ impl NotesPage {
         if let Some(open) = &mut *self.open.borrow_mut() {
             open.is_outdated = true;
         }
+        self.show_notebook();
         self.say_problem(CHANGED);
     }
 
     /// The core says that notes have changed, which can be by this page as well.
     pub async fn refresh(self: &Rc<Self>) {
         self.show_notebook();
+        let page = self.clone();
+        glib::spawn_future_local(async move { page.find_owned().await });
         let before = {
             let open = self.open.borrow();
             open.as_ref().map(|open| open.stored.clone())
@@ -743,6 +919,7 @@ impl NotesPage {
             // It is asked for again with the next change.
             Err(_) => {}
         }
+        self.show_notebook();
     }
 
     fn close(&self) {

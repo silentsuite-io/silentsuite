@@ -57,6 +57,18 @@ impl Menu {
         }
     }
 
+    /// For as many items as the user has lists.
+    pub fn scroll(&self) {
+        self.popover.set_child(gtk::Widget::NONE);
+        let scroller = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .propagate_natural_height(true)
+            .max_content_height(320)
+            .child(&self.items)
+            .build();
+        self.popover.set_child(Some(&scroller));
+    }
+
     pub fn add_text(&self, text: &str, class: &str) {
         let label = gtk::Label::builder()
             .label(text)
