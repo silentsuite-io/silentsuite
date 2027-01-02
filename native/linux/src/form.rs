@@ -159,6 +159,8 @@ impl EventForm {
                     },
                 },
             },
+            labels: self.labels.clone(),
+            reminders: self.reminders.clone(),
         }
     }
 
