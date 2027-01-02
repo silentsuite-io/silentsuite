@@ -12,8 +12,8 @@ import pytest
 from silentsuite_bridge import activity, local_cache
 from silentsuite_bridge.local_cache import models
 from silentsuite_bridge.radicale.creds import Credentials
-from tests.conftest import SAMPLE_VCALENDAR_VEVENT
-from tests.dav_fixtures import SdkCollection, dav_world  # noqa: F401
+from tests.conftest import SAMPLE_VCALENDAR_VEVENT, SAMPLE_VCALENDAR_VTODO
+from tests.dav_fixtures import SdkCollection, SdkItem, dav_world  # noqa: F401
 from tests.test_carddav_remote_delete_convergence import SYNC_REPORT, _vcard
 from tests.mock_etebase import RemovedCollection
 from tests.test_macos_dav_discovery import ALLPROP_BODY, DAV, PROPNAME_BODY, USERNAME
@@ -70,6 +70,56 @@ def test_calendar_collection_put_returns_its_current_etag(dav_world):
     response = dav_world.request("PUT", path, calendar, content_type="text/calendar")
     assert response.status == 201
     assert response.headers["ETag"] == dav_world.collection("fresh-calendar").etag
+
+
+SAMPLES = {"etebase.vevent": SAMPLE_VCALENDAR_VEVENT, "etebase.vtodo": SAMPLE_VCALENDAR_VTODO}
+SAMPLE_JOURNAL = SAMPLE_VCALENDAR_VTODO.replace("VTODO", "VJOURNAL").replace("STATUS:NEEDS-ACTION\n", "")
+
+
+@pytest.mark.parametrize("kind, other", [
+    ("etebase.vevent", SAMPLE_VCALENDAR_VTODO),
+    ("etebase.vtodo", SAMPLE_VCALENDAR_VEVENT),
+    ("etebase.vevent", SAMPLE_JOURNAL),
+], ids=["task-in-calendar", "event-in-task-list", "journal-in-calendar"])
+def test_item_of_a_kind_the_calendar_does_not_hold_is_refused(dav_world, kind, other):
+    """Saved there, it would answer 201 and then show up in no SilentSuite app."""
+    dav_world.add_collection("chosen", kind)
+    path = f"/{USERNAME}/chosen/"
+
+    refused = dav_world.request("PUT", path + "other.ics", other, content_type="text/calendar")
+
+    assert refused.status == 403
+    assert dav_world.request("GET", path + "other.ics").status == 404
+    assert dav_world.created_items == []
+    assert models.ItemEntity.select().count() == 0
+    put = dav_world.request("PUT", path + "own.ics", SAMPLES[kind], content_type="text/calendar")
+    assert put.status == 201
+
+
+def test_item_of_another_kind_cannot_replace_an_event(dav_world):
+    dav_world.add_collection("chosen", "etebase.vevent")
+    path = f"/{USERNAME}/chosen/one.ics"
+    assert dav_world.request("PUT", path, SAMPLE_VCALENDAR_VEVENT, content_type="text/calendar").status == 201
+    before = dav_world.request("GET", path).body
+
+    task = SAMPLE_VCALENDAR_VTODO.replace("todo-uid-001", "event-uid-001")
+    assert dav_world.request("PUT", path, task, content_type="text/calendar").status == 403
+
+    assert dav_world.request("GET", path).body == before
+
+
+def test_task_an_earlier_version_saved_in_a_calendar_can_still_be_edited(dav_world):
+    row = dav_world.add_collection("chosen", "etebase.vevent")
+    stored = SdkItem("remote-task", {"name": "task", "dav_href": "task.ics"}, SAMPLE_VCALENDAR_VTODO.encode())
+    dav_world.service()._apply_pulled_item(
+        row, dav_world.remote.store.load(row.eb_col), dav_world.remote.item_mgr, stored,
+    )
+    path = f"/{USERNAME}/chosen/task.ics"
+    edited = SAMPLE_VCALENDAR_VTODO.replace("Test Task", "Changed task")
+
+    assert dav_world.request("PUT", path, edited, content_type="text/calendar").status == 201
+
+    assert b"Changed task" in dav_world.request("GET", path).body
 
 
 def hrefs(response):

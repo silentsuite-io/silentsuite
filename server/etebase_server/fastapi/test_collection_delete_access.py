@@ -150,3 +150,76 @@ def test_read_write_member_can_still_update_the_collection_item(client, shared, 
     response = _post(client, shared["member"], col, route, col.uid, shared["main_etag"], deleted=False)
     assert response.status_code == 200, response.content
     assert not _main_item_deleted(col)
+
+
+def _item(uid: str, etag: str | None, deleted: bool = False):
+    return {
+        "uid": uid,
+        "version": 1,
+        "encryptionKey": None,
+        "etag": etag,
+        "content": {"uid": _uid("rev"), "meta": b"{}", "deleted": deleted, "chunks": []},
+    }
+
+
+def _write(client, user, collection, route: str, *items, deps=None):
+    from etebase_server.django.token_auth.models import AuthToken
+
+    return client.post(
+        f"{COLLECTION_PREFIX}/{collection.uid}/item/{route}/",
+        content=msgpack_encode({"items": list(items), "deps": deps}),
+        headers={
+            "Accept": "application/msgpack",
+            "Content-Type": "application/msgpack",
+            "Authorization": f"Token {AuthToken.objects.create(user=user).key}",
+        },
+    )
+
+
+@pytest.fixture
+def deleted(client, shared):
+    """The shared collection after its owner deleted it; ``tombstone`` is the deleted revision."""
+    col = shared["collection"]
+    response = _post(client, shared["owner"], col, "batch", col.uid, shared["main_etag"], deleted=True)
+    assert response.status_code == 200, response.content
+    return {**shared, "tombstone": col.main_item.revisions.get(current=True).uid}
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_a_deleted_collection_takes_no_new_or_changed_items(client, deleted, route):
+    col = deleted["collection"]
+    before = col.items.count()
+    for item in (_item(_uid("item"), None), _item(deleted["other_uid"], deleted["other_etag"])):
+        response = _write(client, deleted["member"], col, route, item)
+        assert response.status_code == 404, response.content
+        assert msgpack_decode(response.content)["code"] == "does_not_exist"
+    assert col.items.count() == before
+    assert col.items.get(uid=deleted["other_uid"]).etag == deleted["other_etag"]
+    assert _main_item_deleted(col)
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_a_deleted_collection_still_takes_item_deletions(client, deleted, route):
+    col = deleted["collection"]
+    response = _write(
+        client, deleted["member"], col, route, _item(deleted["other_uid"], deleted["other_etag"], deleted=True)
+    )
+    assert response.status_code == 200, response.content
+    assert col.items.get(uid=deleted["other_uid"]).revisions.get(current=True).deleted
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_items_land_with_the_request_that_restores_their_collection(client, deleted, route):
+    col = deleted["collection"]
+    added = _uid("item")
+    response = _write(client, deleted["owner"], col, route, _item(added, None), _item(col.uid, deleted["tombstone"]))
+    assert response.status_code == 200, response.content
+    assert not _main_item_deleted(col)
+    assert col.items.filter(uid=added).exists()
+
+
+def test_a_dependency_on_the_collection_from_before_its_deletion_stays_a_conflict(client, deleted):
+    col = deleted["collection"]
+    deps = [{"uid": col.uid, "etag": deleted["main_etag"]}]
+    response = _write(client, deleted["member"], col, "transaction", _item(_uid("item"), None), deps=deps)
+    assert response.status_code == 409, response.content

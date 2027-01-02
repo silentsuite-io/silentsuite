@@ -156,6 +156,10 @@ def _validate_login(data, server, request):
             raise ValueError
 
 
+class _FolderError(ValueError):
+    """Names the folder that keeps the saved login from being private."""
+
+
 def _check_directory(directory, create):
     # Check each component before descending. Only the private leaf may
     # hold files. On Windows the profile supplies the access controls.
@@ -171,16 +175,17 @@ def _check_directory(directory, create):
                 raise
             part.mkdir(mode=0o700)
             info = part.lstat()
-        if not stat.S_ISDIR(info.st_mode):
-            raise ValueError
+        if not stat.S_ISDIR(info.st_mode) or (
+            os.name == "nt" and info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        ):
+            raise _FolderError(f"This must be a folder, not a file or symlink: {part}")
         if os.name == "nt":
-            if info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
-                raise ValueError
-        elif part == directory:
+            continue
+        if part == directory:
             if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
-                raise ValueError
+                raise _FolderError(f"Only you may have access to this folder: {part}")
         elif info.st_uid not in (0, os.getuid()) or (info.st_mode & 0o022 and not info.st_mode & stat.S_ISVTX):
-            raise ValueError
+            raise _FolderError(f"Other users can change this folder: {part}")
 
 
 def _is_reserved(path):
@@ -248,6 +253,8 @@ def _pair(server, web, request, handoff):
         try:
             save_login = files.enter_context(_private_file(target))
             save_challenge = files.enter_context(_private_file(handoff, transient=True)) if handoff else None
+        except _FolderError as error:
+            return _fail(f"Pairing did not start. {error}")
         except (OSError, ValueError):
             return _fail("Pairing did not start. Use private directories without symlinks for the login "
                          "and handoff files and choose a new handoff filename.")

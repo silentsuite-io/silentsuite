@@ -292,10 +292,9 @@ def test_upgrade_does_not_reopen_removed_share_with_denied_pending_edit(tmp_path
     world.collection_pages.append(SimpleNamespace(
         data=[], done=True, stoken="removed", removed_memberships=[RemovedCollection(BROKEN)],
     ))
-    world.item_mgrs[BROKEN].transaction.side_effect = PermissionDenied("synthetic")
-    with pytest.raises(PermissionDenied):
-        world.service.sync()
-    assert hosted_plan.dav_access(world.service).paused(BROKEN)
+    world.service.sync()
+    world.item_mgrs[BROKEN].transaction.assert_not_called()
+    assert world.collection(BROKEN).deleted
     assert not hosted_plan.dav_access(world.service).paused(HEALTHY)
     assert models.ItemEntity.get_by_id(pending.id).dirty
     assert models.User.get_by_id(world.user.id).stoken == "removed"

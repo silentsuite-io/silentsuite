@@ -681,6 +681,12 @@ class MetaMapping:
         return key, value
 
 
+    def holds(self, item):
+        """Whether the SilentSuite apps show this kind of item in such a collection."""
+        supported = getattr(self, "supported_calendar_component", None)
+        return supported is None or item.component_name == supported
+
+
 class MetaMappingCalendar(MetaMapping):
     supported_calendar_component = "VEVENT"
     _mappings = MetaMapping._mappings.copy()
@@ -739,7 +745,7 @@ vobject.vcard.VCard3_0.knownChildren.setdefault("NICKNAME", (0, None, None))
 # and structured values, and decodes every ENCODING as base64. A client that saves
 # the card stores those changes for good, so the behaviors below replace it.
 _LINE_BREAK_REGEX = re.compile(r"\r\n|\r|\n")
-_VCARD_ESCAPE_REGEX = re.compile(r'\\([;,nN"\\])')
+_TEXT_ESCAPE_REGEX = re.compile(r'\\([;,nN"\\])')
 _URI_SCHEME_REGEX = re.compile(r"[A-Za-z][A-Za-z0-9+.-]+:")
 
 
@@ -767,19 +773,19 @@ class _VCardRawBehavior(_RawBehavior):
     allowGroup = True
 
 
-def _unescape_vcard_text(value):
-    return _VCARD_ESCAPE_REGEX.sub(
+def _unescape_text(value):
+    return _TEXT_ESCAPE_REGEX.sub(
         lambda match: "\n" if match[1] in "nN" else match[1], value
     )
 
 
-class _VCardTextBehavior(_VCardRawBehavior):
+class _TextBehavior(_RawBehavior):
     """Unescape and escape a whole text value, whatever its ENCODING says."""
 
     @classmethod
     def decode(cls, line):
         if line.encoded:
-            line.value = _unescape_vcard_text(line.value)
+            line.value = _unescape_text(line.value)
             line.encoded = False
 
     @classmethod
@@ -787,6 +793,18 @@ class _VCardTextBehavior(_VCardRawBehavior):
         if not line.encoded:
             line.value = vobject.base.backslashEscape(line.value)
             line.encoded = True
+
+
+# The text properties a calendar knows (SUMMARY, DESCRIPTION, LOCATION, ...) hold one
+# value each, so an unescaped comma is text here too. Without this, an event from a
+# program that does not escape lost the rest of its title when it was saved. UID and
+# RELATED-TO follow the same rule together, or a subtask would lose its parent.
+for _name in vobject.icalendar.textList:
+    vobject.base.registerBehavior(_TextBehavior, _name, default=True)
+
+
+class _VCardTextBehavior(_TextBehavior):
+    allowGroup = True
 
 
 class _VCardOrgBehavior(vobject.vcard.OrgBehavior):
@@ -804,7 +822,7 @@ class _VCardOrgBehavior(vobject.vcard.OrgBehavior):
             marked = re.sub(
                 r"(\\.)|;", lambda match: match[1] or "\0", obj.value, flags=re.DOTALL
             )
-            obj.value = [_unescape_vcard_text(part) for part in marked.split("\0")]
+            obj.value = [_unescape_text(part) for part in marked.split("\0")]
         return obj
 
 
@@ -1769,6 +1787,12 @@ class Collection(BaseCollection):
             self._sanitize_href_mappings()
             previous_state_hash = dav_collection_state_hash(cache_col)
             existing = self._get(href)
+            # No SilentSuite app shows a task in a calendar or an event in a task list.
+            # One that an earlier version stored can still be edited.
+            if not self.meta_mappings.holds(item) and (
+                existing is None or existing.component_name != item.component_name
+            ):
+                raise external_dav.DavResult(403)
             vobject_item = _unlock_for_store(
                 vobject_item,
                 existing.etesync_item.content if existing is not None else None,

@@ -364,7 +364,7 @@ The dashboard shows:
 - Add / Re-authenticate, Log out locally, and Remove account actions
 - Recent sync log
 
-If a shared collection becomes read-only for you while the Bridge still has unsynced changes to it, the server refuses them and the dashboard lists them. Choose **Download** to keep a copy, then **Discard refused changes** to go back to the shared version.
+If a shared collection becomes read-only for you while the Bridge still has unsynced changes to it, the server refuses them and the dashboard lists them. Choose **Download** to keep a copy, then **Discard refused changes** to go back to the shared version. From the version after 0.6.2, the dashboard also lists changes that were still waiting when a collection was deleted on another device or you were removed from it.
 
 Use **Log out locally** to keep the account's local cache for your next sign-in. Use **Remove account** to delete the cache too. Both actions affect only the account you choose.
 

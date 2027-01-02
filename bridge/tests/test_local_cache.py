@@ -701,7 +701,7 @@ class TestSyncLogic:
                     .execute()
                 )
 
-            mock_col_mgr.upload.side_effect = concurrent_delete
+            mock_col_mgr.transaction.side_effect = concurrent_delete
             with patch.object(mem_db, "close", return_value=False):
                 etebase.push_collection_list()
                 persisted = CollectionEntity.get_by_id(cache_col.id)
@@ -749,7 +749,7 @@ class TestSyncLogic:
                 etebase.push_collection_list()
 
             assert CollectionEntity.get_by_id(cache_col.id).dirty is True
-            mock_col_mgr.upload.assert_called_once()
+            mock_col_mgr.transaction.assert_called_once()
 
     def test_collection_list_is_dirty(self, mem_db, user):
         """Test dirty detection without Etebase SDK."""
@@ -1439,7 +1439,7 @@ def test_configured_legacy_cache_keeps_sync_state(
 
     restored.sync()
     assert options.stoken.call_args_list[0].args == ("saved-cursor",)
-    mock_col_mgr.upload.assert_called_once_with(remote_col, None)
+    mock_col_mgr.transaction.assert_called_once_with(remote_col, None)
     assert creds.list_cache_cleanups() == []
 
     db.database_proxy.initialize(None)
@@ -1511,7 +1511,7 @@ def test_reader_recovers_once_a_writer_upgrades_a_cache_without_dav_columns(
 
     Etebase(username, "stored-session", server)
 
-    assert {"dav_href", "dav_revision", "refused_state"} <= collection_columns()
+    assert {"changed_meta", "dav_href", "dav_revision", "refused_state"} <= collection_columns()
     # The same open reader works from now on, and so does a new one.
     later = Etebase(username, "stored-session", server, read_only=True)
     for service in (reader, later):

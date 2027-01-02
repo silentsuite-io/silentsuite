@@ -420,6 +420,9 @@ function Invoke-SilentSuiteBridgeInstall {
         Write-Host "  Bridge installed." -ForegroundColor Green
         if (-not $LoginOk) {
             Write-Host "  Sign in:   run " -NoNewline; Write-Host "$BinaryName --login" -ForegroundColor Cyan
+        } else {
+            Write-Host "  The DAV password is shown only once, when you sign in."
+            Write-Host "  New one:   run " -NoNewline; Write-Host "$BinaryName --reset-dav-password EMAIL" -ForegroundColor Cyan
         }
         Write-Host "  Install log: " -NoNewline; Write-Host "$InstallLog" -ForegroundColor Cyan
         Write-Host "  Bridge log:  " -NoNewline; Write-Host "$BridgeLog" -ForegroundColor Cyan
