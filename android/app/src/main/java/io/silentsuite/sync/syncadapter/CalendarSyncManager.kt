@@ -137,6 +137,8 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
     /** The active Birthdays calendar's local edits and deletions are restored, never uploaded. */
     override fun discardsLocalChanges(): Boolean = birthdaysActive || super.discardsLocalChanges()
 
+    override fun keepsReadOnlyEdits(): Boolean = !birthdaysActive && super.keepsReadOnlyEdits()
+
     /**
      * For a calendar whose local changes are discarded (read-only, or the active Birthdays
      * calendar), reapplies the cached server event (already downloaded by an earlier sync) over a

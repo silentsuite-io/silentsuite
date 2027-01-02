@@ -43,7 +43,7 @@ pub trait Adapter {
     /// master row, address books process label group edits without marking contacts.
     async fn prepare(&mut self) -> Result<(), Self::Error>;
     async fn deleted(&mut self) -> Result<Vec<Self::Row>, Self::Error>;
-    /// Exclude deletions. Address books apply the limit to contacts and groups separately.
+    /// Exclude deletions, and edits kept from before the collection became read-only.
     async fn dirty(&mut self, limit: usize) -> Result<Vec<Self::Row>, Self::Error>;
     fn file_name(row: &Self::Row) -> Option<&str>;
     /// Whether the row's UUID is set. An empty value counts. For a group it is the file name.

@@ -213,7 +213,8 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
 
         // mark groups with changed members as dirty
         val batch = BatchOperation(addressBook.provider!!)
-        for (contact in addressBook.findDirtyContacts()) {
+        // A kept contact joins or leaves its groups on the server with its own upload.
+        for (contact in addressBook.findDirtyContacts().filterNot(::isKept)) {
             try {
                 Logger.log.fine("Looking for changed group memberships of contact resource")
                 val cachedGroups = contact.getCachedGroupMemberships()

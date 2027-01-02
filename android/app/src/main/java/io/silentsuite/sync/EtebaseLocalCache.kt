@@ -192,7 +192,34 @@ class EtebaseLocalCache private constructor(context: Context, username: String) 
     /** Caches [collection] once its key passes its pin ([admitCollections]). */
     fun collectionSet(colMgr: CollectionManager, collection: Collection) {
         admitCollections(colMgr, listOf(collection))
+        if (collection.accessLevel == CollectionAccessLevel.ReadOnly && !cachedReadOnly(colMgr, collection.uid))
+            readOnlyEdits(collection.uid).run {
+                parentFile?.mkdirs()
+                createNewFile()
+            }
         writingCollection { setCollection(colMgr, collection) }
+    }
+
+    private fun cachedReadOnly(colMgr: CollectionManager, colUid: String): Boolean = try {
+        fsCache.collectionGet(colMgr, colUid).accessLevel == CollectionAccessLevel.ReadOnly
+    } catch (_: EtebaseException) {
+        false
+    }
+
+    /**
+     * Exists from the listing that first shows a collection as read-only until a sync has secured the edits
+     * waiting in it. They were made while writing was allowed, unlike any later ones.
+     */
+    private fun readOnlyEdits(colUid: String): File {
+        require(isUid(colUid))
+        return File(File(pendingCreatesDir, colUid), "read-only.edits")
+    }
+
+    internal fun becameReadOnly(colUid: String): Boolean = readOnlyEdits(colUid).exists()
+
+    internal fun readOnlyEditsKept(colUid: String) {
+        val marker = readOnlyEdits(colUid)
+        if (!marker.delete() && marker.exists()) throw java.io.IOException("Cannot clear the read-only marker")
     }
 
     private fun setCollection(colMgr: CollectionManager, collection: Collection) {
