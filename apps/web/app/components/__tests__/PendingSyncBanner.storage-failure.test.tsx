@@ -3,7 +3,7 @@
 // never shown as an empty list or a click that did nothing. The queue is the real one, on
 // fake-indexeddb, with its commits failed the way a browser fails them.
 import 'fake-indexeddb/auto'
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import messages from '@/messages/en.json'
@@ -297,6 +297,7 @@ describe('PendingSyncBanner when a row action does not finish', () => {
     failure = failCommits('UnknownError', { storeName: 'mutations', count: 1 })
 
     fireEvent.click(screen.getByRole('button', { name: text.discard }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: text.discard }))
 
     expect(await screen.findByText(text.queueActionFailed)).toBeInTheDocument()
     expect(failure.log).toHaveLength(1)

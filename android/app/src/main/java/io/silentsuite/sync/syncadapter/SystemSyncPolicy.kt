@@ -201,6 +201,24 @@ internal class SystemSyncPolicy(
         }.getOrNull()
     }
 
+    /**
+     * The types Android syncs by itself, and whether their phone access is given. Null when it cannot be read.
+     * A type still being switched on is left out: [resumePendingActivations] requests its first sync.
+     * The saved interval counts, not only Android's switch: without access, a change to Manual cannot turn that off yet.
+     */
+    internal fun phoneAccess(account: Account, creationId: String): Map<Type, Boolean>? = synchronized(lock) {
+        runCatching {
+            val row = current(account, creationId) ?: return@synchronized null
+            val record = load(row) ?: initial(row)
+            record.settings.filter { (type, setting) ->
+                record.interval > 0 &&
+                    setting.mode.allowsAndroid && setting.change != Change.ENABLE && providerAvailable(type) &&
+                    ContentResolver.getMasterSyncAutomatically() &&
+                    primary(row, type)?.let { it.syncable() && it.automatic() } == true
+            }.mapValues { (type, _) -> hasPermissions(type) }
+        }.getOrNull()
+    }
+
     data class ReminderOwner(val revision: Long, val webFromSetup: Boolean)
 
     fun reminderOwner(account: Account, generation: String, type: Type): ReminderOwner? = synchronized(lock) {

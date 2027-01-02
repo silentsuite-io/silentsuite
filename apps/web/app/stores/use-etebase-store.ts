@@ -2860,6 +2860,8 @@ async function deleteCollectionIfProved(
 export interface ContactEditingBase {
   revision: string | null
   witness: string
+  /** Texts this page sent for the contact without getting an answer: the server may hold one of them. */
+  sent?: readonly string[]
 }
 
 interface SealedFavoritePayload {
@@ -3036,11 +3038,12 @@ function sameContact(a: string, b: string): boolean {
   return a === b
 }
 
-async function contactMatchesWitness(item: any, witness: string, assertGuard: () => void): Promise<boolean> {
+async function contactMatchesWitness(item: any, witnesses: string[], assertGuard: () => void): Promise<boolean> {
   if (!item || item.isDeleted) return false
   const raw = await item.getContent()
   assertGuard()
-  return sameContact(typeof raw === 'string' ? raw : new TextDecoder().decode(raw), witness)
+  const text = typeof raw === 'string' ? raw : new TextDecoder().decode(raw)
+  return witnesses.some((witness) => sameContact(text, witness))
 }
 
 /**
@@ -3139,7 +3142,10 @@ async function replaceFavoriteStubWithDescendant(
  * refuses any ordinary or photo edit before anything is sent; only a favorite
  * may succeed its own sealed record. The save dispatches at the record's
  * revision through a clone of the item cached at dispatch, and on a conflict or
- * an unknown revision rebinds once to a fresh live copy equal to the witness.
+ * an unknown revision rebinds once to a fresh live copy equal to the witness,
+ * or to a text this page sent earlier without an answer.
+ * All of it has one time limit, because a dead connection may never answer. The
+ * server can still accept a save that ran out of time: a late answer is reported.
  * A known conflict is never admitted offline; only a favorite is ever sealed.
  */
 async function updateContactAtCapturedBase(
@@ -3192,18 +3198,45 @@ async function updateContactAtCapturedBase(
   try {
     const core = await import('@silentsuite/core')
     assertGuard()
-    const dispatch = (source: any, etag: string) => core.updateItemIfUnchanged(account, collection, source, content, undefined, {
-      etagOverride: etag,
-      beforeDispatch: () => {
-        assertGuard()
-        if (options.importCurrent && !options.importCurrent()) throw new Error('Import destination changed')
-      },
-    })
+    const limit = Date.now() + CONTACT_SAVE_TIMEOUT_MS
+    const inTime = <T>(request: Promise<T>) => withRequestTimeout(request, limit - Date.now(), new Error('Contact save timed out'))
+    const cache = (item: any) => {
+      const nextCache = new Map(get().itemCache)
+      nextCache.set(itemUid, item)
+      set({ itemCache: nextCache })
+    }
+    const dispatch = async (source: any, etag: string) => {
+      const known = get().itemCache.get(itemUid)
+      let sent = false
+      const request = core.updateItemIfUnchanged(account, collection, source, content, undefined, {
+        etagOverride: etag,
+        beforeDispatch: () => {
+          assertGuard()
+          if (options.importCurrent && !options.importCurrent()) throw new Error('Import destination changed')
+          // Given up already, and maybe saved again since: send nothing anymore.
+          if (Date.now() >= limit) throw new Error('Contact save timed out')
+          sent = true
+        },
+      })
+      try {
+        return await inTime(request)
+      } catch (err) {
+        if (sent && !isDefinitiveRefusal(err)) {
+          if (isCurrentAccountEpoch(accountEpoch)) options.onUnconfirmed?.()
+          void request.then((late) => {
+            assertGuard()
+            // A sync or a later save already brought a newer item than this answer knows.
+            if (late.kind !== 'saved' || get().itemCache.get(itemUid) !== known) return
+            cache(late.item)
+            options.onSavedLate?.(late.etag)
+          }).catch(() => {})
+        }
+        throw err
+      }
+    }
     const publish = async (saved: { item: any; etag: string }): Promise<'remote'> => {
       assertGuard()
-      const nextCache = new Map(get().itemCache)
-      nextCache.set(itemUid, saved.item)
-      set({ itemCache: nextCache })
+      cache(saved.item)
       options.onSaved?.(saved.etag)
       return 'remote'
     }
@@ -3215,10 +3248,10 @@ async function updateContactAtCapturedBase(
       if (first.kind === 'saved') return await publish(first)
       sawConflict = true
     }
-    // One rebind: a fresh, live copy that still equals the witness.
-    const fresh = await core.fetchItemFresh(account, collection, itemUid)
+    // One rebind: a fresh, live copy that still equals the witness, or what this page itself sent.
+    const fresh = await inTime(core.fetchItemFresh(account, collection, itemUid))
     assertGuard()
-    if (!fresh || !await contactMatchesWitness(fresh, base.witness, assertGuard)) return refuse()
+    if (!fresh || !await contactMatchesWitness(fresh, [base.witness, ...base.sent ?? []], assertGuard)) return refuse()
     const freshRevision = core.savedRevisionOf(fresh)
     if (!freshRevision) return refuse()
     const second = await dispatch(fresh, freshRevision)
@@ -3921,7 +3954,7 @@ export interface ContactCreateAttempt {
   unconfirmed?: { item: PreparedItem; collectionUid: string }
 }
 
-const CONTACT_CREATE_TIMEOUT_MS = 60_000
+const CONTACT_SAVE_TIMEOUT_MS = 60_000
 
 function changedElsewhereMessage(type: 'calendar' | 'tasks'): string {
   return `Not saved: this ${itemSaveNoun(type)} changed on another device.`
@@ -4400,6 +4433,10 @@ interface EtebaseActions {
       onRefused?: (reason?: NoteSaveRefusal) => void
       /** A bundled contact favorite could not be saved because the connection was unavailable. */
       onOfflineFavoriteRefused?: () => void
+      /** A contact save that is refused was sent, but no answer came: the server may have accepted it. */
+      onUnconfirmed?: () => void
+      /** The answer to such a save came after all, and it was accepted at this etag. */
+      onSavedLate?: (etag: string) => void
       /** The note owes a reconciliation proof: write only through a proved fresh copy, never offline (#744 §7). */
       obligated?: boolean
       /** Called when the save gate observes outstanding custody for this note (#744 T1). */
@@ -7000,7 +7037,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           await manager.transaction([item])
           return true
         })
-        if (!await withRequestTimeout(transaction, CONTACT_CREATE_TIMEOUT_MS, new Error('Contact create timed out'))) return null
+        if (!await withRequestTimeout(transaction, CONTACT_SAVE_TIMEOUT_MS, new Error('Contact create timed out'))) return null
         assertOfflineQueueAccountGuard(offlineQueueGuard, get())
       } else if (type === 'notes') {
         // Keep the exact SDK identity if the network fails after dispatch.

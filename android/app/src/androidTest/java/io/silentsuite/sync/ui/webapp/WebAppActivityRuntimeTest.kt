@@ -472,7 +472,12 @@ class WebAppActivityRuntimeTest {
                 assertTrue(AccountSettings.limitedIntegrations(manager, account))
                 granted.set(false)
                 calendarState()
-                launchWebHome(account).use { scenario ->
+                val beforeGrant = requestSyncDispatchOverride
+                val afterGrant = CopyOnWriteArrayList<Pair<Account?, String>>()
+                requestSyncDispatchOverride = { owner, authority, _ -> afterGrant.add(owner to authority) }
+                ContentResolver.setIsSyncable(account, CalendarContract.AUTHORITY, 1)
+                ContentResolver.setSyncAutomatically(account, CalendarContract.AUTHORITY, true)
+                try { launchWebHome(account).use { scenario ->
                     val permissionButton = awaitHomeButton(scenario, R.string.dashboard_status_permission_needed)
                     assertTrue(permissionRequests.isEmpty())
                     scenario.onActivity { activity ->
@@ -487,6 +492,40 @@ class WebAppActivityRuntimeTest {
                         assertTrue(permissionButton.performClick())
                         assertEquals(listOf(activity to ContextualPermissionPlan.CALENDAR), permissionRequests.toList())
                     }
+                    assertTrue(afterGrant.isEmpty())
+                    // Android's question covers the page. Access given there sends waiting edits at once, and only once.
+                    scenario.moveToState(Lifecycle.State.STARTED)
+                    granted.set(true)
+                    scenario.moveToState(Lifecycle.State.RESUMED)
+                    await("a sync after access was given") { afterGrant.takeIf { it.isNotEmpty() } }
+                    scenario.moveToState(Lifecycle.State.STARTED)
+                    scenario.moveToState(Lifecycle.State.RESUMED)
+                    awaitPage(scenario, START_TITLE)
+                    assertEquals(listOf(account to CalendarContract.AUTHORITY), afterGrant.toList())
+
+                    // Manual chosen while access is missing: Android's own switch stays on, and still nothing is sent.
+                    val policy = SystemSyncPolicy(context)
+                    val interval = checkNotNull(policy.read(account, row.creationId)).interval
+                    granted.set(false)
+                    scenario.moveToState(Lifecycle.State.STARTED)
+                    scenario.moveToState(Lifecycle.State.RESUMED)
+                    assertEquals(mapOf(SystemSyncPolicy.Type.CALENDAR to false), policy.phoneAccess(account, row.creationId))
+                    policy.setInterval(account, row.creationId, AccountSettings.SYNC_INTERVAL_MANUALLY)
+                    try {
+                        assertTrue(ContentResolver.getSyncAutomatically(account, CalendarContract.AUTHORITY))
+                        scenario.moveToState(Lifecycle.State.STARTED)
+                        granted.set(true)
+                        assertEquals(emptyMap<SystemSyncPolicy.Type, Boolean>(), policy.phoneAccess(account, row.creationId))
+                        scenario.moveToState(Lifecycle.State.RESUMED)
+                        awaitPage(scenario, START_TITLE)
+                        assertEquals(listOf(account to CalendarContract.AUTHORITY), afterGrant.toList())
+                    } finally {
+                        policy.setInterval(account, row.creationId, interval)
+                    }
+                } } finally {
+                    ContentResolver.setSyncAutomatically(account, CalendarContract.AUTHORITY, false)
+                    ContentResolver.setIsSyncable(account, CalendarContract.AUTHORITY, 0)
+                    requestSyncDispatchOverride = beforeGrant
                 }
                 granted.set(true)
 

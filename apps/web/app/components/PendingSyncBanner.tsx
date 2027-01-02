@@ -1,8 +1,10 @@
 'use client'
 
 import { useCallback, useState, useEffect, useId, useRef } from 'react'
+import { createPortal } from 'react-dom'
 import { useTranslations } from 'next-intl'
 import { AlertTriangle, CloudOff, RefreshCw, Trash2 } from 'lucide-react'
+import { DiscardDialog } from '@/app/components/confirm-dialog'
 import { heldEditRetried, useSyncStore } from '@/app/stores/use-sync-store'
 import {
   casStub,
@@ -27,6 +29,7 @@ import { useTaskStore } from '@/app/stores/use-task-store'
 import { AccountBoundaryChangedError, assertCurrentAccountEpoch, getAccountEpoch } from '@/app/lib/account-epoch'
 import { captureAndroidNotesAccess, useAndroidNotesVisible } from '@/app/lib/android-presentation'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
+import { useAndroidOverlayBack } from '@/app/lib/use-android-overlay-back'
 import { discardChangedKeptChanges, discardUnreadableKeptChanges, useKeptChangesStore } from '@/app/lib/kept-changes'
 import { logger } from '@/app/lib/logger'
 import { getSafeErrorDetails } from '@/app/lib/privacy-safe-errors'
@@ -105,6 +108,10 @@ export function PendingSyncBanner() {
   // (a full disk): each is said here rather than shown as an empty list or a click that did nothing.
   const [unlistedFor, setUnlistedFor] = useState<string | null>(null)
   const [actionFailedFor, setActionFailedFor] = useState<string | null>(null)
+  const [discardAskedFor, setDiscardAskedFor] = useState<string | null>(null)
+  const askDiscardFailed = !!accountFingerprint && discardAskedFor === accountFingerprint && failedCount > 0
+  useAndroidOverlayBack(askDiscardFailed, () => setDiscardAskedFor(null))
+  useEffect(() => { if (failedCount === 0) setDiscardAskedFor(null) }, [failedCount])
   const unlisted = !!accountFingerprint && unlistedFor === accountFingerprint
   const unlistedTextId = useId()
   const stackRef = useRef<HTMLDivElement>(null)
@@ -288,6 +295,7 @@ export function PendingSyncBanner() {
   const handleDiscardKept = (fingerprint: string) => runKeptDiscard(fingerprint, discardUnreadableKeptChanges)
 
   const handleDiscardFailed = async () => {
+    setDiscardAskedFor(null)
     if (!account || !accountFingerprint) return
     try {
       await clearFailed({ accountEpoch: getAccountEpoch(), accountFingerprint })
@@ -370,7 +378,7 @@ export function PendingSyncBanner() {
               {t('retry')}
             </button>
             <button
-              onClick={handleDiscardFailed}
+              onClick={() => setDiscardAskedFor(accountFingerprint)}
               className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-red-800 transition-colors hover:bg-red-500/20 dark:text-red-400"
             >
               <Trash2 className="h-3 w-3" />
@@ -379,6 +387,12 @@ export function PendingSyncBanner() {
           </div>
         )}
       </div>
+      )}
+
+      {/* One press drops every failed change, so it asks first. In the body: this stack scrolls and is short. */}
+      {askDiscardFailed && createPortal(
+        <DiscardDialog onConfirm={() => void handleDiscardFailed()} onCancel={() => setDiscardAskedFor(null)} />,
+        document.body,
       )}
 
       {actionFailed && !nothingListed && (

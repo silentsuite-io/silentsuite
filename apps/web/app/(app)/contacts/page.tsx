@@ -10,7 +10,7 @@ import { createPortal, flushSync } from 'react-dom'
 import { useLocale, useTranslations } from 'next-intl'
 import {
   ArrowLeft, Phone, Mail, MapPin, Building2, Cake,
-  StickyNote, User, WifiOff, Trash2, X, Pencil, Camera, BookUser, List, Tag, Star, Map as MapIcon,
+  StickyNote, User, WifiOff, Trash2, X, Pencil, Camera, BookUser, List, Tag, Star, RefreshCw, Map as MapIcon,
 } from 'lucide-react'
 import { NoteContactLinkRow, UnavailableNoteContactLinkRow } from '@/app/components/NoteContactLinkRow'
 import { LabelEditor, LabelChips } from '@/app/components/LabelEditor'
@@ -242,8 +242,9 @@ function ContactListItem({
   const primaryPhone = contact.phones[0]?.value ?? ''
   const favoriteLabel = useFavoriteLabel()
   const ct = useTranslations('ContactsPage')
-  // A refused edit is still shown here, so it is marked as in the open contact.
+  // An edit that is not saved yet, or was refused, is shown here, so it is marked as in the open contact.
   const notSaved = useContactStore((s) => s.contactSaveStates[contact.id] === 'refused')
+  const saving = useStillSaving(contact.id)
 
   return (
     <>
@@ -267,7 +268,7 @@ function ContactListItem({
           <div className="text-xs text-red-700 dark:text-red-400">{ct('notSaved')}</div>
         ) : (
           <div className="truncate text-xs text-[rgb(var(--muted))]">
-            {primaryEmail || primaryPhone || ''}
+            {saving ? ct('saving') : primaryEmail || primaryPhone || ''}
           </div>
         )}
         </div>
@@ -285,6 +286,21 @@ function ContactListItem({
     {menu}
     </>
   )
+}
+
+/** Whether a save has taken over a second, as on a poor connection. An ordinary save shows nothing. */
+function useStillSaving(id: string): boolean {
+  const pending = useContactStore((s) => s.contactSaveStates[id] === 'pending')
+  const [late, setLate] = useState(false)
+  useEffect(() => {
+    if (!pending) return
+    const timer = setTimeout(() => setLate(true), 1000)
+    return () => {
+      clearTimeout(timer)
+      setLate(false)
+    }
+  }, [pending, id])
+  return pending && late
 }
 
 // ── TypeSelector ──
@@ -1035,6 +1051,8 @@ function ContactDetail({
   const canFavorite = useContactStore((s) => s.canWriteContact(contact))
   // A refused draft stays visible here, marked Not saved (#744 §10).
   const saveState = useContactStore((s) => s.contactSaveStates[contact.id])
+  const saving = useStillSaving(contact.id)
+  const [retrying, setRetrying] = useState(false)
   const canWriteAccount = useAuthStore((s) => s.canWrite())
   // A contact in an address book shared read-only is read-only, as when the subscription has ended.
   const bookWritable = useContactListStore((s) => canWriteCollection(s.lists.find((list) => list.id === contact.listId)))
@@ -1157,8 +1175,28 @@ function ContactDetail({
   }, [canWrite, contact.id, deleteContact, onDeleted])
 
   const saveNotice = saveState === 'refused'
-    ? <span role="status" className="px-1 text-xs text-amber-500">{ct('notSaved')}</span>
-    : null
+    ? (
+      <>
+        <span role="status" className="px-1 text-xs text-amber-500">{ct('notSaved')}</span>
+        {canWrite && (
+          // Sends the draft shown here again as it is.
+          <button
+            type="button"
+            onClick={() => {
+              setRetrying(true)
+              void updateContact(contact.id, {}).finally(() => setRetrying(false))
+            }}
+            disabled={retrying}
+            aria-label={ct('retrySave')}
+            title={ct('retrySave')}
+            className="touch-target rounded text-amber-800 dark:text-amber-400"
+          >
+            <RefreshCw className={`h-4 w-4 ${retrying ? 'animate-spin motion-reduce:animate-none' : ''}`} />
+          </button>
+        )}
+      </>
+    )
+    : saving ? <span role="status" className="px-1 text-xs text-[rgb(var(--muted))]">{ct('saving')}</span> : null
 
   // A row added here is kept out of the contact until it has a value, so no save can store an empty
   // number. One of each kind at a time: adding again returns to the row still waiting for a value.

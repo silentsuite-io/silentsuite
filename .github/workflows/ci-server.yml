@@ -308,7 +308,8 @@ jobs:
   test-server-postgres:
     name: Server Tests (PostgreSQL)
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # Usually about eight minutes, but over ten on a slow runner.
+    timeout-minutes: 15
     permissions:
       contents: read
 

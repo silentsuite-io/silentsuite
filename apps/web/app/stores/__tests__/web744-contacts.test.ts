@@ -820,6 +820,161 @@ describe('#744 the contact store saves through the captured record base', () => 
     expect(await serverFavorite(account, collection, item.uid)).toBe(false)
   })
 
+  describe('a save on a connection that stopped answering', () => {
+    /** The server takes the next contact write, but its answer stays away until `answer` is called. */
+    function loseNextAnswer() {
+      let answer = () => {}
+      const gate = new Promise<void>((resolve) => { answer = resolve })
+      let landed = () => {}
+      const arrived = new Promise<void>((resolve) => { landed = resolve })
+      let waiting = true
+      EtebaseRequest.default = async (url: string, options: any) => {
+        const response = await server.handle(url, options)
+        if (waiting && isItemWrite(String(options?.method ?? 'get').toLowerCase(), new URL(url).pathname.replace(/\/$/, ''))) {
+          waiting = false
+          landed()
+          await gate
+        }
+        return response
+      }
+      return { arrived, answer }
+    }
+
+    /** Starts `save`, waits until its request is out, and lets the time limit pass. */
+    async function runOutOfTime(id: string, save: () => Promise<boolean>, arrived: Promise<void>, meanwhile?: () => Promise<void>) {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+      try {
+        const saving = save()
+        await arrived
+        await vi.advanceTimersByTimeAsync(59_000)
+        expect(saveStateOf(id)).toBe('pending')
+        await meanwhile?.()
+        await vi.advanceTimersByTimeAsync(1_000)
+        return await saving
+      } finally {
+        vi.useRealTimers()
+      }
+    }
+
+    const edit = (id: string, patch: Record<string, unknown>) => useContactStore.getState().updateContact(id, patch)
+    async function onServer(account: any, collection: any, uid: string) {
+      const contact = deserializeContact((await serverText(account, collection, uid))!)
+      return [contact.name.given, contact.organization, contact.notes, contact.favorite === true]
+    }
+    const settled = async () => { for (let i = 0; i < 20; i++) await new Promise((resolve) => setTimeout(resolve, 0)) }
+
+    it('gives up after a minute, says so and keeps the draft, and the next edit saves both', async () => {
+      const { account, collection, item } = await shownSavedContact()
+      const held = server.holdNext(isItemWrite)
+      expect(await runOutOfTime(item.uid, () => edit(item.uid, { organization: 'First org' }), held.arrived)).toBe(false)
+      expect([saveStateOf(item.uid), stored(item.uid).organization]).toEqual(['refused', 'First org'])
+      expect(toastMock.showErrorToast).toHaveBeenCalledExactlyOnceWith('Failed to save contact. Please try again.')
+
+      expect(await edit(item.uid, { notes: 'Second note' })).toBe(true)
+      expect(await onServer(account, collection, item.uid)).toEqual([BASE_GIVEN, 'First org', 'Second note', false])
+      expect(saveStateOf(item.uid)).toBeUndefined()
+
+      // The stuck request reaches the server at last. It was made on the older revision and changes nothing.
+      held.release(false)
+      await settled()
+      expect(await onServer(account, collection, item.uid)).toEqual([BASE_GIVEN, 'First org', 'Second note', false])
+      expect([saveStateOf(item.uid), stored(item.uid).notes]).toEqual([undefined, 'Second note'])
+    })
+
+    it('saves the same draft again when the server had taken it without an answer', async () => {
+      const { account, collection, item } = await shownSavedContact()
+      const lost = loseNextAnswer()
+      expect(await runOutOfTime(item.uid, () => edit(item.uid, { organization: 'Landed org' }), lost.arrived)).toBe(false)
+      expect(await onServer(account, collection, item.uid)).toEqual([BASE_GIVEN, 'Landed org', '', false])
+
+      expect(await edit(item.uid, {})).toBe(true)
+      expect(await edit(item.uid, { notes: 'After that' })).toBe(true)
+      expect(await onServer(account, collection, item.uid)).toEqual([BASE_GIVEN, 'Landed org', 'After that', false])
+      expect(saveStateOf(item.uid)).toBeUndefined()
+
+      // The late answer knows an older revision than this page has now.
+      const revision = stored(item.uid).revision
+      lost.answer()
+      await settled()
+      expect([stored(item.uid).revision, useEtebaseStore.getState().itemCache.get(item.uid).etag]).toEqual([revision, revision])
+    })
+
+    it('takes the mark away when the answer comes late', async () => {
+      const { account, collection, item } = await shownSavedContact()
+      const lost = loseNextAnswer()
+      await runOutOfTime(item.uid, () => edit(item.uid, { organization: 'Late org' }), lost.arrived)
+      expect(saveStateOf(item.uid)).toBe('refused')
+      lost.answer()
+      await vi.waitFor(() => expect(saveStateOf(item.uid)).toBeUndefined())
+      const current = await account.getCollectionManager().getItemManager(collection).fetch(item.uid)
+      expect([stored(item.uid).organization, stored(item.uid).revision]).toEqual(['Late org', current.etag])
+
+      const sent = server.transactions.length
+      expect(await edit(item.uid, { notes: 'Next' })).toBe(true)
+      expect(server.transactions).toHaveLength(sent + 1)
+      expect(await onServer(account, collection, item.uid)).toEqual([BASE_GIVEN, 'Late org', 'Next', false])
+    })
+
+    it.each(['before', 'after'])('takes a sync that brings the sent text %s the limit as the answer', async (when) => {
+      const { account, collection, item } = await shownSavedContact()
+      const lost = loseNextAnswer()
+      const poll = () => pollContacts(account, collection)
+      const result = await runOutOfTime(item.uid, () => edit(item.uid, { organization: 'Synced org' }), lost.arrived, when === 'before' ? poll : undefined)
+      expect(result).toBe(when === 'before')
+      if (when === 'after') await poll()
+      expect(toastMock.showErrorToast).toHaveBeenCalledTimes(when === 'before' ? 0 : 1)
+      const current = await account.getCollectionManager().getItemManager(collection).fetch(item.uid)
+      expect([saveStateOf(item.uid), stored(item.uid).organization, stored(item.uid).revision]).toEqual([undefined, 'Synced org', current.etag])
+      expect(await edit(item.uid, { notes: 'Next' })).toBe(true)
+      expect(await onServer(account, collection, item.uid)).toEqual([BASE_GIVEN, 'Synced org', 'Next', false])
+    })
+
+    it('still refuses the retry when another device changed the contact after the unanswered save', async () => {
+      const { account, collection, item } = await shownSavedContact()
+      const lost = loseNextAnswer()
+      await runOutOfTime(item.uid, () => edit(item.uid, { organization: 'Landed org' }), lost.arrived)
+      const manager = account.getCollectionManager().getItemManager(collection)
+      await peerWrites(account, collection, await manager.fetch(item.uid), PEER_GIVEN)
+
+      expect(await edit(item.uid, {})).toBe(false)
+      lost.answer()
+      await settled()
+      expect((await onServer(account, collection, item.uid))[0]).toBe(PEER_GIVEN)
+      expect([saveStateOf(item.uid), stored(item.uid).organization]).toEqual(['refused', 'Landed org'])
+    })
+
+    it.each([true, false])('saves an edit that waited behind the stuck one (the stuck one was taken: %s)', async (taken) => {
+      const { account, collection, item } = await shownSavedContact()
+      const arrived = taken ? loseNextAnswer().arrived : server.holdNext(isItemWrite).arrived
+      let second: Promise<boolean> | undefined
+      await runOutOfTime(item.uid, () => edit(item.uid, { organization: 'Stuck org' }), arrived, async () => { second = edit(item.uid, { notes: 'Waited' }) })
+      expect(await second).toBe(true)
+      expect(await onServer(account, collection, item.uid)).toEqual([BASE_GIVEN, 'Stuck org', 'Waited', false])
+      expect(saveStateOf(item.uid)).toBeUndefined()
+    })
+
+    it('takes a star back that got no answer, and still saves an edit made before the next sync', async () => {
+      const { account, collection, item } = await shownSavedContact()
+      const lost = loseNextAnswer()
+      await runOutOfTime(item.uid, () => useContactStore.getState().setContactFavorite(item.uid, true), lost.arrived)
+      expect([stored(item.uid).favorite, saveStateOf(item.uid)]).toEqual([false, undefined])
+      expect(await edit(item.uid, { notes: 'After the star' })).toBe(true)
+      expect(await onServer(account, collection, item.uid)).toEqual([BASE_GIVEN, '', 'After the star', false])
+    })
+
+    it('sends nothing once it has given up on reading the contact', async () => {
+      const { account, collection, item } = await shownSavedContact()
+      const contact = stored(item.uid)
+      useContactStore.setState({ contacts: [{ ...contact, revision: null }] } as any)
+      const read = server.holdNext(isItemGet(item.uid))
+      expect(await runOutOfTime(item.uid, () => edit(item.uid, { organization: 'Never sent' }), read.arrived)).toBe(false)
+      read.release(false)
+      await settled()
+      expect(server.transactions).toHaveLength(0)
+      expect(await onServer(account, collection, item.uid)).toEqual([BASE_GIVEN, '', '', false])
+    })
+  })
+
   describe('a contact whose stored text this app would write differently', () => {
     // Written by another app: its own PRODID, REV format, property order and final line break.
     const FOREIGN = ['BEGIN:VCARD', 'VERSION:3.0', 'PRODID:-//Example//Other app//EN', 'FN:Foreign Person', 'N:Person;Foreign;;;',
