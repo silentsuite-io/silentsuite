@@ -1173,16 +1173,13 @@ popover.sync-hint label {
   font-size: 12px; line-height: 15.98px;
 }
 
-.note-title {
+entry.note-title {
   background: none;
-  border-bottom: 1px solid #c8d2de;
+  border-color: transparent transparent #c8d2de;
+  border-radius: 0;
   font-weight: 600;
-  padding-bottom: 8px;
+  padding: 0 0 8px;
   font-size: 18px; line-height: 28px;
-}
-
-.note-title > placeholder {
-  color: #475569;
 }
 
 .note-line {

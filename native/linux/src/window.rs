@@ -1624,7 +1624,10 @@ impl MainWindow {
                 false
             }
             (SAVE_COPY, _) => {
-                if let WaitingContent::ForNote { draft: Some(draft), .. } = change.content {
+                if let WaitingContent::ForNote {
+                    draft: Some(draft), ..
+                } = change.content
+                {
                     let client = &self.model.client;
                     let answer = client.create_note(draft, Some(change.change_id)).await;
                     let result = answer.map(|answer| answer.result);
