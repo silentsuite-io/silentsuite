@@ -15,6 +15,8 @@ import io.silentsuite.sync.syncadapter.SystemSyncPolicy.Type
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.importlocal.*
 import kotlinx.coroutines.ensureActive
+import okio.buffer
+import okio.source
 import kotlin.coroutines.coroutineContext
 
 /** Worker-only review. The page selects an index, never a provider ID, path or URI. */
@@ -69,7 +71,7 @@ internal class WebCollectionImport(
             check(valid())
             if (file) {
                 require(uri != null && uri.scheme == ContentResolver.SCHEME_CONTENT)
-                checkNotNull(resolver.openInputStream(uri)).reader(Charsets.UTF_8).use { reader ->
+                ImportFileText(checkNotNull(resolver.openInputStream(uri)).source().buffer()).use { reader ->
                     importFileEntries(app, identity, profile, reader, result, batch::choose, batch::update, ::admit)
                 }
                 result.e?.let { throw it }

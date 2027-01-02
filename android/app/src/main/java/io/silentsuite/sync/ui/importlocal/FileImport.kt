@@ -19,21 +19,21 @@ import io.silentsuite.sync.Constants.ETEBASE_TYPE_TASKS
 import io.silentsuite.sync.log.Logger
 import io.silentsuite.sync.ui.etebase.CollectionLifecycleIdentity
 import java.io.FileNotFoundException
-import java.io.InputStreamReader
 import java.io.InputStream
+import java.io.Reader
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.Type
 import okio.Buffer
 import okio.source
 
 /** Read at most one byte past the limit before handing anything to a parser. */
-internal fun InputStream.guideReader(type: Type, checkActive: () -> Unit): InputStreamReader {
+internal fun InputStream.guideReader(type: Type, checkActive: () -> Unit): Reader {
     val limit = (if (type == Type.CONTACTS) 50L else 10L) * 1024 * 1024
     val buffer = Buffer()
     val input = source()
     while (buffer.size <= limit) {
         checkActive()
         if (input.read(buffer, minOf(8192L, limit + 1 - buffer.size)) == -1L)
-            return buffer.inputStream().reader(Charsets.UTF_8)
+            return ImportFileText(buffer)
     }
     throw IOException("Import file too large")
 }
@@ -49,7 +49,7 @@ internal suspend fun importFileEntries(
     context: Context,
     identity: CollectionLifecycleIdentity,
     profile: String?,
-    importReader: InputStreamReader,
+    importReader: Reader,
     result: ImportResult,
     chooseDuplicates: suspend () -> DuplicateChoice,
     progress: (Int, Int) -> Unit,
