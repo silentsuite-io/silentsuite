@@ -354,7 +354,7 @@ function PhoneImport({ client, type, uid, dismissed, back, later, complete, guid
         {view.added + view.updated > 0 && <Row label={t('verify')} />}
         {view.failed > 0 && <Row label={t('failedRows')} />}
         <Row label={t('another')} onClick={retry} />
-        {firstCalendar && !view.failed && view.added + view.updated > 0 && <Row label={t('done')} onClick={() => leave(complete)} />}
+        {firstCalendar && view.added + view.updated > 0 && <Row label={t('done')} onClick={() => leave(complete)} />}
         {!uid && !view.failed && view.total > 0 && <Row label={t('done')} onClick={() => { dismissed.add(view.id); leave(complete) }} />}
       </>
       default: return <>

@@ -7,7 +7,7 @@ import FirstCalendar, { primary } from '@/app/components/first-calendar'
 import { useCalendarOpen } from '@/app/components/use-calendar-open'
 import { useCalendarListStore } from '@/app/stores/use-calendar-list-store'
 import { useAndroidOverlayBack } from '@/app/lib/use-android-overlay-back'
-import type { AndroidAccountSettings, AndroidSettingsClient } from '@/app/lib/android-settings-channel'
+import { AndroidSettingsError, type AndroidAccountSettings, type AndroidSettingsClient } from '@/app/lib/android-settings-channel'
 import { CollectionImport } from './android-import-guide'
 
 type Props = {
@@ -49,14 +49,20 @@ function CalendarCheck({ client, calendar, busy, error, sync, repair, enableApp,
   const system = useTranslations('SystemSync')
   const item = useCalendarListStore(s => s.calendars.find(c => c.id === id))
   const [token] = useState(() => crypto.randomUUID())
-  const [ready, setReady] = useState(false)
+  const [phoneName, setPhoneName] = useState<string>()
+  // A Free rename keeps the same UID. Check what the phone actually lists.
+  const expectedName = item?.name.slice(0, 240).replace(/[\uD800-\uDBFF]$/, '')
+  const ready = phoneName !== undefined && phoneName === expectedName
   const [opened, setOpened] = useState(false)
-  const [missing, setMissing] = useState(false)
+  const settings = useTranslations('AndroidSettings')
+  const [launchError, setLaunchError] = useState<'missing' | 'retry'>()
   const [title, setTitle] = useState<string>()
   const fixing = calendar.availability === 'permissionRequired'
   const active = calendar.mode !== 'webOnly' && calendar.availability === 'ready'
+  // Calendar rows exist before the first download has populated them.
+  const settled = !!calendar.status?.lastSuccessAt && ['SYNCED', 'MANUAL'].includes(calendar.status.label)
   useEffect(() => {
-    if (!active || title !== undefined) return
+    if (!settled || !active || title !== undefined) return
     let stopped = false
     let pending = false
     async function read() {
@@ -65,42 +71,44 @@ function CalendarCheck({ client, calendar, busy, error, sync, repair, enableApp,
       try {
         const result = await client.request({ operation: 'readFirstCalendarEvent', args: { uid: id, token } })
         if (stopped) return
-        setReady(result.ready)
-        if (opened && result.ready && result.title !== undefined) setTitle(result.title)
+        setPhoneName(result.ready ? result.name : undefined)
+        if (opened && result.ready && result.name === expectedName && result.title !== undefined) setTitle(result.title)
       } catch {
-        if (!stopped) setReady(false)
+        if (!stopped) setPhoneName(undefined)
       } finally { pending = false }
     }
     void read()
     const timer = setInterval(read, 3000)
     window.addEventListener('focus', read)
     return () => { stopped = true; clearInterval(timer); window.removeEventListener('focus', read) }
-  }, [client, id, token, active, opened, title])
+  }, [client, id, token, active, settled, opened, title, expectedName])
   const action = useCalendarOpen(calendar.status, fixing, busy, !!error, () => {
     if (!active || !ready) return
-    setOpened(true)
-    void client.request({ operation: 'openSystemApp', args: { type: 'calendar' } }).catch(() => {
-      setOpened(false)
-      setMissing(true)
-    })
-  }, sync, repair)
+    setLaunchError(undefined)
+    void client.request({ operation: 'openSystemApp', args: { type: 'calendar' } }).then(
+      () => setOpened(true),
+      failure => setLaunchError(failure instanceof AndroidSettingsError && failure.code === 'unavailable' ? 'missing' : 'retry'),
+    )
+  }, sync, repair, ready)
+  const canOpen = settled && ready
   const name = item?.name || system('untitled')
   return <>
     <p className="flex items-center gap-2"><span className="size-4 rounded-full" style={{ backgroundColor: item?.color }} />
       <bdi>{name}</bdi> · SilentSuite</p>
-    {calendar.mode === 'webOnly' || missing || calendar.availability === 'unavailable' ? <>
+    {calendar.mode === 'webOnly' || launchError === 'missing' || calendar.availability === 'unavailable' ? <>
       {calendar.mode !== 'webOnly' && <p>{system('noApp')}</p>}
       {calendar.mode === 'androidOnly' ? <button className={primary} disabled={busy} onClick={enableApp}>{t('inApp')}</button>
         : <button className={primary} onClick={add}>{t('add')}</button>}
     </> : title !== undefined ? <p role="status" className="flex items-center gap-2"><Check aria-hidden />{title || system('untitled')}</p> : <>
-      <button className={primary} disabled={action.disabled || (!fixing && !active)}
-        onClick={!fixing && !ready ? sync : action.onClick}>
-        {fixing ? action.label : !ready || !calendar.status?.lastSuccessAt ? system('syncNow') : t('open')}
+      <button className={primary} disabled={action.disabled || (!fixing && (!active || action.syncing))}
+        onClick={!fixing && !canOpen && !!calendar.status?.lastSuccessAt ? sync : action.onClick}>
+        {fixing ? action.label : canOpen ? t('open') : system('syncNow')}
       </button>
-      <p>{t('pick', { name })}</p>
+      {canOpen && <p>{t('pick', { name })}</p>}
       <p role="status">{t('waiting')}</p>
-      {opened && <p>{t('hint', { name })}</p>}
+      {opened && canOpen && <p>{t('hint', { name })}</p>}
     </>}
+    {launchError === 'retry' && <p role="alert">{settings('changeFailed')}</p>}
     {error && <p role="alert">{error}</p>}
   </>
 }

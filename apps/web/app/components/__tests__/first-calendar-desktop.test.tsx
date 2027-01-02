@@ -21,7 +21,7 @@ const setDefaultCalendar = vi.fn()
 vi.mock('@/app/stores/use-calendar-list-store', () => ({ useCalendarListStore: { getState: () => ({ setDefaultCalendar }) } }))
 vi.mock('../import/CalendarImport', () => ({ default: ({ onDestination, onImportComplete }: { onDestination: (id: string) => void; onImportComplete: (n: number) => void }) =>
   <button onClick={() => { onDestination('imported'); onImportComplete(1) }}>Complete file import</button> }))
-vi.mock('@/app/(app)/calendar/components/EventDialog', () => ({ EventDialog: () => <div>New event editor</div> }))
+vi.mock('@/app/(app)/calendar/components/EventDialog', () => ({ EventDialog: ({ initialCalendarId }: { initialCalendarId: string }) => <div>New event editor for {initialCalendarId}</div> }))
 
 const page = <ImportGuideEntry>Workspace</ImportGuideEntry>
 beforeEach(() => localStorage.clear())
@@ -46,8 +46,8 @@ it('offers the in-app event editor after a file import', async () => {
   fireEvent.click(await screen.findByText('File (.ics)'))
   fireEvent.click(screen.getByText('Complete file import'))
   fireEvent.click(screen.getByText('Add an event'))
-  expect(setDefaultCalendar).toHaveBeenCalledWith('imported')
-  expect(await screen.findByText('New event editor')).toBeVisible()
+  expect(setDefaultCalendar).not.toHaveBeenCalled()
+  expect(await screen.findByText('New event editor for imported')).toBeVisible()
 })
 
 it('never offers setup on an ordinary desktop login or another account’s signup', () => {

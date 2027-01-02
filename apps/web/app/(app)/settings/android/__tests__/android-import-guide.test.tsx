@@ -247,16 +247,26 @@ describe('Android import guide', () => {
 })
 
 describe('Android collection import', () => {
-  function collection(type: 'calendar' | 'tasks' | 'contacts') {
+  function collection(type: 'calendar' | 'tasks' | 'contacts', onImported?: () => void) {
     const request = vi.fn().mockResolvedValueOnce(idle)
     render(
       <NextIntlClientProvider locale="en" messages={getMessagesForLocale('en')}>
-        <CollectionImport destination={{ type, name: 'Personal', uid: 'mine', writable: true }}
+        <CollectionImport onImported={onImported} destination={{ type, name: 'Personal', uid: 'mine', writable: true }}
           client={{ request, close: vi.fn() }} close={vi.fn()} />
       </NextIntlClientProvider>,
     )
     return request
   }
+
+  it('lets first setup continue after a partial import while showing the failures', async () => {
+    const done = vi.fn()
+    collection('calendar', done).mockResolvedValueOnce({ ...page, free: false, sources: [] })
+      .mockResolvedValueOnce(finished).mockResolvedValueOnce(idle)
+    fireEvent.click(await screen.findByText('From a file (ICS)'))
+    await screen.findByText(/Added 2 · Changed 1 · Skipped 1 · Failed 1/)
+    click('Mark as done')
+    expect(done).toHaveBeenCalledOnce()
+  })
 
   it.each([['tasks', 'ICS'], ['calendar', 'ICS'], ['contacts', 'VCF']] as const)(
     'reviews the destination and never relaunches the %s picker after a lost reply', async (type, format) => {

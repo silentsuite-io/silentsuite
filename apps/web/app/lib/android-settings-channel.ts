@@ -235,7 +235,7 @@ export const androidSettingsReadResults = {
     calendar: z.boolean(), tasks: z.boolean(), contacts: z.boolean(), notesEditor,
     offlineBinding: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   }).strict(),
-  readFirstCalendarEvent: z.object({ ready: z.boolean(), title: z.string().max(240).optional() }).strict(),
+  readFirstCalendarEvent: z.object({ ready: z.boolean(), name: z.string().max(240).optional(), title: z.string().max(240).optional() }).strict(),
   readSystemSync: z.object({
     type: z.enum(integrationTypes),
     label: systemLabel,

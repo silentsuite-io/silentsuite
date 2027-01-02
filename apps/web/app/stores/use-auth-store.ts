@@ -88,6 +88,7 @@ export interface User {
 }
 
 interface PendingSignup {
+  desktop?: boolean
   email: string
   serverUrl?: string
   paymentSessionToken?: string
@@ -130,6 +131,7 @@ interface SignupResult {
  * provider secrets.
  */
 type RedirectPendingSignup = Pick<PendingSignup,
+  | 'desktop'
   | 'email'
   | 'serverUrl'
   | 'paymentSessionToken'
@@ -238,7 +240,7 @@ interface AuthState {
   isDegraded: () => boolean
   isReadOnly: () => boolean
   canWrite: () => boolean
-  prepareSignupDraft: (email: string, wantsProductUpdates?: boolean, rememberDevice?: boolean) => void
+  prepareSignupDraft: (email: string, wantsProductUpdates?: boolean, rememberDevice?: boolean, desktop?: boolean) => void
   /** Hosted callers pass the live Billing authority used to fetch a signup pass; restored pages have none. */
   createEtebaseAccount: (email: string, password: string, serverUrl?: string, owner?: OwnerSignupOptions, signupAuthority?: SignupPassAuthority) => Promise<void>
   /** Historical signature retained for callers; fresh hosted v1 creation rejects. */
@@ -317,6 +319,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  */
 function makeRedirectPendingSignup(pending: PendingSignup): RedirectPendingSignup {
   const redirect: RedirectPendingSignup = { email: pending.email }
+  if (pending.desktop === true) redirect.desktop = true
   if (typeof pending.serverUrl === 'string') redirect.serverUrl = pending.serverUrl
   if (isNonEmptyString(pending.paymentSessionToken)) redirect.paymentSessionToken = pending.paymentSessionToken
   if (isNonEmptyString(pending.paymentSessionRequestKey)) redirect.paymentSessionRequestKey = pending.paymentSessionRequestKey
@@ -338,6 +341,7 @@ function makeRedirectPendingSignup(pending: PendingSignup): RedirectPendingSignu
 function parseRedirectPendingSignup(value: unknown): RedirectPendingSignup | null {
   if (!isRecord(value) || !isNonEmptyString(value.email) || !isNonEmptyString(value.paymentSessionToken)) return null
   const redirect: RedirectPendingSignup = { email: value.email, paymentSessionToken: value.paymentSessionToken }
+  if (value.desktop === true) redirect.desktop = true
   if (typeof value.serverUrl === 'string') redirect.serverUrl = value.serverUrl
   if (isNonEmptyString(value.paymentSessionRequestKey)) redirect.paymentSessionRequestKey = value.paymentSessionRequestKey
   if (value.paymentMethod === 'stripe' || value.paymentMethod === 'btcpay') redirect.paymentMethod = value.paymentMethod
@@ -2969,7 +2973,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
   canWrite: () => !get().isReadOnly(),
 
-  prepareSignupDraft: (email: string, wantsProductUpdates?: boolean, rememberDevice?: boolean) => {
+  prepareSignupDraft: (email: string, wantsProductUpdates?: boolean, rememberDevice?: boolean, desktop?: boolean) => {
     const pending = get().pendingSignup
     const reusablePending = pending?.email.toLowerCase() === email.toLowerCase() ? pending : null
     if (typeof window !== 'undefined') {
@@ -2979,6 +2983,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       pendingSignup: {
         ...(reusablePending ?? {}),
         email,
+        desktop,
         wantsProductUpdates,
         rememberDevice: rememberDevice === true,
         billingContractVersion: undefined,
@@ -3440,7 +3445,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     // A restore whose reset failed before this signup can have left the names held: its choices are saved from here on.
     releaseOwnedPreferences(pending.provisionedUser.id)
     // A self-hosted signup can finish by logging in to an existing account after a conflict.
-    if (openWorkspace && !pending.recoveredExistingAccount && !isAndroidBundle && !isIOSStore) markNewSignup(pending.provisionedUser.id, getAccountEpoch())
+    if (openWorkspace && !pending.recoveredExistingAccount && !isAndroidBundle && !isIOSStore) markNewSignup(pending.provisionedUser.id, getAccountEpoch(), pending.desktop)
     set({
       user: {
         id: pending.provisionedUser.id,

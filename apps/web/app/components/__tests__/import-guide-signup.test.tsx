@@ -53,3 +53,17 @@ it('does not treat a desktop hint as signup proof', () => {
   renderWithIntl(<CalendarPage />)
   expect(screen.getByText('Calendar workspace')).toBeVisible()
 })
+
+it('retains the desktop choice through a payment redirect without a fragment', async () => {
+  history.replaceState(null, '', '/signup/')
+  const auth = useAuthStore.getState()
+  auth.prepareSignupDraft('new@example.test', false, false, true)
+  useAuthStore.setState({ pendingSignup: { ...useAuthStore.getState().pendingSignup!, paymentSessionToken: 'test-payment' } })
+  auth.saveSignupStateForRedirect('annual')
+  const restored = auth.restoreSignupStateFromRedirect()
+  expect(restored?.pendingSignup.paymentSessionToken).toBe('test-payment')
+  useAuthStore.setState({ pendingSignup: { ...auth.pendingSignup!, ...restored!.pendingSignup } })
+  auth.completeSignup(true)
+  renderWithIntl(<CalendarPage />)
+  expect(await screen.findByText('Start a new calendar')).toBeVisible()
+})

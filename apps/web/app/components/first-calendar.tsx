@@ -89,7 +89,6 @@ export default function FirstCalendar({ close, fromDesktop = false, initialId, r
   }
   function add() {
     if (!target || !isCurrentAccountEpoch(epoch)) return
-    useCalendarListStore.getState().setDefaultCalendar(target)
     setEditing(true)
   }
   const [editing, setEditing] = useState(false)
@@ -99,7 +98,7 @@ export default function FirstCalendar({ close, fromDesktop = false, initialId, r
   const source = sources.find(name => name === step)
   const title = source ? source === 'other' || source === 'ics' ? t(source) : guide(source)
     : step === 'create' || step === 'phone' || step === 'ready' ? t(step) : t('title')
-  if (editing) return <EventDialog mode="create" onClose={close} />
+  if (editing) return <EventDialog mode="create" initialCalendarId={target} onClose={close} />
   return <section aria-labelledby="guide-title" className="mx-auto max-w-lg space-y-4 rounded-2xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-5 text-sm md:p-8">
     <div className="flex items-center gap-2">
       {back && <button type="button" className="grid size-11 place-items-center" aria-label={guide('back')} onClick={() => setStep(back)}><ArrowLeft size={18} /></button>}

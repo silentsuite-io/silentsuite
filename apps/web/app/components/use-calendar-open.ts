@@ -7,7 +7,7 @@ type Step = 'repair' | 'sync'
 
 /** The bridge acknowledges a launch or enqueue before Android reports the result. */
 export function useCalendarOpen(status: AndroidServiceStatus | undefined, fixing: boolean,
-  busy: boolean, failed: boolean, open: () => void, sync: () => void, repair: () => void) {
+  busy: boolean, failed: boolean, open: () => void, sync: () => void, repair: () => void, ready = true) {
   const t = useTranslations('SystemSync')
   const [pending, setPending] = useState<Step | null>(null)
   const epoch = useRef(0)
@@ -37,13 +37,16 @@ export function useCalendarOpen(status: AndroidServiceStatus | undefined, fixing
     }
     // The settings refresh immediately after enqueue can still see the previous result.
     if (pending === 'sync' && !fixing && !status.lastSuccessAt && status.label === requested.current?.label) return
+    const succeeded = !fixing && status.lastSuccessAt && (status.label === 'SYNCED' || status.label === 'MANUAL')
+    // First-use setup also needs a provider baseline before launching the calendar.
+    if (succeeded && !ready) return
     setPending(null)
-    if (!fixing && status.lastSuccessAt && (status.label === 'SYNCED' || status.label === 'MANUAL')
-      && document.visibilityState === 'visible') open()
-  }, [pending, busy, failed, status, active, fixing, open])
+    if (succeeded && document.visibilityState === 'visible') open()
+  }, [pending, busy, failed, status, active, fixing, open, ready])
 
   return {
     label: fixing ? t('fixPermissions') : first ? t('syncNow') : t('open.calendar'),
+    syncing: !!active,
     disabled: busy || (!fixing && first && (!!active || pending === 'sync')),
     onClick: () => {
       if (!fixing && !first) return open()

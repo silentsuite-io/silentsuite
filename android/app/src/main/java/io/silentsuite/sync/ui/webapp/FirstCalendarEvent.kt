@@ -57,7 +57,7 @@ internal class FirstCalendarEvent {
                     }
                 } ?: return reply
             }
-            return reply.put("ready", true)
+            return reply.put("ready", true).put("name", calendar.displayName.orEmpty().take(240).dropLastWhile { it.isHighSurrogate() })
         }
     }
 }

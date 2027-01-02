@@ -4,8 +4,8 @@ import { useSyncExternalStore } from 'react'
 // calendar, a new browser, an upgrade or a missing local preference.
 let signup: { user: string; epoch: number; desktop: boolean } | undefined
 
-export function markNewSignup(user: string, epoch: number) {
-  signup = { user, epoch, desktop: window.location.hash === '#desktop' }
+export function markNewSignup(user: string, epoch: number, desktop = window.location.hash === '#desktop') {
+  signup = { user, epoch, desktop }
 }
 
 export function claimNewSignup(user: string, epoch: number, onDesktop?: () => void) {

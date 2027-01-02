@@ -48,3 +48,15 @@ it('names the unused Free calendar instead of requesting a second slot', async (
   expect(await screen.findByText('Add an event')).toBeVisible()
   expect(update).toHaveBeenCalledWith('calendar', 'mine', { name: 'Family', color: '#10b981' })
 })
+
+it('targets the selected calendar without persisting it as the default on cancel', async () => {
+  useCalendarListStore.setState({ defaultCalendarId: 'original' })
+  renderWithIntl(<FirstCalendar initialId="mine" close={vi.fn()} />)
+  fireEvent.click(screen.getByText('Add an event'))
+  expect(useCalendarListStore.getState().defaultCalendarId).toBe('original')
+  expect(await screen.findByText('Editor for mine')).toBeVisible()
+})
+
+vi.mock('@/app/(app)/calendar/components/EventDialog', () => ({
+  EventDialog: ({ initialCalendarId }: { initialCalendarId: string }) => <p>Editor for {initialCalendarId}</p>,
+}))

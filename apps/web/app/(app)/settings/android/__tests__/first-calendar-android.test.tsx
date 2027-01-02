@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
-import type { AndroidSettingsClient } from '@/app/lib/android-settings-channel'
+import { AndroidSettingsError, type AndroidSettingsClient } from '@/app/lib/android-settings-channel'
 import { useCalendarListStore } from '@/app/stores/use-calendar-list-store'
 import { AndroidCalendarSetup } from '../first-calendar-android'
 
@@ -15,7 +15,7 @@ const calendar = { mode: 'both', availability: 'ready', automatic: true, status:
 beforeEach(() => {
   vi.clearAllMocks()
   useCalendarListStore.setState({ calendars: [{ id: 'personal', name: 'Personal', color: '#10b981', visible: true, accessLevel: 1 }] })
-  request.mockResolvedValue({ ready: true })
+  request.mockResolvedValue({ ready: true, name: 'Personal' })
 })
 
 it('waits after opening or cancelling until a confirmed event arrives in the selected calendar', async () => {
@@ -25,7 +25,7 @@ it('waits after opening or cancelling until a confirmed event arrives in the sel
   fireEvent.focus(window)
   expect(screen.getByRole('status')).toHaveTextContent('Waiting')
   expect(screen.getByText(/Still waiting/)).toHaveTextContent('Personal')
-  request.mockResolvedValue({ ready: true, title: 'Dinner' })
+  request.mockResolvedValue({ ready: true, name: 'Personal', title: 'Dinner' })
   await waitFor(() => { fireEvent.focus(window); expect(screen.getByRole('status')).toHaveTextContent('Dinner') })
   expect(request).toHaveBeenLastCalledWith({ operation: 'readFirstCalendarEvent', args: { uid: 'personal', token: expect.any(String) } })
 })
@@ -40,7 +40,7 @@ it('repairs permission before reading any events', () => {
 it('offers the event editor when a compatible app cannot be opened', async () => {
   renderWithIntl(<AndroidCalendarSetup {...props} calendar={calendar} />)
   const button = await screen.findByText('Open your calendar app')
-  request.mockRejectedValueOnce(new Error())
+  request.mockRejectedValueOnce(new AndroidSettingsError('unavailable'))
   fireEvent.click(button)
   expect(await screen.findByText('Add an event')).toBeVisible()
 })
@@ -48,5 +48,58 @@ it('offers the event editor when a compatible app cannot be opened', async () =>
 it('keeps app-only mode inside SilentSuite', () => {
   renderWithIntl(<AndroidCalendarSetup {...props} calendar={{ ...calendar, mode: 'webOnly' }} />)
   expect(screen.getByText('Add an event')).toBeVisible()
+  expect(request).not.toHaveBeenCalled()
+})
+
+it('takes the baseline after the initial download and waits after cancelling the editor', async () => {
+  const view = (status: typeof calendar.status | { label: 'MANUAL' | 'SYNCING'; lastSuccessAt: number | null }) =>
+    <AndroidCalendarSetup {...props} calendar={{ ...calendar, status }} />
+  const { rerender } = renderWithIntl(view({ label: 'MANUAL', lastSuccessAt: null }))
+  expect(request).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByText('Sync now'))
+  expect(sync).toHaveBeenCalledOnce()
+  rerender(view({ label: 'SYNCING', lastSuccessAt: 123 }))
+  expect(request).not.toHaveBeenCalled()
+  rerender(view(calendar.status))
+  await waitFor(() => expect(request).toHaveBeenCalledWith({ operation: 'openSystemApp', args: { type: 'calendar' } }))
+  expect(request.mock.calls[0][0].operation).toBe('readFirstCalendarEvent')
+  fireEvent.focus(window)
+  expect(screen.getByRole('status')).toHaveTextContent('Waiting')
+})
+
+it('requires a collection sync while the phone still shows the old Free calendar name', async () => {
+  useCalendarListStore.setState({ calendars: [{ id: 'personal', name: 'Family', color: '#10b981', visible: true, accessLevel: 1 }] })
+  request.mockResolvedValue({ ready: true, name: 'My Calendar' })
+  const setup = (lastSuccessAt: number) => <AndroidCalendarSetup {...props}
+    calendar={{ ...calendar, mode: 'androidOnly', status: { ...calendar.status, lastSuccessAt } }} />
+  const { rerender } = renderWithIntl(setup(123))
+  await waitFor(() => expect(request).toHaveBeenCalledOnce())
+  expect(screen.queryByText('Open your calendar app')).toBeNull()
+  fireEvent.click(screen.getByText('Sync now'))
+  expect(sync).toHaveBeenCalledOnce()
+  rerender(setup(123))
+  expect(screen.queryByText('Open your calendar app')).toBeNull()
+  request.mockResolvedValue({ ready: true, name: 'Family' })
+  rerender(setup(456))
+  fireEvent.focus(window)
+  expect(await screen.findByText('Open your calendar app')).toBeVisible()
+  expect(screen.getByText(/Create an event and pick/)).toHaveTextContent('Family')
+})
+
+it('allows retry after a transient launch failure without claiming the app is missing', async () => {
+  renderWithIntl(<AndroidCalendarSetup {...props} calendar={calendar} />)
+  const button = await screen.findByText('Open your calendar app')
+  request.mockRejectedValueOnce(new AndroidSettingsError('failed'))
+  fireEvent.click(button)
+  expect(await screen.findByRole('alert')).toBeVisible()
+  expect(screen.getByText('Open your calendar app')).toBeEnabled()
+  fireEvent.click(screen.getByText('Open your calendar app'))
+  expect(await screen.findByText(/Still waiting/)).toBeVisible()
+})
+
+it('allows retry after a failed sync even when an older sync succeeded', () => {
+  renderWithIntl(<AndroidCalendarSetup {...props} calendar={{ ...calendar, status: { label: 'NETWORK', lastSuccessAt: 123 } }} />)
+  fireEvent.click(screen.getByText('Sync now'))
+  expect(sync).toHaveBeenCalledOnce()
   expect(request).not.toHaveBeenCalled()
 })
