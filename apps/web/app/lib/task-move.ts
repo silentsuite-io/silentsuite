@@ -1,4 +1,4 @@
-import type { Task } from '@silentsuite/core'
+import { hasOtherTaskLinks, type Task } from '@silentsuite/core'
 import { canWriteCollection } from '@/app/lib/collection-access'
 import { collectionPaused, currentUsage, type HostedPlan } from '@/app/lib/hosted-plan'
 
@@ -27,4 +27,14 @@ function relatedUids(task: Task): string[] {
 export function hasTaskRelation(task: Task, tasks: readonly Task[]): boolean {
   return relatedUids(task).length > 0
     || tasks.some((other) => other.id !== task.id && relatedUids(other).includes(task.uid))
+}
+
+/**
+ * Whether the task has to stay in its list. With subtasks on, a subtask can move alone and loses its
+ * parent. A task with subtasks stays: after an unconfirmed move of several tasks, another try could
+ * copy some of them twice.
+ */
+export function blocksTaskMove(task: Task, tasks: readonly Task[], subtasks: boolean): boolean {
+  if (!subtasks) return hasTaskRelation(task, tasks)
+  return hasOtherTaskLinks(task) || tasks.some((other) => other.id !== task.id && relatedUids(other).includes(task.uid))
 }

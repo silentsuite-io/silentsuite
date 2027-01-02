@@ -9,6 +9,8 @@ import { CalendarSaveError, useCalendarStore } from '@/app/stores/use-calendar-s
 import { useCalendarListStore } from '@/app/stores/use-calendar-list-store'
 import { useTaskListStore } from '@/app/stores/use-task-list-store'
 import { useTaskStore } from '@/app/stores/use-task-store'
+import { useEtebaseStore } from '@/app/stores/use-etebase-store'
+import { useExperimentalStore } from '@/app/stores/use-experimental-store'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
 import { formatDateForInputInZone } from '@/app/lib/tz'
 import { defaultPlaceSlot, formatPlacedSlot, parsePlanDuration, placeSlotStart, planDue, planTask, planTaskMessage, resultHidesTask, SCHEDULED_LABEL, type PlacedSlot } from '../plan-task'
@@ -87,6 +89,20 @@ describe('planTask', () => {
   it('deletes the task only after the event is acknowledged', async () => {
     await planTask('task-1', START, 'cal-a', 'delete')
     expect(createEvent.mock.invocationCallOrder[0]).toBeLessThan(deleteTask.mock.invocationCallOrder[0]!)
+    expect(deleteTask).toHaveBeenCalledExactlyOnceWith('task-1')
+  })
+
+  it('keeps a task with subtasks and labels it instead of deleting the whole tree unasked', async () => {
+    useEtebaseStore.setState({ accountFingerprint: 'account-a' })
+    useTaskStore.setState({ tasks: [task(), task({ id: 'sub', uid: 'sub', unknownProperties: ['RELATED-TO:task-uid-1'] })] })
+    useExperimentalStore.setState({ hydrated: true, subtasksAccounts: ['account-a'] })
+    const result = await planTask('task-1', START, 'cal-a', 'delete')
+    expect(result).toMatchObject({ code: 'added', disposition: 'label' })
+    expect(deleteTask).not.toHaveBeenCalled()
+    expect(updateTask).toHaveBeenCalledExactlyOnceWith('task-1', { categories: ['Work', SCHEDULED_LABEL] })
+
+    useExperimentalStore.setState({ subtasksAccounts: [] })
+    await planTask('task-1', START, 'cal-a', 'delete')
     expect(deleteTask).toHaveBeenCalledExactlyOnceWith('task-1')
   })
 

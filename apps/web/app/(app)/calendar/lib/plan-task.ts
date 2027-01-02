@@ -1,8 +1,9 @@
-import type { Task } from '@silentsuite/core'
+import { taskTree, type Task } from '@silentsuite/core'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { canWriteCollection, findItemCollection } from '@/app/lib/collection-access'
 import { selectManagedBirthdayCalendarIds, useBirthdayMarkerStore } from '@/app/lib/birthday-calendar/markers'
 import { formatDateForInputInZone, formatTimeForInputInZone, instantFromWallClock, partsInZone, resolveUserTimezone } from '@/app/lib/tz'
+import { subtasksOn } from '@/app/lib/subtasks-on'
 import { listTakesMoves } from '@/app/lib/task-move'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { useAuthStore } from '@/app/stores/use-auth-store'
@@ -237,6 +238,9 @@ export async function planTask(
   if (!plannableCalendars().some((c) => c.id === calendarId)) {
     return { kind: 'error', code: 'noCalendar' }
   }
+
+  // Placing a task never asks, so it must not delete a whole tree of tasks.
+  if (disposition === 'delete' && subtasksOn() && taskTree(useTaskStore.getState().tasks).children.has(taskId)) disposition = 'label'
 
   inFlight.add(taskId)
   const epoch = getAccountEpoch()

@@ -5,6 +5,8 @@ import { create } from 'zustand'
 const LIVE_CALENDAR_KEY = 'silentsuite-experimental-live-calendar-v1'
 const NOTE_IMPORT_KEY = 'silentsuite-experimental-note-import-v1'
 const PRIVATE_LINKS_KEY = 'silentsuite-experimental-private-links-v1'
+const SUBTASKS_KEY = 'silentsuite-experimental-subtasks-v1'
+const TIME_TRACKING_KEY = 'silentsuite-experimental-time-tracking-v1'
 const PLANNING_STORAGE_KEY = 'silentsuite-experimental-planning-v1'
 const PLANNING_DISPOSITION_STORAGE_KEY = 'silentsuite-experimental-planning-disposition-v1'
 
@@ -40,6 +42,8 @@ interface ExperimentalState {
   /** Public-key fingerprints only. */
   noteImportAccounts: string[]
   privateLinksAccounts: string[]
+  subtasksAccounts: string[]
+  timeTrackingAccounts: string[]
   planningAccounts: string[]
   /** Per account fingerprint; a missing entry means 'label'. */
   planningDispositions: Record<string, PlanningDisposition>
@@ -50,6 +54,8 @@ interface ExperimentalState {
   hydrate: () => void
   setNoteImportEnabled: (accountFingerprint: string, enabled: boolean) => void
   setPrivateLinksEnabled: (accountFingerprint: string, enabled: boolean) => void
+  setSubtasksEnabled: (accountFingerprint: string, enabled: boolean) => void
+  setTimeTrackingEnabled: (accountFingerprint: string, enabled: boolean) => void
   setPlanningEnabled: (accountFingerprint: string, enabled: boolean) => void
   setPlanningDisposition: (accountFingerprint: string, disposition: PlanningDisposition) => void
   setPlanningDuration: (accountFingerprint: string, minutes: number) => void
@@ -155,6 +161,8 @@ export const useExperimentalStore = create<ExperimentalState>((set, get) => ({
   liveCalendarUnsupported: null,
   noteImportAccounts: [],
   privateLinksAccounts: [],
+  subtasksAccounts: [],
+  timeTrackingAccounts: [],
   planningAccounts: [],
   planningDispositions: {},
   planningDurations: {},
@@ -166,6 +174,8 @@ export const useExperimentalStore = create<ExperimentalState>((set, get) => ({
       liveCalendarAccounts: readAccounts(LIVE_CALENDAR_KEY),
       noteImportAccounts: readAccounts(NOTE_IMPORT_KEY),
       privateLinksAccounts: readAccounts(PRIVATE_LINKS_KEY),
+      subtasksAccounts: readAccounts(SUBTASKS_KEY),
+      timeTrackingAccounts: readAccounts(TIME_TRACKING_KEY),
       planningAccounts: readAccounts(PLANNING_STORAGE_KEY),
       planningDispositions: readDispositions(),
       planningDurations: readDurations(),
@@ -177,6 +187,8 @@ export const useExperimentalStore = create<ExperimentalState>((set, get) => ({
       if (event.key === null || event.key === LIVE_CALENDAR_KEY) set({ liveCalendarAccounts: readAccounts(LIVE_CALENDAR_KEY) })
       if (event.key === null || event.key === NOTE_IMPORT_KEY) set({ noteImportAccounts: readAccounts(NOTE_IMPORT_KEY) })
       if (event.key === null || event.key === PRIVATE_LINKS_KEY) set({ privateLinksAccounts: readAccounts(PRIVATE_LINKS_KEY) })
+      if (event.key === null || event.key === SUBTASKS_KEY) set({ subtasksAccounts: readAccounts(SUBTASKS_KEY) })
+      if (event.key === null || event.key === TIME_TRACKING_KEY) set({ timeTrackingAccounts: readAccounts(TIME_TRACKING_KEY) })
       if (event.key === null || event.key === PLANNING_STORAGE_KEY) set({ planningAccounts: readAccounts(PLANNING_STORAGE_KEY) })
       if (event.key === null || event.key === PLANNING_DISPOSITION_STORAGE_KEY) set({ planningDispositions: readDispositions() })
       if (event.key === null || event.key === PLANNING_DURATION_STORAGE_KEY) set({ planningDurations: readDurations() })
@@ -211,6 +223,18 @@ export const useExperimentalStore = create<ExperimentalState>((set, get) => ({
     const privateLinksAccounts = updateAccounts(readAccounts(PRIVATE_LINKS_KEY, true), accountFingerprint, enabled)
     localStorage.setItem(PRIVATE_LINKS_KEY, JSON.stringify(privateLinksAccounts))
     set({ privateLinksAccounts })
+  },
+  setSubtasksEnabled: (accountFingerprint, enabled) => {
+    if (!accountFingerprint || !get().hydrated) return
+    const subtasksAccounts = updateAccounts(readAccounts(SUBTASKS_KEY, true), accountFingerprint, enabled)
+    localStorage.setItem(SUBTASKS_KEY, JSON.stringify(subtasksAccounts))
+    set({ subtasksAccounts })
+  },
+  setTimeTrackingEnabled: (accountFingerprint, enabled) => {
+    if (!accountFingerprint || !get().hydrated) return
+    const timeTrackingAccounts = updateAccounts(readAccounts(TIME_TRACKING_KEY, true), accountFingerprint, enabled)
+    localStorage.setItem(TIME_TRACKING_KEY, JSON.stringify(timeTrackingAccounts))
+    set({ timeTrackingAccounts })
   },
   setPlanningEnabled: (accountFingerprint, enabled) => {
     if (!accountFingerprint || !get().hydrated) return

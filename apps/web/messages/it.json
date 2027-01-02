@@ -896,6 +896,8 @@
     "signup": "Registrati"
   },
   "Experiments": {
+    "subtasks": "Sottoattività",
+    "timeTracking": "Monitoraggio del tempo per le attività",
     "iosFiles": "Importazione di file e condivisione di contatti",
     "iosFilesDescription": "Importa eventi (.ics) o contatti (.vcf) da File. In Contatti puoi condividere nome, numeri di telefono e indirizzi email come vCard.",
     "iosFilesFailed": "Impossibile salvare questa impostazione.",
@@ -2396,6 +2398,18 @@
     "cancel": "Annulla"
   },
   "TasksPage": {
+    "addSubtask": "Aggiungi sottoattività",
+    "parentTask": "Attività principale",
+    "noParent": "Nessuna",
+    "showSubtasks": "Mostra sottoattività",
+    "hideSubtasks": "Nascondi sottoattività",
+    "subtasksDone": "{done} di {total} sottoattività completate",
+    "startTimer": "Avvia timer",
+    "stopTimer": "Ferma timer",
+    "timeSpent": "Tempo impiegato",
+    "addLongTime": "Il timer è rimasto attivo per {time}. Aggiungere questo tempo?",
+    "moveWithSubtasks": "Le attività con sottoattività non possono essere spostate.",
+    "deleteSubtasksMessage": "«{title}» e {count, plural, one {# sottoattività} other {# sottoattività}} verranno eliminate definitivamente. L’operazione non può essere annullata.",
     "today": "Oggi",
     "tomorrow": "Domani",
     "yesterday": "Ieri",
