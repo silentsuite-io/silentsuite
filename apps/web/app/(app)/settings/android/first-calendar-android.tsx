@@ -54,6 +54,7 @@ function CalendarCheck({ client, calendar, busy, error, sync, repair, enableApp,
   const expectedName = item?.name.slice(0, 240).replace(/[\uD800-\uDBFF]$/, '')
   const ready = phoneName !== undefined && phoneName === expectedName
   const [opened, setOpened] = useState(false)
+  const [returned, setReturned] = useState(false)
   const settings = useTranslations('AndroidSettings')
   const [launchError, setLaunchError] = useState<'missing' | 'retry'>()
   const [title, setTitle] = useState<string>()
@@ -65,14 +66,17 @@ function CalendarCheck({ client, calendar, busy, error, sync, repair, enableApp,
     if (!settled || !active || title !== undefined) return
     let stopped = false
     let pending = false
-    async function read() {
+    async function read(event?: Event) {
       if (pending || document.hidden) return
       pending = true
       try {
         const result = await client.request({ operation: 'readFirstCalendarEvent', args: { uid: id, token } })
         if (stopped) return
         setPhoneName(result.ready ? result.name : undefined)
-        if (opened && result.ready && result.name === expectedName && result.title !== undefined) setTitle(result.title)
+        if (opened && result.ready && result.name === expectedName) {
+          if (result.title !== undefined) setTitle(result.title)
+          else if (event) setReturned(true)
+        }
       } catch {
         if (!stopped) setPhoneName(undefined)
       } finally { pending = false }
@@ -80,10 +84,17 @@ function CalendarCheck({ client, calendar, busy, error, sync, repair, enableApp,
     void read()
     const timer = setInterval(read, 3000)
     window.addEventListener('focus', read)
-    return () => { stopped = true; clearInterval(timer); window.removeEventListener('focus', read) }
+    document.addEventListener('visibilitychange', read)
+    return () => {
+      stopped = true
+      clearInterval(timer)
+      window.removeEventListener('focus', read)
+      document.removeEventListener('visibilitychange', read)
+    }
   }, [client, id, token, active, settled, opened, title, expectedName])
   const action = useCalendarOpen(calendar.status, fixing, busy, !!error, () => {
     if (!active || !ready) return
+    setReturned(false)
     setLaunchError(undefined)
     void client.request({ operation: 'openSystemApp', args: { type: 'calendar' } }).then(
       () => setOpened(true),
@@ -107,6 +118,7 @@ function CalendarCheck({ client, calendar, busy, error, sync, repair, enableApp,
       {canOpen && <p>{t('pick', { name })}</p>}
       <p role="status">{t('waiting')}</p>
       {opened && canOpen && <p>{t('hint', { name })}</p>}
+      {returned && canOpen && <p>{t('noPlus')}</p>}
     </>}
     {launchError === 'retry' && <p role="alert">{settings('changeFailed')}</p>}
     {error && <p role="alert">{error}</p>}

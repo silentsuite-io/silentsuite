@@ -22,11 +22,16 @@ it('waits after opening or cancelling until a confirmed event arrives in the sel
   renderWithIntl(<AndroidCalendarSetup {...props} calendar={calendar} />)
   fireEvent.click(await screen.findByText('Open your calendar app'))
   await waitFor(() => expect(request).toHaveBeenCalledWith({ operation: 'openSystemApp', args: { type: 'calendar' } }))
+  await screen.findByText(/Still waiting/)
+  const tip = 'No + button? Try a calendar app like Fossify Calendar.'
+  expect(screen.queryByText(tip)).toBeNull()
   fireEvent.focus(window)
+  expect(await screen.findByText(tip)).toBeVisible()
   expect(screen.getByRole('status')).toHaveTextContent('Waiting')
   expect(screen.getByText(/Still waiting/)).toHaveTextContent('Personal')
   request.mockResolvedValue({ ready: true, name: 'Personal', title: 'Dinner' })
   await waitFor(() => { fireEvent.focus(window); expect(screen.getByRole('status')).toHaveTextContent('Dinner') })
+  expect(screen.queryByText(tip)).toBeNull()
   expect(request).toHaveBeenLastCalledWith({ operation: 'readFirstCalendarEvent', args: { uid: 'personal', token: expect.any(String) } })
 })
 

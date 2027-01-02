@@ -389,6 +389,7 @@
     "scan": "Scansiona il codice e installa SilentSuite. Accedi con lo stesso account e aggiungi un evento al calendario SilentSuite.",
     "open": "Apri la tua app calendario",
     "pick": "Crea un evento e scegli {name}.",
+    "noPlus": "Non vedi il tasto +? Prova un’app come Fossify Calendar.",
     "hint": "Ancora in attesa? Verifica di aver scelto {name} sotto SilentSuite.",
     "try": "Prova il calendario",
     "inApp": "Usa SilentSuite per gli eventi",
