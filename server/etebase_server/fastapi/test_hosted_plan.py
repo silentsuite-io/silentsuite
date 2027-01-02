@@ -249,7 +249,7 @@ def test_owner_without_a_decision_pauses_only_their_share(client, shared, monkey
     # An incremental listing must not report the paused share as removed either.
     for response in lists(client, headers, stoken):
         assert response.status_code == 200
-        assert decode_response(response).get("removedMemberships", []) == []
+        assert not decode_response(response).get("removedMemberships")
     assert share.members.filter(user=user).exists()
     assert not models.CollectionMemberRemoved.objects.filter(user=user).exists()
 
