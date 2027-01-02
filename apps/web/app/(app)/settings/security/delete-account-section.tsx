@@ -6,7 +6,7 @@ import { useTranslations } from 'next-intl'
 import { Button, Input } from '@silentsuite/ui'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { ErasureStatus } from '@/app/components/erasure-status'
-import { withSessionLock } from '@/app/lib/hosted-session'
+import { isAccountGone, withSessionLock } from '@/app/lib/hosted-session'
 import { deletionMode, type DeletionMode } from './erasure-enabled'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { endCloudBackup } from '@/app/lib/cloud-backup/client'
@@ -67,6 +67,8 @@ function ExistingAccountAction({ mode }: { mode: 'hosted' | 'local' }) {
   const [deleting, setDeleting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const ownerRef = useRef<AccountOwner | null>(null)
+  // A deletion was sent for this account. Its answer can get lost, or come after a later try.
+  const sentFor = useRef<string | null>(null)
   // Leaving Security while Sync disconnects must stop the later Billing request.
   useEffect(() => () => { ownerRef.current = null }, [])
   // A device sign-out deletes this device's offline changes and held note text, so it counts
@@ -137,16 +139,19 @@ function ExistingAccountAction({ mode }: { mode: 'hosted' | 'local' }) {
 
       const res = await withSessionLock(async () => {
         await requireLegacy()
+        sentFor.current = owner.user?.id ?? null
         return fetch(`${BILLING_API_URL}/account`, {
           method: 'DELETE',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ confirmation: confirmText }),
           credentials: 'include',
-        })
+        }).catch(() => null)
       })
 
-      if (!res.ok) {
-        const body = await res.json().catch(() => null)
+      if (!res?.ok) {
+        const body = await res?.json().catch(() => null)
+        // No answer, or the browser sent the request again after a dropped connection (401).
+        if (!res || res.status === 401 || (res.status >= 500 && !body)) throw new Error(d('unconfirmed'))
         if (res.status === 503 && body?.type === 'https://api.silentsuite.io/errors/account-deletion-incomplete') {
           const retry = paymentRetryDate(body.retryAt)
           if (retry) throw new Error(paymentHoldMessage(retry))
@@ -165,6 +170,11 @@ function ExistingAccountAction({ mode }: { mode: 'hosted' | 'local' }) {
       // Clear local auth state
       await signOutAndLeave()
     } catch (err) {
+      if (sentFor.current && sentFor.current === owner.user?.id && isAccountOwner(owner)
+        && await isAccountGone() && isAccountOwner(owner)) {
+        await signOutAndLeave()
+        return
+      }
       const message = err instanceof Error ? err.message : d('wrong')
       setError(backupsOff ? `${t('backupsOff')} ${message}` : message)
       setDeleting(false)
