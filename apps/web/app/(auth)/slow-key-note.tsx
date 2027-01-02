@@ -7,6 +7,9 @@ import { isCalculatingKey, onKeyCalculationChange } from '@/app/lib/key-calculat
 
 const SLOW_AFTER_MS = 5_000
 
+/** On a short screen the sentence starts below the visible part. */
+const showInView = (note: HTMLElement | null) => note?.scrollIntoView?.({ block: 'nearest' })
+
 /** Sign-up opens the browser from the Android app too, so the app is a faster way only for signing in. */
 export function SlowKeyNote({ signIn }: { signIn: boolean }) {
   const t = useTranslations('AuthLayout')
@@ -24,7 +27,7 @@ export function SlowKeyNote({ signIn }: { signIn: boolean }) {
 
   return (
     <div aria-live="polite">
-      {slow && <p className="mt-4 text-center text-sm text-[rgb(var(--muted))]">
+      {slow && <p ref={showInView} className="mt-4 text-center text-sm text-[rgb(var(--muted))]">
         {t('slowKey')}
         {signIn && !isAndroidBundle && /Android/.test(navigator.userAgent) && ` ${t('fasterInApp')}`}
       </p>}
