@@ -96,6 +96,13 @@ function setAccount(options: {
   return manager
 }
 
+/** One event in 'source'; 'target' reads as live and takes the copy. */
+function setMovingAccount() {
+  const manager = { create: vi.fn().mockResolvedValue({ ...cachedItem('created-target'), getMeta: () => ({ name: 'created-target' }) }), batch: vi.fn(), transaction: vi.fn() }
+  setAccount({ manager, collections: [collection('source'), collection('target')], items: [{ uid: 'item-1', collectionUid: 'source', item: cachedItem('item-1') }] })
+  useEtebaseStore.setState({ account: { getCollectionManager: () => ({ getItemManager: () => manager, fetch: async (uid: string) => collection(uid) }) } as any })
+}
+
 /** Markers read for the current account; only `retiredIds` are (retired) Birthdays calendars. */
 function markBirthdayMarkersRead(retiredIds: string[] = []) {
   useBirthdayMarkerStore.setState({ snapshot: { epoch: getAccountEpoch(), fingerprint: TEST_FINGERPRINT, activeIds: [], retiredIds } })
@@ -886,8 +893,7 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
   })
 
   it('move source-delete fallback enqueues against the source collection with the captured owner', async () => {
-    setAccount({ collections: [collection('source'), collection('target')], items: [{ uid: 'item-1', collectionUid: 'source', item: cachedItem('item-1') }] })
-    coreMock.createItem.mockResolvedValueOnce(cachedItem('created-target'))
+    setMovingAccount()
     coreMock.deleteItem.mockRejectedValueOnce(offlineError())
     await useEtebaseStore.getState().moveItem('calendar', 'item-1', 'NEW', 'target', 'source')
     const [entry] = await getAll(queueGuard())
@@ -896,8 +902,7 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
   })
 
   it('move source-delete quietly cancels at the real queue put boundary without publishing the target', async () => {
-    setAccount({ collections: [collection('source'), collection('target')], items: [{ uid: 'item-1', collectionUid: 'source', item: cachedItem('item-1') }] })
-    coreMock.createItem.mockResolvedValueOnce(cachedItem('created-target'))
+    setMovingAccount()
     coreMock.deleteItem.mockRejectedValueOnce(offlineError())
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
     const putSpy = changeAccountWhenQueuePutRuns(switchAccountAtBoundary)
@@ -2245,7 +2250,7 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
         if (loseResponse === 'unsent') throw offlineError()
         const response = await server.handle(url, options)
         if (loseResponse === 'source' && collection === source.uid && route === 'transaction') throw offlineError()
-        if (loseResponse === 'target' && collection === target.uid && route === 'batch') throw offlineError()
+        if (loseResponse === 'target' && collection === target.uid) throw offlineError()
         return response
       }
       const list = async (col: any) => (await collections.getItemManager(col).list()).data.filter((item: any) => !item.isDeleted)

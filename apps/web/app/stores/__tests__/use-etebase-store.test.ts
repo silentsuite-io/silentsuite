@@ -1845,6 +1845,15 @@ describe('useEtebaseStore.updateItem account boundary', () => {
 })
 
 describe('useEtebaseStore.moveItem', () => {
+  /** An account whose target reads as live and takes the prepared copy. */
+  function movingAccount(id: string, target: string, copy: object) {
+    const transaction = vi.fn(async () => {})
+    const freshTarget = { uid: target, isDeleted: false, item: { uid: target } }
+    coreMock.getCollection.mockResolvedValueOnce(freshTarget)
+    coreMock.prepareItem.mockResolvedValueOnce(copy)
+    return { account: { id, getCollectionManager: () => ({ getItemManager: () => ({ transaction }) }) }, freshTarget, transaction }
+  }
+
   beforeEach(() => {
     offlineQueueMock.enqueue.mockClear()
     offlineQueueMock.isOfflineError.mockReset().mockReturnValue(false)
@@ -1860,12 +1869,11 @@ describe('useEtebaseStore.moveItem', () => {
   })
 
   it('recreates the item in the target collection, deletes the source item, and remaps local caches', async () => {
-    const account = { id: 'account' }
     const sourceCollection = { uid: 'col-1' }
     const targetCollection = { uid: 'col-2' }
     const sourceItem = { uid: 'item-old' }
     const targetItem = { uid: 'item-new' }
-    coreMock.createItem.mockResolvedValue(targetItem)
+    const { account, freshTarget, transaction } = movingAccount('account', 'col-2', targetItem)
     coreMock.deleteItem.mockResolvedValue(undefined)
     useEtebaseStore.setState({
       account: account as any,
@@ -1882,7 +1890,8 @@ describe('useEtebaseStore.moveItem', () => {
     const state = useEtebaseStore.getState()
 
     expect(result).toBe('item-new')
-    expect(coreMock.createItem).toHaveBeenCalledWith(account, targetCollection, 'VEVENT content', undefined)
+    expect(coreMock.prepareItem).toHaveBeenCalledWith(expect.anything(), 'VEVENT content', undefined)
+    expect(transaction).toHaveBeenCalledWith([targetItem], [freshTarget.item])
     expect(coreMock.deleteItem).toHaveBeenCalledWith(account, sourceCollection, sourceItem)
     expect(state.itemCache.has('item-old')).toBe(false)
     expect(state.itemTypeMap.has('item-old')).toBe(false)
@@ -1926,13 +1935,12 @@ describe('useEtebaseStore.moveItem', () => {
   })
 
   it('keeps the created target item and queues source delete if the source delete fails offline', async () => {
-    const account = { id: 'account' }
     const sourceCollection = { uid: 'col-1' }
     const targetCollection = { uid: 'col-2' }
     const sourceItem = { uid: 'item-old' }
     const targetItem = { uid: 'item-new' }
     const offlineError = new TypeError('Failed to fetch')
-    coreMock.createItem.mockResolvedValue(targetItem)
+    const { account, freshTarget, transaction } = movingAccount('account', 'col-2', targetItem)
     coreMock.deleteItem.mockRejectedValueOnce(offlineError)
     offlineQueueMock.isOfflineError.mockReturnValue(true)
     useEtebaseStore.setState({
@@ -1950,7 +1958,8 @@ describe('useEtebaseStore.moveItem', () => {
     const state = useEtebaseStore.getState()
 
     expect(result).toBe('item-new')
-    expect(coreMock.createItem).toHaveBeenCalledWith(account, targetCollection, 'VEVENT content', undefined)
+    expect(coreMock.prepareItem).toHaveBeenCalledWith(expect.anything(), 'VEVENT content', undefined)
+    expect(transaction).toHaveBeenCalledWith([targetItem], [freshTarget.item])
     expect(coreMock.deleteItem).toHaveBeenCalledTimes(1)
     expect(offlineQueueMock.enqueue).toHaveBeenCalledWith({
       type: 'delete',
@@ -1970,10 +1979,10 @@ describe('useEtebaseStore.moveItem', () => {
 
   it('quietly cancels when the source delete completes after an account switch', async () => {
     let releaseDelete!: () => void
-    coreMock.createItem.mockResolvedValue({ uid: 'old-target' })
+    const { account } = movingAccount('old', 'target', { uid: 'old-target' })
     coreMock.deleteItem.mockImplementationOnce(() => new Promise<void>((resolve) => { releaseDelete = resolve }))
     useEtebaseStore.setState({
-      account: { id: 'old' } as any,
+      account: account as any,
       collections: { calendar: [{ uid: 'source' }, { uid: 'target' }] as any[], tasks: [], contacts: [], notes: [], preferences: [] },
       itemCache: new Map([['old-source', { uid: 'old-source' }]]),
       itemTypeMap: new Map([['old-source', 'calendar']]),

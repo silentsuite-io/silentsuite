@@ -182,6 +182,64 @@ describe('moving a contact to another address book', () => {
     expect(rows()).toEqual([[all.item.uid, all.source.uid]])
   })
 
+  describe('into an address book that changed on another device', () => {
+    /** Another device deletes or renames the address book; this one has not synced that yet. */
+    async function elsewhere({ account, target }: Shown, change: 'delete' | 'rename') {
+      const other = await account.getCollectionManager().fetch(target.uid)
+      if (change === 'delete') other.delete()
+      else other.setMeta({ ...other.getMeta(), name: 'Renamed' })
+      server.replaceCollection(other)
+    }
+    /** Runs `during` after the move read the address book and before its copy reaches the server. */
+    async function moveWith(all: Shown, during: () => Promise<void>) {
+      const copy = server.holdNext((method, path) => method === 'post' && path.includes(all.target.uid) && /item\/(transaction|batch)$/.test(path))
+      const moving = move(all)
+      await copy.arrived
+      await during()
+      copy.release(false)
+      return moving
+    }
+
+    it('keeps the contact when it was deleted before the move, and sends nothing', async () => {
+      const all = await shown()
+      await elsewhere(all, 'delete')
+      expect(await move(all)).toEqual({ kind: 'failed' })
+      expect(writes).toEqual([])
+      await expectUnmoved(all)
+      expect(await getAll(queueGuard())).toEqual([])
+    })
+
+    it('keeps the contact when it is deleted between the read and the copy', async () => {
+      const all = await shown()
+      expect(await moveWith(all, () => elsewhere(all, 'delete'))).toEqual({ kind: 'failed' })
+      await expectUnmoved(all)
+      expect(await getAll(queueGuard())).toEqual([])
+    })
+
+    it.each([404, 500, 'network'] as const)('sends nothing when it cannot be read (%s)', async (answer) => {
+      const all = await shown()
+      EtebaseRequest.default = async (url: string, options: any) => {
+        if (!requestPath(url).endsWith(`collection/${all.target.uid}`)) {
+          if (isWriteTo(all.source, url, options) || isWriteTo(all.target, url, options)) writes.push(requestPath(url))
+          return server.handle(url, options)
+        }
+        if (answer === 'network') throw new TypeError('Network request failed')
+        return respond(answer, { detail: `Answer ${answer}` })
+      }
+      expect(await move(all)).toEqual({ kind: 'failed' })
+      answerNormally()
+      expect(writes).toEqual([])
+      await expectUnmoved(all)
+    })
+
+    it('moves the contact when it was only renamed meanwhile', async () => {
+      const all = await shown()
+      expect(await moveWith(all, () => elsewhere(all, 'rename'))).toMatchObject({ kind: 'moved' })
+      expect(await live(all.account, all.source)).toEqual([])
+      expect((await live(all.account, all.target)).map((entry) => entry.text)).toEqual([VCARD])
+    })
+  })
+
   it('takes the copy back when the delete of the original is refused', async () => {
     const all = await shown()
     answerFirstWrite(all.source, 403, false)
