@@ -108,7 +108,8 @@ it('restores an earlier version only after asking', async () => {
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Restore' }))
   expect(await screen.findByText('Restored.')).toBeInTheDocument()
   expect(entriesMock.restore).toHaveBeenCalledWith('contacts', 'b1', live, expect.objectContaining({ etag: 'v1' }))
-  expect(entriesMock.list).toHaveBeenCalledTimes(2)
+  // The list reloads in an effect, which can run after the message shows.
+  await waitFor(() => expect(entriesMock.list).toHaveBeenCalledTimes(2))
 })
 
 it('asks which address book, then names web deletions from the version before', async () => {
