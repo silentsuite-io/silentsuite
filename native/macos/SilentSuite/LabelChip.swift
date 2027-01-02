@@ -101,7 +101,7 @@ struct ColorChoicePanel: View {
         .padding(14)
         .frame(width: 280)
         .foregroundStyle(Look.foreground)
-        .onAppear { hexFocused = true }
+        .focusWhenShown($hexFocused)
         .onExitCommand { finish(nil) }
     }
 }

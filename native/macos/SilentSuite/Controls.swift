@@ -28,6 +28,15 @@ extension View {
     func focusMark(focused: Bool? = nil, gap: CGFloat = 0, color: Color = Look.accentLine500) -> some View {
         modifier(FocusMark(focused: focused, gap: gap, color: color))
     }
+
+    /// Gives a control of a sheet or popover the focus once it is there. macOS 27 ignores a request made while
+    /// the view still appears, and `defaultFocus`, and then the first button of the sheet has the focus.
+    func focusWhenShown(_ isFocused: FocusState<Bool>.Binding) -> some View {
+        task {
+            await KeyUse.afterViewUpdate()
+            if !Task.isCancelled { isFocused.wrappedValue = true }
+        }
+    }
 }
 
 /// What a button looks like while the pointer is on it, or it has the focus.

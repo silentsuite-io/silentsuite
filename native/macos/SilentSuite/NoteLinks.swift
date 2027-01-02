@@ -387,7 +387,7 @@ struct NoteLinks: View {
                 .textFieldStyle(.plain)
                 .focused($searching).field(isFocused: searching)
                 .accessibilityIdentifier("link-search")
-                .onAppear { searching = true }
+                .focusWhenShown($searching)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 6) {
                     if filtered.isEmpty {

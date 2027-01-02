@@ -652,7 +652,8 @@ private struct NewNotePicker: View {
         .padding(12).frame(width: 288)
         .foregroundStyle(Look.foreground)
         .background(Look.surface)
-        .onAppear { highlighted = current; searching = true }
+        .onAppear { highlighted = current }
+        .focusWhenShown($searching)
         .onChange(of: search) { highlighted = results.first?.id }
         .onExitCommand { dismiss() }
     }

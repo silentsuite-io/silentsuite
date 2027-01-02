@@ -144,8 +144,8 @@ private struct EventZonePicker: View {
                 .onChange(of: highlighted) {
                     if let highlighted { reader.scrollTo(highlighted, anchor: .center) }
                 }
+                .focusWhenShown($searching)
                 .onAppear {
-                    searching = true
                     if let current, results.contains(current) { highlighted = current }
                 }
                 .onChange(of: search) {

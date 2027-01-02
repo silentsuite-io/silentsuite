@@ -239,6 +239,9 @@ final class KeyboardTests: AppTestCase {
         XCTAssertTrue(cancel.waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["This and all future events"].exists)
         waitForFocus("cancel-series")
+        // The mark is drawn after the focus has moved.
+        Thread.sleep(forTimeInterval: 0.6)
+        screenshot(app, "series-question-keyboard")
         for id in ["Only This Event", "All Events", "cancel-series"] {
             app.typeKey(.tab, modifierFlags: [])
             XCTAssertTrue(controls().contains { $0.hasFocus && $0.text.contains(id) }, id)

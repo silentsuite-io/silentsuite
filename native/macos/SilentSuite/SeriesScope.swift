@@ -77,6 +77,7 @@ struct SeriesScope: View {
         .foregroundStyle(Look.foreground)
         .background(Look.background)
         .defaultFocus($cancelFocused, true, priority: .userInitiated)
+        .focusWhenShown($cancelFocused)
         .alert("Delete this and all future events?", isPresented: $confirming) {
             Button("Cancel", role: .cancel) {}
             Button("Delete future events", role: .destructive) { choose(.thisAndFuture) }
