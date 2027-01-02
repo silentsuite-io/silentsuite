@@ -22,6 +22,7 @@ import {
   releaseContactOwnerWhenSettled,
   setContactFieldDraft,
   useContactStore,
+  type ContactMoveResult,
   type CreateContactResult,
 } from '@/app/stores/use-contact-store'
 import { useContactListStore } from '@/app/stores/use-contact-list-store'
@@ -40,6 +41,7 @@ import { useSyncStore } from '@/app/stores/use-sync-store'
 import { showSuccessToast } from '@/app/stores/use-toast-store'
 import { ContactsEmptyState, SearchEmptyState, ContactDetailEmptyState } from '@/app/components/empty-state'
 import { ConfirmDialog } from '@/app/components/confirm-dialog'
+import { ITEM_MENU_ROW, useItemMenu, type ItemAction } from '@/app/components/item-menu'
 import { MobileAddButton } from '@/app/components/MobileAddButton'
 import { usePhoneLayout } from '@/app/hooks/use-match-media'
 import { useCollectionMenu } from '@/app/components/collection-menu'
@@ -53,6 +55,7 @@ import { getSafeErrorDetails } from '@/app/lib/privacy-safe-errors'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { canWriteCollection, defaultWritableListId } from '@/app/lib/collection-access'
 import { useTakesWrites } from '@/app/hooks/use-takes-writes'
+import { listTakesMoves } from '@/app/lib/task-move'
 import { CountrySuggestion } from '@/app/components/CountrySuggestion'
 import { useMapPlugin } from '@/app/hooks/use-map-plugin'
 import { SelectedCities } from '@/app/components/SelectedCities'
@@ -223,6 +226,7 @@ function ContactListItem({
   onSelect,
   onToggleFavorite,
   canFavorite,
+  actions,
 }: {
   contact: Contact
   isSelected: boolean
@@ -230,7 +234,10 @@ function ContactListItem({
   onSelect: () => void
   onToggleFavorite: () => void
   canFavorite: boolean
+  /** What the row's menu offers for the contact now. */
+  actions: () => ItemAction[]
 }) {
+  const { rowProps, menu } = useItemMenu(contact.displayName, actions)
   const primaryEmail = contact.emails[0]?.value ?? ''
   const primaryPhone = contact.phones[0]?.value ?? ''
   const favoriteLabel = useFavoriteLabel()
@@ -239,8 +246,10 @@ function ContactListItem({
   const notSaved = useContactStore((s) => s.contactSaveStates[contact.id] === 'refused')
 
   return (
+    <>
     <div
-      className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left transition-colors ${
+      {...rowProps}
+      className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left transition-colors ${ITEM_MENU_ROW} ${
         isSelected
           ? 'bg-emerald-600/15 border border-emerald-500/30'
           : 'border border-transparent hover:bg-[rgb(var(--surface))]'
@@ -273,6 +282,8 @@ function ContactListItem({
         <Star className={`h-5 w-5 ${contact.favorite ? 'fill-current' : ''}`} />
       </button>}
     </div>
+    {menu}
+    </>
   )
 }
 
@@ -996,10 +1007,15 @@ function canWriteContactBookNow(listId: string | undefined): boolean {
 
 function ContactDetail({
   contact,
+  startEditing,
+  onEditingStarted,
   onBack,
   onDeleted,
 }: {
   contact: Contact
+  /** The list asked for this contact's edit view; `onEditingStarted` ends the request. */
+  startEditing: boolean
+  onEditingStarted: () => void
   onBack: () => void
   /** Called with the deleted contact's id, only once the server accepted the delete. */
   onDeleted: (id: string) => void
@@ -1022,6 +1038,11 @@ function ContactDetail({
   const photoInputRef = useRef<HTMLInputElement>(null)
   const editViewRef = useRef<HTMLDivElement>(null)
   const [editing, setEditing] = useState(false)
+  useEffect(() => {
+    if (!startEditing) return
+    setEditing(true)
+    onEditingStarted()
+  }, [startEditing, onEditingStarted])
   const [confirmDelete, setConfirmDelete] = useState(false)
   useAndroidOverlayBack(editing && canWrite, () => {
     // System Back does not move focus like a tap on Done. Save before removing the field.
@@ -1669,6 +1690,62 @@ function ContactsPageBody({ fingerprint }: { fingerprint: string | null }) {
 
   useAndroidOverlayBack(selectedContact != null, () => setSelectedId(null))
 
+  const [editId, setEditId] = useState<string | null>(null)
+  const editingStarted = useCallback(() => setEditId(null), [])
+  const [deleteId, setDeleteId] = useState<string | null>(null)
+  const toDelete = deleteId === null ? undefined : contacts.find((contact) => contact.id === deleteId)
+  useAndroidOverlayBack(toDelete !== undefined, () => setDeleteId(null))
+
+  const deleteFromRow = async (id: string) => {
+    setDeleteId(null)
+    let deleted = false
+    try {
+      deleted = await useContactStore.getState().deleteContact(id)
+    } catch (err) {
+      console.error('[contacts] Failed to delete contact', getSafeErrorDetails(err))
+    }
+    // As in the open contact: a draft begun while the delete was in flight keeps its contact.
+    if (deleted && !useContactStore.getState().contacts.some((contact) => contact.id === id)) {
+      setSelectedId((current) => (current === id ? null : current))
+    }
+  }
+
+  const moveFromRow = async (id: string, listId: string) => {
+    const epoch = getAccountEpoch()
+    let result: ContactMoveResult = { kind: 'failed' }
+    try {
+      result = await useContactStore.getState().moveContact(id, listId)
+    } catch {
+      // Access or the session can change before the move starts.
+    }
+    if (!isCurrentAccountEpoch(epoch)) return
+    if (result.kind === 'moved') {
+      // The moved contact is a new item: an open one stays open under its new id, unless typing kept the old one.
+      const { id: movedId } = result
+      if (!useContactStore.getState().contacts.some((contact) => contact.id === id)) {
+        setSelectedId((current) => (current === id ? movedId : current))
+      }
+    } else if (result.kind === 'copy-unknown' || result.kind === 'kept-both') showErrorToast(ct('moveUnconfirmed'), { stay: true })
+    else showErrorToast(ct('moveFailed'))
+  }
+
+  const rowActions = (contact: Contact): ItemAction[] => {
+    if (selecting || !canWriteContact(contact)) return []
+    const { hostedPlan } = useAuthStore.getState()
+    const source = contactLists.find((book) => book.id === contact.listId)
+    return [
+      { id: 'favorite', checked: contact.favorite === true, onSelect: () => void setContactFavorite(contact.id, !contact.favorite) },
+      { id: 'edit', onSelect: () => { setSelectedId(contact.id); setEditId(contact.id) } },
+      {
+        id: 'move',
+        choices: isOnline && listTakesMoves(source, hostedPlan)
+          ? contactLists.filter((book) => book.id !== source?.id && listTakesMoves(book, hostedPlan)) : [],
+        onChoose: (listId) => void moveFromRow(contact.id, listId),
+      },
+      { id: 'delete', onSelect: () => setDeleteId(contact.id) },
+    ]
+  }
+
   // An empty list never replaces the selected detail: its draft and save state stay visible (#744).
   const isEmpty = contactView === 'all' && listFilteredContacts.length === 0 && !isLoading && !selectedContact
   const isEmptySearch = filtered.length === 0 && searchQuery.trim() !== '' && !isLoading && !selectedContact
@@ -1809,6 +1886,7 @@ function ContactsPageBody({ fingerprint }: { fingerprint: string | null }) {
                   onSelect={() => selecting ? toggleContact(contact.id) : setSelectedId(contact.id)}
                   onToggleFavorite={() => setContactFavorite(contact.id, !contact.favorite)}
                   canFavorite={canWriteContact(contact)}
+                  actions={() => rowActions(contact)}
                 />
               ))}
             </div>
@@ -1821,6 +1899,8 @@ function ContactsPageBody({ fingerprint }: { fingerprint: string | null }) {
               <ContactDetail
                 key={selectedContact.id}
                 contact={selectedContact}
+                startEditing={editId === selectedContact.id}
+                onEditingStarted={editingStarted}
                 onBack={() => setSelectedId(null)}
                 // A late delete closes the detail only if that contact is still the selected one.
                 onDeleted={(id) => setSelectedId((current) => (current === id ? null : current))}
@@ -1832,6 +1912,17 @@ function ContactsPageBody({ fingerprint }: { fingerprint: string | null }) {
             </div>
           )}
         </div>
+      )}
+
+      {toDelete && typeof document !== 'undefined' && createPortal(
+        <ConfirmDialog
+          title={ct('deleteConfirmTitle')}
+          message={ct(isAndroidBundle ? 'deleteConfirmMessageApp' : 'deleteConfirmMessage', { name: toDelete.displayName })}
+          confirmLabel={ct('deleteContact')}
+          onConfirm={() => void deleteFromRow(toDelete.id)}
+          onCancel={() => setDeleteId(null)}
+        />,
+        document.body,
       )}
 
       {/* Mobile collection management sheet */}
