@@ -1,5 +1,6 @@
 """Bounded in-memory evidence for the optional Bridge report attachment."""
 
+import re
 import threading
 import time
 from collections import OrderedDict
@@ -50,6 +51,28 @@ CODES = frozenset({
     for outcome in ("responded", "rejected", "failed")
 })
 
+# What each app calls itself in its source code or, for Apple, in the notes of other servers.
+_APP_NAMES = tuple((re.compile(pattern, re.IGNORECASE), name) for pattern, name in (
+    (r"Mozilla/.* Thunderbird/", "Thunderbird"),
+    (r"DAVx5/", "DAVx\u2075"),
+    (r"CardDAV-Sync\b", "CardDAV-Sync"),
+    (r"org\.tasks/", "Tasks.org"),
+    # The GNOME calendar and contacts apps sync through Evolution's service.
+    (r"Evolution/", "Evolution or GNOME"),
+    (r"KDE DAV groupware client", "KDE"),
+    (r"CalDavSynchronizer/", "Outlook CalDav Synchronizer"),
+    (r"vdirsyncer/", "vdirsyncer"),
+    # Reminders says iOS on some Macs too, so it names no device.
+    (r"(mac|iOS/).* remindd/", "Apple Reminders"),
+    (r"mac.* AddressBookCore/", "Apple Contacts"),
+    (r"mac.* (CalendarAgent|dataaccessd)/", "Apple Calendar"),
+    (r"iOS/.* dataaccessd/", "iPhone or iPad"),
+    # Adds the account on a Mac and syncs nothing.
+    (r"mac.* accountsd/", None),
+))
+# account -> app name -> time of its latest successful request. Shown on the dashboard only.
+_apps = {}
+
 _lock = threading.Lock()
 _rows = OrderedDict()
 _dropped_hour = None
@@ -61,6 +84,7 @@ class DavActivity:
     owner: str | None = None
     service: str | None = None
     legacy_owner: bool = False
+    account: str | None = None
 
 
 dav_request: ContextVar[DavActivity | None] = ContextVar("bridge_dav_activity", default=None)
@@ -218,3 +242,33 @@ def dav_outcome(request, method, status):
     else:
         return
     observe(f"dav_{request.service or 'other'}_{operation}_{outcome}", request.owner)
+
+
+def app_name(agent):
+    """A fixed name for the app behind a request; what it sent is never kept."""
+    for pattern, name in _APP_NAMES:
+        if pattern.match(agent):
+            return name
+    return "Other app"
+
+
+def note_app(account, agent):
+    name = app_name(agent)
+    if name is not None:
+        with _lock:
+            _apps.setdefault(account, {})[name] = time.time()
+
+
+def forget_apps(account):
+    with _lock:
+        _apps.pop(account, None)
+
+
+def recent_apps(accounts):
+    """The latest sync of each app with any of these accounts, newest first."""
+    latest = {}
+    with _lock:
+        for account in accounts:
+            for name, at in _apps.get(account, {}).items():
+                latest[name] = max(at, latest.get(name, at))
+    return sorted(latest.items(), key=lambda entry: entry[1], reverse=True)

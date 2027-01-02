@@ -119,6 +119,7 @@ class Auth(BaseAuth):
 
             if evidence is not None:
                 evidence.owner = owner
+                evidence.account = login
                 evidence.legacy_owner = owner is None
                 if owner is not None:
                     activity.observe("dav_sign_in_succeeded", owner)

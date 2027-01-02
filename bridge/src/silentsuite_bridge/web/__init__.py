@@ -1292,7 +1292,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                 </div>
                 <div class="info-grid">
                     <span class="info-label">Last sync</span>
-                    <span class="info-value">{{LAST_SYNC}}</span>
+                    <span class="info-value">{{LAST_SYNC}}</span>{{APPS}}
                     <span class="info-label">{{COLLECTIONS_LABEL}}</span>
                     <span class="info-value">{{COLLECTIONS}}</span>
                     <span class="info-label">Sync interval</span>
@@ -2335,6 +2335,12 @@ def _render_dashboard():
     ])
     collections_label = f"Collections ({collections_scope})"
 
+    apps = "<br>".join(
+        f"{esc(name)}: {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(at))}"
+        for name, at in activity.recent_apps(users)
+    )
+    apps_html = f'<span class="info-label">Apps</span><span class="info-value">{apps}</span>' if apps else ""
+
     error_banner = ""
     if status_error:
         error_banner = (
@@ -2534,6 +2540,7 @@ def _render_dashboard():
     page = page.replace("{{STATUS_STATE}}", esc(state))
     page = page.replace("{{STATUS_TEXT}}", esc(status_text))
     page = page.replace("{{LAST_SYNC}}", esc(last_sync or "Never"))
+    page = page.replace("{{APPS}}", apps_html)
     page = page.replace("{{COLLECTIONS_LABEL}}", esc(collections_label))
     page = page.replace("{{COLLECTIONS}}", esc(col_text))
     page = page.replace("{{ACCOUNT_LIST}}", account_html)

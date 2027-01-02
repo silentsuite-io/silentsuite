@@ -406,6 +406,7 @@ def remove_account(
 
     if logout_result.existed:
         activity.observe("account_removed")
+    activity.forget_apps(normalized)
     return AccountOperationResult(
         username=normalized,
         existed=logout_result.existed or cache_cleared or cache_cleanup == "deferred",

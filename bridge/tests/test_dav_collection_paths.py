@@ -72,6 +72,109 @@ def test_calendar_collection_put_returns_its_current_etag(dav_world):
     assert response.headers["ETag"] == dav_world.collection("fresh-calendar").etag
 
 
+def _file(*components, head=""):
+    return "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//EN\r\n" + head + "".join(components) + "END:VCALENDAR\r\n"
+
+
+def _component(kind, uid, start="DTSTART:20270105T090000Z", extra=""):
+    return (f"BEGIN:{kind}\r\nUID:{uid}\r\nDTSTAMP:20270101T000000Z\r\n{start}\r\n{extra}"
+            f"SUMMARY:{uid} title\r\nEND:{kind}\r\n")
+
+
+BERLIN = (
+    "BEGIN:VTIMEZONE\r\nTZID:Europe/Berlin\r\n"
+    "BEGIN:DAYLIGHT\r\nTZOFFSETFROM:+0100\r\nTZOFFSETTO:+0200\r\nTZNAME:CEST\r\n"
+    "DTSTART:19700329T020000\r\nRRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU\r\nEND:DAYLIGHT\r\n"
+    "BEGIN:STANDARD\r\nTZOFFSETFROM:+0200\r\nTZOFFSETTO:+0100\r\nTZNAME:CET\r\n"
+    "DTSTART:19701025T030000\r\nRRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\n"
+)
+
+
+def test_calendar_file_becomes_a_calendar_with_its_events(dav_world):
+    path = f"/{USERNAME}/imported/"
+    calendar = _file(
+        BERLIN,
+        _component("VEVENT", "weekly", "DTSTART;TZID=Europe/Berlin:20270105T090000", "RRULE:FREQ=WEEKLY;COUNT=3\r\n"),
+        _component("VEVENT", "weekly", "DTSTART;TZID=Europe/Berlin:20270113T110000",
+                   "RECURRENCE-ID;TZID=Europe/Berlin:20270112T090000\r\n"),
+        _component("VEVENT", "odd/name@example, one"),
+        head="X-WR-CALNAME:Imported\r\n",
+    )
+
+    response = dav_world.request("PUT", path, calendar, content_type="text/calendar")
+
+    assert response.status == 201
+    collection = dav_world.collection("imported")
+    assert collection.collection.col_type == "etebase.vevent"
+    assert collection.collection.meta["name"] == "Imported"
+    assert response.headers["ETag"] == collection.etag
+    assert models.ItemEntity.select().where(models.ItemEntity.new & models.ItemEntity.dirty).count() == 2
+    weekly = dav_world.request("GET", path + "weekly.ics").body.decode()
+    assert weekly.count("BEGIN:VEVENT") == 2
+    assert "TZID:Europe/Berlin" in weekly
+    assert "RECURRENCE-ID;TZID=Europe/Berlin:20270112T090000" in weekly
+    listed = dav_world.request("PROPFIND", path, PROPS, {"HTTP_DEPTH": "1"}).body.decode()
+    assert listed.count(".ics</") == 2
+    # Later edits and the change history work as for any other calendar.
+    report = SYNC_REPORT.replace(b"{token}", b"")
+    assert dav_world.request("REPORT", path, report).status == 207
+    edited = weekly.replace("weekly title", "changed title")
+    assert dav_world.request("PUT", path + "weekly.ics", edited, content_type="text/calendar").status == 201
+    assert b"changed title" in dav_world.request("GET", path + "weekly.ics").body
+
+
+def test_file_with_only_tasks_becomes_a_task_list(dav_world):
+    path = f"/{USERNAME}/todo/"
+    tasks = _file(_component("VTODO", "one"), _component("VTODO", "two"))
+
+    assert dav_world.request("PUT", path, tasks, content_type="text/calendar").status == 201
+
+    assert dav_world.collection("todo").collection.col_type == "etebase.vtodo"
+    assert b"two title" in dav_world.request("GET", path + "two.ics").body
+
+
+def test_contacts_file_becomes_an_address_book(dav_world):
+    path = f"/{USERNAME}/people/"
+    cards = _vcard("first", "First Person") + _vcard("second", "Second Person")
+
+    assert dav_world.request("PUT", path, cards, content_type="text/vcard").status == 201
+
+    assert dav_world.collection("people").collection.col_type == "etebase.vcard"
+    assert b"Second Person" in dav_world.request("GET", path + "second.vcf").body
+
+
+def test_contacts_file_with_one_uid_twice_is_refused_and_leaves_nothing(dav_world):
+    path = f"/{USERNAME}/people/"
+    cards = _vcard("same", "First Person") + _vcard("same", "Second Person")
+
+    assert dav_world.request("PUT", path, cards, content_type="text/vcard").status == 400
+
+    assert models.CollectionEntity.select().count() == models.ItemEntity.select().count() == 0
+    assert dav_world.request("PUT", path, _vcard("same", "First Person"), content_type="text/vcard").status == 201
+
+
+@pytest.mark.parametrize("fails", ["mixed-kinds", "while-saving"])
+def test_refused_file_leaves_no_calendar_behind(dav_world, fails):
+    path = f"/{USERNAME}/imported/"
+    parts = [_component("VEVENT", "one"), _component("VEVENT", "two")]
+    if fails == "mixed-kinds":
+        parts.append(_component("VTODO", "three"))
+    else:
+        create_item = dav_world.remote.item_mgr.create.side_effect
+        def fail_on_second(meta, content):
+            if dav_world.created_items:
+                raise ValueError("cannot create")
+            return create_item(meta, content)
+        dav_world.remote.item_mgr.create.side_effect = fail_on_second
+
+    response = dav_world.request("PUT", path, _file(*parts), content_type="text/calendar")
+
+    assert response.status == (403 if fails == "mixed-kinds" else 400)
+    assert models.CollectionEntity.select().count() == 0
+    assert models.ItemEntity.select().count() == 0
+    assert dav_world.request("PROPFIND", path, PROPS).status == 404
+
+
 SAMPLES = {"etebase.vevent": SAMPLE_VCALENDAR_VEVENT, "etebase.vtodo": SAMPLE_VCALENDAR_VTODO}
 SAMPLE_JOURNAL = SAMPLE_VCALENDAR_VTODO.replace("VTODO", "VJOURNAL").replace("STATUS:NEEDS-ACTION\n", "")
 

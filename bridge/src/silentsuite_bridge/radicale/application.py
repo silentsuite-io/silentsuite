@@ -644,6 +644,9 @@ class Application(RadicaleApplication):
         status = _status_category(response[0])
         if evidence is not None:
             activity.dav_outcome(evidence, method, status)
+            if (evidence.account is not None and status.startswith("2") and method != "OPTIONS"
+                    and details["target"] in {"home", "collection", "item"}):
+                activity.note_app(evidence.account, environ.get("HTTP_USER_AGENT", ""))
         if status != "500":
             details["status"] = status
         fields = " ".join(f"{key}={value}" for key, value in details.items())

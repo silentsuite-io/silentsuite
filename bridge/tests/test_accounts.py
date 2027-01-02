@@ -9,7 +9,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from silentsuite_bridge import accounts, config
+from silentsuite_bridge import accounts, activity, config
 from silentsuite_bridge.local_cache import CacheServerIdentityError, db
 from silentsuite_bridge.local_cache.models import (
     CollectionEntity,
@@ -199,6 +199,7 @@ def test_logout_clears_rendered_dav_uids(tmp_path, monkeypatch, mem_db):
 def test_remove_account_deletes_only_that_users_cache(tmp_path, monkeypatch, mem_db):
     _configure_creds(tmp_path, monkeypatch)
     monkeypatch.setattr(accounts, "stop_sync_thread", lambda user: True)
+    monkeypatch.setattr(activity, "_apps", {})
     monkeypatch.setattr(accounts, "forget_etesync_user", lambda user: None)
 
     accounts.store_authenticated_account(
@@ -210,12 +211,17 @@ def test_remove_account_deletes_only_that_users_cache(tmp_path, monkeypatch, mem
     _seed_cache("alice@example.com")
     _seed_cache("bob@example.com")
 
+    for user in ("alice@example.com", "bob@example.com"):
+        activity.note_app(user, "vdirsyncer/0.20.0")
+
     result = accounts.remove_account("alice@example.com")
 
     creds = Credentials()
     assert result.existed is True
     assert result.cache_cleared is True
     assert creds.list_users() == ["bob@example.com"]
+    assert activity.recent_apps(["alice@example.com"]) == []
+    assert len(activity.recent_apps(["bob@example.com"])) == 1
     assert User.get_or_none(User.username == "alice@example.com") is None
     assert User.get_or_none(User.username == "bob@example.com") is not None
     assert Auth(_radicale_config_stub()).login("bob@example.com", bob.dav_password) == "bob@example.com"

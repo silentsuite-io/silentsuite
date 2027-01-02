@@ -2151,6 +2151,7 @@ class Storage(BaseStorage):
 
         props = props or {}
         tag = props.get("tag", "")
+        uploaded = list(items or ())
 
         # Determine Etebase collection type from CalDAV/CardDAV tag
         if tag == "VADDRESSBOOK":
@@ -2159,7 +2160,8 @@ class Storage(BaseStorage):
         elif tag == "VCALENDAR":
             # Check for VTODO support hint
             comp_set = props.get("C:supported-calendar-component-set", "")
-            if comp_set and "VTODO" in comp_set.upper():
+            only_tasks = uploaded and all(item.component_name == "VTODO" for item in uploaded)
+            if only_tasks or (comp_set and "VTODO" in comp_set.upper()):
                 col_type = "etebase.vtodo"
                 meta_mappings = MetaMappingTaskList()
             else:
@@ -2184,6 +2186,18 @@ class Storage(BaseStorage):
         if "name" not in meta:
             # Use last path component as display name fallback
             meta["name"] = attributes[-1]
+
+        if not all(meta_mappings.holds(item) for item in uploaded):
+            raise external_dav.DavResult(403)
+        if len({item.uid for item in uploaded}) != len(uploaded):
+            raise ValueError("the file carries one UID twice")
+        suffix = ".vcf" if col_type == "etebase.vcard" else ".ics"
+        entries = []
+        for item in uploaded:
+            href = item.uid + suffix
+            if not is_safe_dav_href(href):
+                href = opaque_dav_href(item.uid, suffix)
+            entries.append((href, _unlock_for_store(item.vobject_item, None)))
 
         # Create and cache locally. The background generation queued by the
         # write lock performs the potentially unbounded upstream upload.
@@ -2233,21 +2247,21 @@ class Storage(BaseStorage):
             cache_col.dirty = False
             cache_col.save()
 
+            # In the same transaction, so a file that cannot be saved leaves no empty
+            # collection. No app knows the new collection yet: no change history needed.
+            collection = Collection(self, posixpath.join("/", attributes[0], col.uid))
+            for href, vobject_item in entries:
+                entry = collection.collection.create(vobject_item, dav_href=href)
+                entry.save()
+                ensure_dav_href(entry.cache_item, href, suffix, strict=True)
+
         logger.info("Created collection (type=%s)", col_type)
         log_sync_event("sync", "Created collection")
-
-        # Upload any items that came with the collection
-        collection = Collection(self, posixpath.join("/", attributes[0], col.uid))
-        new_item_hrefs = []
-        if items:
-            for item in items:
-                collection.upload(item.href, item)
-                new_item_hrefs.append(item.href)
 
         response_headers = getattr(self._request_context, "collection_put_headers", None)
         if response_headers is not None:
             response_headers["ETag"] = collection.etag
-        return collection, {}, new_item_hrefs
+        return collection, {}, [href for href, _ in entries]
 
     @contextmanager
     def acquire_lock(self, mode, user="", *args, **kwargs):
