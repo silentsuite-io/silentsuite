@@ -1500,7 +1500,13 @@ impl MainWindow {
             // Nothing in the other areas has an editor yet.
             _ => {
                 let reminder = self.model.default_reminder();
-                Editor::open(client, self.model.calendars(), reminder, target, &self.window)
+                Editor::open(
+                    client,
+                    self.model.calendars(),
+                    reminder,
+                    target,
+                    &self.window,
+                )
             }
         };
         // What was saved was drawn anew behind the dialog, so the focus has no place to go back to.

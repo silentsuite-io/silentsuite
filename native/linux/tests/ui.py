@@ -1230,6 +1230,7 @@ class Line:
         self.is_cut = False
         # Everything waits then, and arrives later.
         self.is_held = False
+        self.refused = 0
         self.listener = socket.create_server(('127.0.0.1', 0))
         self.address = f'http://127.0.0.1:{self.listener.getsockname()[1]}'
         threading.Thread(target=self.listen, daemon=True).start()
@@ -1251,6 +1252,7 @@ class Line:
                     return
                 request += part
             if self.is_cut:
+                self.refused += 1
                 return
             host, port = request.split()[1].decode().rsplit(':', 1)
             with socket.create_connection((host, int(port))) as far:
@@ -2510,7 +2512,7 @@ class RealTests(AppTestCase):
         # It starts without a connection, and nobody opens the settings afterwards.
         line.is_cut = True
         self.start_again()
-        self.wait(lambda: self.nodes('Sync status: offline'), 'it is not offline', 90)
+        self.wait(lambda: line.refused, 'it does not try to connect', 90)
         choose_elsewhere('12h')
         line.is_cut = False
         self.see('First, 10:00 AM', timeout=90)
