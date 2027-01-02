@@ -387,6 +387,11 @@
     "add": "Termin hinzufügen",
     "google": "SilentSuite kann nicht dauerhaft mit Google verbunden bleiben. Deine Termine werden einmal kopiert.",
     "scan": "Scanne den Code und installiere SilentSuite. Melde dich mit demselben Konto an und erstelle einen Termin in deinem SilentSuite-Kalender.",
+    "open": "Kalender-App öffnen",
+    "pick": "Erstelle einen Termin und wähle {name}.",
+    "hint": "Noch kein Termin? Prüfe, ob du unter SilentSuite {name} gewählt hast.",
+    "try": "Kalender ausprobieren",
+    "inApp": "Termine in SilentSuite erstellen",
     "waiting": "Warten auf deinen ersten Termin…"
   },
   "ImportGuide": {

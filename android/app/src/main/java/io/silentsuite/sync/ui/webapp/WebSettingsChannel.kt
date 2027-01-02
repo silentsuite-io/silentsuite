@@ -365,7 +365,7 @@ internal class WebSettingsChannel(
         val syncReport = reportFragment(view.url) == "system-sync" &&
             (request.operation.reporting || request.operation == Operation.readAccountSettings)
         val reportUrl = if (request.operation.reporting || syncReport) view.url else null
-        val pinned = accountPrompt || request.operation.reporting || systemType != null || request.operation.transfer || request.operation.syncRepair ||
+        val pinned = request.operation == Operation.readFirstCalendarEvent || accountPrompt || request.operation.reporting || systemType != null || request.operation.transfer || request.operation.syncRepair ||
             request.operation == Operation.openIntegrationPermissions ||
             request.operation == Operation.readAccountSettings || request.operation == Operation.openAccountPicker ||
             request.operation == Operation.setCalendarWake || request.operation == Operation.openSystemApp

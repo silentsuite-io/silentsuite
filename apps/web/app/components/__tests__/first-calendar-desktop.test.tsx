@@ -17,9 +17,10 @@ vi.mock('@/app/stores/use-auth-store', () => ({
 }))
 vi.mock('@/app/stores/use-etebase-store', () => ({ useEtebaseStore: Object.assign((select: (s: typeof state) => unknown) => select(state), { getState: () => state }) }))
 vi.mock('@/app/stores/use-calendar-store', () => ({ useCalendarStore: vi.fn() }))
-vi.mock('@/app/stores/use-calendar-list-store', () => ({ useCalendarListStore: vi.fn() }))
-vi.mock('../import/CalendarImport', () => ({ default: ({ onImportComplete }: { onImportComplete: (n: number) => void }) =>
-  <button onClick={() => onImportComplete(1)}>Complete file import</button> }))
+const setDefaultCalendar = vi.fn()
+vi.mock('@/app/stores/use-calendar-list-store', () => ({ useCalendarListStore: { getState: () => ({ setDefaultCalendar }) } }))
+vi.mock('../import/CalendarImport', () => ({ default: ({ onDestination, onImportComplete }: { onDestination: (id: string) => void; onImportComplete: (n: number) => void }) =>
+  <button onClick={() => { onDestination('imported'); onImportComplete(1) }}>Complete file import</button> }))
 vi.mock('@/app/(app)/calendar/components/EventDialog', () => ({ EventDialog: () => <div>New event editor</div> }))
 
 const page = <ImportGuideEntry>Workspace</ImportGuideEntry>
@@ -45,6 +46,7 @@ it('offers the in-app event editor after a file import', async () => {
   fireEvent.click(await screen.findByText('File (.ics)'))
   fireEvent.click(screen.getByText('Complete file import'))
   fireEvent.click(screen.getByText('Add an event'))
+  expect(setDefaultCalendar).toHaveBeenCalledWith('imported')
   expect(await screen.findByText('New event editor')).toBeVisible()
 })
 

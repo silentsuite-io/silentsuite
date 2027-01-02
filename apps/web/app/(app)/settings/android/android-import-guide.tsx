@@ -129,8 +129,9 @@ export function AndroidImportGuide({ client, autoStart }: Props) {
 
 type View = Page | Status | { state: 'loading' | 'error' | 'source' }
 
-export function CollectionImport({ client, destination, close }: {
+export function CollectionImport({ client, destination, close, onImported }: {
   client: AndroidSettingsClient
+  onImported?: () => void
   destination: AndroidSettingsResult<'readTransfers'>['collections'][number]
   close: () => void
 }) {
@@ -139,11 +140,12 @@ export function CollectionImport({ client, destination, close }: {
   return <Group label={t('import')}>
     <Row label={destination.name.trim() || t('unnamed')} />
     <PhoneImport client={client} type={destination.type} uid={destination.uid} dismissed={dismissed}
-      back={close} later={close} complete={close} />
+      back={close} later={close} complete={onImported ?? close} firstCalendar={!!onImported} />
   </Group>
 }
 
-function PhoneImport({ client, type, uid, dismissed, back, later, complete, guideFile, leaveImport }: {
+function PhoneImport({ client, type, uid, dismissed, back, later, complete, guideFile, leaveImport, firstCalendar }: {
+  firstCalendar?: boolean
   leaveImport?: { current: (() => void) | null }
   guideFile?: boolean
   client: AndroidSettingsClient; type: Domain | 'tasks'; uid?: string; dismissed: Set<string>
@@ -352,6 +354,7 @@ function PhoneImport({ client, type, uid, dismissed, back, later, complete, guid
         {view.added + view.updated > 0 && <Row label={t('verify')} />}
         {view.failed > 0 && <Row label={t('failedRows')} />}
         <Row label={t('another')} onClick={retry} />
+        {firstCalendar && !view.failed && view.added + view.updated > 0 && <Row label={t('done')} onClick={() => leave(complete)} />}
         {!uid && !view.failed && view.total > 0 && <Row label={t('done')} onClick={() => { dismissed.add(view.id); leave(complete) }} />}
       </>
       default: return <>

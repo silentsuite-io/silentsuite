@@ -387,6 +387,11 @@
     "add": "Add an event",
     "google": "SilentSuite can’t stay connected to Google. This copies your events once.",
     "scan": "Scan to install SilentSuite. Sign in with the same account and add an event to your SilentSuite calendar.",
+    "open": "Open your calendar app",
+    "pick": "Create an event and pick {name}.",
+    "hint": "Still waiting? Check that you picked {name} under SilentSuite.",
+    "try": "Try your calendar",
+    "inApp": "Use SilentSuite for events",
     "waiting": "Waiting for your first event…"
   },
   "ImportGuide": {

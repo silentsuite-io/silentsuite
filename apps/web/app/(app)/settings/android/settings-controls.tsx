@@ -23,6 +23,7 @@ import { androidNotesSettingsHref } from '@/app/lib/android-bundle'
 import { collectionHref, takeImportTarget } from '@/app/lib/collection-link'
 import { ChoiceRow, Group, NoticeRow, Row, SwitchRow, TextButton } from './rows'
 import { SendLog } from '../report/send-log'
+import { AndroidCalendarSetup } from './first-calendar-android'
 import { AndroidImportGuide, CollectionImport } from './android-import-guide'
 import { AndroidReport, restoreReportDraft, type ReportDraft, type ReportScreen } from './android-report'
 import { AndroidLicenses } from './android-licenses'
@@ -113,7 +114,10 @@ export function AndroidSettingsControls({ topic, plan }: {
     if (clientRef.current && snapshot && !changing.current)
       setScreen({ page, failure, initialSummary, client: clientRef.current, owner, epoch: getAccountEpoch() })
   }
-  const [guide, setGuide] = useState<{ client: AndroidSettingsClient; autoStart: boolean } | null>(null)
+  const first = useTranslations('FirstCalendar')
+  const [setup, setSetup] = useState<'signup' | 'repeat'>()
+  const setupRefresh = useRef<() => void>(() => {})
+  const [guide, setGuide] = useState<AndroidSettingsClient | null>(null)
   const clientRef = useRef<AndroidSettingsClient | null>(null)
   const changing = useRef(false)
   const readSequence = useRef(0)
@@ -159,7 +163,7 @@ export function AndroidSettingsControls({ topic, plan }: {
     // Earlier versions linked the Notes choice here.
     if (experimental && window.location.hash === '#notes') router.replace(androidNotesSettingsHref)
   }, [experimental, router])
-  useEffect(() => { setError(''); setDestination(undefined) }, [topic])
+  useEffect(() => { setError(''); setDestination(undefined); setSetup(undefined) }, [topic])
   // A collection's page sends its import here. Android checks the type and the access again.
   useEffect(() => {
     if (topic !== 'transfers' || !transfers) return
@@ -223,8 +227,8 @@ export function AndroidSettingsControls({ topic, plan }: {
           setLoading(false)
           if (!next.account.repairs?.unreadable) publishAndroidIntegrations(next.account.integrations)
           if (topic === 'transfers' && next.account.useWebHome) {
-            const autoStart = takeGuideOffer(epoch)
-            setGuide(previous => previous?.client === client && !autoStart ? previous : { client, autoStart })
+            if (takeGuideOffer(epoch)) setSetup('signup')
+            setGuide(client)
           }
           // The Notes tab leads here while the last Android changes are sent. Go on to Notes after that.
           if (topic === 'notes' && next.account.useWebHome) {
@@ -244,6 +248,7 @@ export function AndroidSettingsControls({ topic, plan }: {
         }
       }
     }
+    setupRefresh.current = refresh
     void refresh()
     if (topic === 'sync') window.addEventListener('systemsyncchange', refresh)
     window.addEventListener('focus', refresh)
@@ -549,6 +554,7 @@ export function AndroidSettingsControls({ topic, plan }: {
                   // Existing dual-mode selections must always show their real saved value.
                   options={showAdvancedSync || current?.mode === 'both' ? integrationModes : setupModes}
                   labels={modeLabels} onChange={mode => void run({ operation: 'setSystemSync', args: { type, mode } })} />
+                {type === 'calendar' && account?.useWebHome && <Row label={first('try')} onClick={() => setSetup('repeat')} />}
                 {type === 'calendar' && connectedCopies}
                 {onAndroid && status && serviceDetails(status, current.availability === 'ready' ? undefined : null)}
                 {/* Native collection reads and creation are scoped to each type's own route. */}
@@ -685,7 +691,7 @@ export function AndroidSettingsControls({ topic, plan }: {
   function transferRows() {
     if (!account) return null
     if (!account.useWebHome) return <p className="px-4 text-sm text-[rgb(var(--muted))]">{t('unavailable')}</p>
-    if (guide && destination) return <CollectionImport client={guide.client} destination={destination}
+    if (guide && destination) return <CollectionImport client={guide} destination={destination}
       close={() => { setDestination(undefined); retry() }} />
     if (!transfers) return busy || !error ? null : <TextButton onClick={retry}>{t('retryRead')}</TextButton>
     const missing = integrationTypes.filter(type => !transfers.ready.includes(type))
@@ -860,6 +866,25 @@ export function AndroidSettingsControls({ topic, plan }: {
     extras: extrasRows, experimental: experimentalRows,
   }[topic]
 
+  useEffect(() => {
+    if (setup !== 'signup') return
+    const refresh = () => setupRefresh.current()
+    window.addEventListener('systemsyncchange', refresh)
+    return () => window.removeEventListener('systemsyncchange', refresh)
+  }, [setup])
+
+  if (setup && (setup === 'signup' ? topic === 'transfers' : topic === 'sync') && account?.useWebHome && clientRef.current) {
+    return <AndroidCalendarSetup client={clientRef.current} calendar={account.integrations.calendar}
+      repeat={setup === 'repeat'} busy={busy} error={error}
+      sync={open({ operation: 'syncAll', args: {} })}
+      repair={open({ operation: 'openIntegrationPermissions', args: { type: 'calendar' } })}
+      enableApp={open({ operation: 'setSystemSync', args: { type: 'calendar', mode: 'both' } })}
+      close={() => {
+        setSetup(undefined)
+        if (setup === 'signup') router.replace('/calendar/')
+      }} />
+  }
+
   return (
     <div className="space-y-4">
       {screen && screen.owner === owner && isCurrentAccountEpoch(screen.epoch) && <AndroidReport {...screen} close={() => {
@@ -867,7 +892,7 @@ export function AndroidSettingsControls({ topic, plan }: {
         if (screen.failure) window.dispatchEvent(new Event('systemsyncchange'))
       }} />}
       {topic === 'transfers' && account?.useWebHome && guide && !destination && (
-        <AndroidImportGuide key={String(guide.autoStart)} client={guide.client} autoStart={guide.autoStart} />
+        <AndroidImportGuide client={guide} autoStart={false} />
       )}
       {!snapshot && !loading && (
         <div role="status" className="flex items-center justify-between gap-2 px-4 text-sm text-[rgb(var(--muted))]">
