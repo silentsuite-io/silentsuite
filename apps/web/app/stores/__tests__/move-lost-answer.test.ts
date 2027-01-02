@@ -38,6 +38,7 @@ import { useSyncStore } from '../use-sync-store'
 import { useTaskStore } from '../use-task-store'
 import { useTaskListStore } from '../use-task-list-store'
 import { useAuthStore } from '../use-auth-store'
+import { useExperimentalStore } from '../use-experimental-store'
 import { useBirthdayMarkerStore } from '@/app/lib/birthday-calendar/markers'
 import {
   EtebaseRequest,
@@ -1343,14 +1344,14 @@ describe('a move whose answer is lost keeps the copy', () => {
       'END:VTODO', 'END:VCALENDAR',
     ].join('\r\n')
 
-    async function shownTask() {
+    async function shownTask(content = CONTENT) {
       const { account } = await makeSavedNote('unused', '')
       const collectionManager = account.getCollectionManager()
       const source = await collectionManager.create('etebase.vtodo', { name: 'Home', mtime: 1 }, '')
       source.encryptedCollection.__markSaved()
       const target = await collectionManager.create('etebase.vtodo', { name: 'Work', mtime: 1 }, '')
       target.encryptedCollection.__markSaved()
-      const item = await collectionManager.getItemManager(source).create({ mtime: 1 }, CONTENT)
+      const item = await collectionManager.getItemManager(source).create({ mtime: 1 }, content)
       item.encryptedItem.__markSaved()
       server.seed(source, [item])
       server.seed(target, [])
@@ -1368,7 +1369,7 @@ describe('a move whose answer is lost keeps the copy', () => {
       } as any)
       useTaskListStore.setState({ lists: [source, target].map((list, index) => (
         { id: list.uid, name: `List ${index}`, color: '#fff', visible: true, accessLevel: 2 })) })
-      useTaskStore.setState({ tasks: [{ ...deserializeTask(CONTENT), id: item.uid, listId: source.uid }] })
+      useTaskStore.setState({ tasks: [{ ...deserializeTask(content), id: item.uid, listId: source.uid }] })
       return { account, source, target, item }
     }
 
@@ -1599,6 +1600,20 @@ describe('a move whose answer is lost keeps the copy', () => {
 
       useTaskStore.setState({ tasks: [parent!] })
       await expectUnmoved(shown)
+    })
+
+    it('moves a subtask alone and drops its parent in the same write while subtasks are on', async () => {
+      const { account, source, target, item } = await shownTask(CONTENT.replace('X-OTHER-APP:kept', 'X-OTHER-APP:kept\r\nRELATED-TO;RELTYPE=PARENT:elsewhere'))
+      useExperimentalStore.setState({ hydrated: true, subtasksAccounts: [FINGERPRINT] })
+      onTestFinished(() => { useExperimentalStore.setState({ hydrated: false, subtasksAccounts: [] }) })
+
+      expect(await move(item, target)).toBe('moved')
+
+      const [text] = await liveTexts(account, target)
+      expect(text).not.toContain('RELATED-TO')
+      for (const line of ['RRULE:FREQ=WEEKLY', 'X-OTHER-APP:kept', 'UID:vtodo-move']) expect(text).toContain(line)
+      expect(await serverState(account, source, item.uid)).toBe('deleted')
+      expect(useTaskStore.getState().tasks[0]?.unknownProperties).not.toContain('RELATED-TO;RELTYPE=PARENT:elsewhere')
     })
 
     it('sends and queues nothing while the browser is offline', async () => {

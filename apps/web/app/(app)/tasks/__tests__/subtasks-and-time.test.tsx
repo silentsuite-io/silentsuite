@@ -184,3 +184,14 @@ describe('time tracking', () => {
     expect(mock.tasks.updateTask.mock.calls[0]![1]).toEqual({ title: 'Report 2' })
   })
 })
+
+it('changes nothing in a list shared read-only, but still shows the tree and the time', () => {
+  mock.lists.lists = [{ id: 'work', name: 'Work', color: '#3b82f6', visible: true, accessLevel: 0 }]
+  const at = new Date(Date.now() - 600_000).toISOString().slice(0, 19).replace(/[-:]/g, '') + 'Z'
+  page([...family(), task('Report', undefined, { unknownProperties: [`X-SILENTSUITE-TIMER-START:${at}`] })], { subtasks: true, timeTracking: true })
+  expect(screen.getByRole('button', { name: 'Hide subtasks, 1 of 2 subtasks done' })).toBeEnabled()
+  expect(screen.getByRole('button', { name: 'Stop timer, 10 min' })).toBeDisabled()
+  fireEvent.click(screen.getByText('Trip'))
+  expect(screen.queryByPlaceholderText('Add subtask')).toBeNull()
+  expect(screen.queryByRole('button', { name: /^Start timer/ })).toBeNull()
+})
