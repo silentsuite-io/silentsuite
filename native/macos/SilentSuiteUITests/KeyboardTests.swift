@@ -270,6 +270,25 @@ final class KeyboardTests: AppTestCase {
         XCTAssertFalse(event("Still editing", in: app).exists)
     }
 
+    func testTabLeavesTheTaskList() {
+        let app = launchDemo()
+        app.typeKey("2", modifierFlags: [.command, .option])
+        XCTAssertTrue(text("Send the offer", in: app).waitForExistence(timeout: 5))
+        tabToControl("Outline, ", in: app)
+        for _ in 0..<3 { app.typeKey(.downArrow, modifierFlags: []) }
+        app.typeKey(.tab, modifierFlags: [])
+        tabToControl("Previous month", in: app)
+
+        text("Tax return", in: app).click()
+        let description = app.textViews["task-description"]
+        XCTAssertTrue(description.waitForExistence(timeout: 5))
+        let before = description.value as? String
+        description.click()
+        app.typeKey(.tab, modifierFlags: [])
+        waitForFocus("task-label")
+        XCTAssertEqual(description.value as? String, before)
+    }
+
     func testCancelClearWithKeyboard() {
         let app = launchDemo(arguments: ["--narrow-window"])
         openImport(app)

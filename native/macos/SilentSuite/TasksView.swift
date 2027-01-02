@@ -399,6 +399,8 @@ struct TasksView: View {
             Toggle(title, isOn: Binding(get: { task.progress == .completed }, set: { setDone(task, $0) }))
                 .toggleStyle(TaskCheck())
                 .disabled(!editable(task))
+                // Space and Return do this for the selected row. From a row macOS 27 does not let the Tab key go on.
+                .focusable(opened)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     Text(title).line(.sm).strikethrough(closed)
@@ -436,8 +438,10 @@ struct TasksView: View {
                 HStack(spacing: 12) {
                     IconButton(icon: .pencil, name: "Edit task", kind: .quiet, box: 24) { open(task.id) }
                         .disabled(state.changing.contains(task.id))
+                        .focusable(opened)
                     if editable(task) {
                         IconButton(icon: .x, name: "Delete task", kind: .quiet, box: 24) { remove(task) }
+                            .focusable(opened)
                     }
                 }
                 .opacity(active ? 1 : 0)
@@ -470,6 +474,12 @@ struct TasksView: View {
                     }
                     TextEditor(text: form.notes)
                         .focused($descriptionFocused)
+                        // It would write a tab into the text.
+                        .onKeyPress(keys: [.tab], phases: .down) { key in
+                            guard key.modifiers.isEmpty else { return .ignored }
+                            labelFocused = true
+                            return .handled
+                        }
                         .accessibilityLabel("Description")
                         .accessibilityIdentifier("task-description")
                         .scrollContentBackground(.hidden)
