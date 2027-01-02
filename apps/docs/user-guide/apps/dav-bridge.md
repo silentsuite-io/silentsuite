@@ -408,6 +408,8 @@ Run this on the agent's machine under its own operating system account, away fro
 silentsuite-bridge agent pair --label Desk --kinds events
 ```
 
+If it says that pairing did not start, other users can probably change one of the folders it needs. On Linux, run `chmod go-w ~/.local ~/.local/share` and try again.
+
 This command requests a separate DAV login and exits after pickup. It doesn't sign in to a SilentSuite account, open a browser, start a local server or publish shares. The owner still needs a signed-in publisher as described above.
 
 - Access defaults to `read_only`. Request `--access read_write` only if the agent needs to add, change or delete items. The owner can still choose Read only.
@@ -442,6 +444,12 @@ exported among `SILENTSUITE_LISTEN_ADDRESS`, `SILENTSUITE_LISTEN_PORT`,
 `SILENTSUITE_SERVER_HOSTS`, and `SILENTSUITE_ALLOW_REMOTE` into the `"network"` object of
 `settings.json`. All three platform entries read that same profile. Environment variables
 still take precedence over the persisted values whenever they are set.
+
+`settings.json` is in the Bridge data directory:
+
+- **Linux**: `~/.local/share/silentsuite-bridge`
+- **macOS**: `~/Library/Application Support/silentsuite-bridge`
+- **Windows**: `%LOCALAPPDATA%\SilentSuite\silentsuite-bridge`
 
 ```bash
 SILENTSUITE_LISTEN_ADDRESS=::1 SILENTSUITE_LISTEN_PORT=45123 silentsuite-bridge --install-autostart

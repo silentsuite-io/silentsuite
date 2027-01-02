@@ -135,6 +135,12 @@ fresh-volume recovery steps in the verified target’s `SELF-HOSTING.md`. The
 updater prints the path to those instructions, the backup and the saved source
 release. Keep the interrupted installation stopped.
 
+**If your server is gone,** you can restore a verified backup on a new, clean Docker
+host with the same steps: [Recover in fresh volumes](https://github.com/silentsuite-io/silentsuite/blob/main/self-host/SELF-HOSTING.md#recover-an-interrupted-upgrade-in-fresh-volumes).
+For `BACKUP`, use your backup directory. For `SOURCE`, [stage](./quick-start.md#_1-install)
+the release that made the backup. Afterwards sign in with an existing account and
+check its data before you point your domain at the new server.
+
 For other recovery situations:
 
 1. **Stop making it worse.** Take and preserve a fresh copy of whatever data

@@ -34,8 +34,9 @@ PostgreSQL image, and a server key stored outside `/data` are refused before
 sync is interrupted. [Prepare local Compose changes and proxy connections](https://github.com/silentsuite-io/silentsuite/blob/main/self-host/SELF-HOSTING.md#upgrading-to-a-new-version) before upgrading.
 
 If your installed updater already supports `upgrade`, choose a newer published
-release and run this from your installation directory. Replace `vX.Y.Z` with
-that release’s tag.
+[release](https://github.com/silentsuite-io/silentsuite/releases) and run this from
+your installation directory. Replace `vX.Y.Z` with that release’s tag, including an
+ending such as `-beta`.
 
 ```bash
 ./update.sh upgrade --version vX.Y.Z
@@ -45,7 +46,8 @@ An installed updater only accepts the server settings it knows. It refuses a
 release that adds others, with “The target changes the installed Compose
 services or resource bindings.” It stops before taking sync offline. Use the
 staged steps below for that upgrade. They are needed when you move from
-`v0.6.0-beta` or earlier to a later release. Also use them when upgrading from `v0.6.1-beta` to a release that adds the optional backup worker.
+`v0.6.0-beta` or earlier to a later release. Also use them when you move from
+`v0.6.1-beta` to `v0.6.2-beta` or later.
 
 Stage the published target with your installed installer, then run the updater
 from the staged release. The sibling directory must be new.
@@ -69,6 +71,11 @@ bash ../install-vX.Y.Z.sh --version vX.Y.Z --stage-only ../silentsuite-vX.Y.Z
 If staging stops with a message that the release is a draft or is missing files,
 run the same command again. Older installers sometimes misread the release
 details, and nothing is changed until every check passes.
+
+The installer and the updater ask GitHub about the release. GitHub allows 60 such
+requests per hour from one address. If they say that they could not look up the
+release, or that the release publisher could not be verified, although the tag and
+your connection are right, wait an hour and run the same command again.
 
 Stage-only checks the tag, manifest, checksum and archive. The upgrade verifies
 the published releases and registry images again before stopping the server.

@@ -29,6 +29,7 @@ There is no toggle to turn encryption on or off. Encryption is the architecture,
 The server knows:
 
 - That you have an account
+- The IP address of each device that connects
 - How much encrypted data is stored
 - How many items each collection holds, and how often each one changes
 - When data was last synced
@@ -40,11 +41,13 @@ Without connected calendars or External sharing, the server **cannot** see:
 - The contents of any event, contact, task, or note
 - The names of your calendars, address books, task lists, or notebooks
 
-Some account and sharing data is not encrypted: your username and email address, public keys, sign-up and last sign-in times, and who you share with. [What the server sees in Notes](./notes-server-sees.md) lists it in detail.
+Some account and sharing data is not encrypted: your username and email address, public keys, sign-up and last sign-in times, who you share with, and how your two-factor sign-in is set up. [What the server sees in Notes](./notes-server-sees.md) lists it in detail.
 
 ## What Happens If You Forget Your Password
 
 Since encryption keys are derived from your password and the server never has access to your keys, **there is no password reset**. If you forget your password, your data cannot be recovered.
+
+**Still signed in somewhere?** Don't log out there. First export your data under **Settings → Export**.
 
 We strongly recommend:
 

@@ -11,6 +11,8 @@ How to submit changes to SilentSuite.
 
 ### 1. Fork and Clone
 
+Press **Fork** on [GitHub](https://github.com/silentsuite-io/silentsuite), then clone your copy:
+
 ```bash
 git clone https://github.com/YOUR-USERNAME/silentsuite.git
 cd silentsuite
@@ -52,21 +54,7 @@ Open a pull request on GitHub against the protected `main` branch.
 
 ## PR Description
 
-Include in your PR description:
-
-- **What** the change does.
-- **Why** the change is needed (link the issue if there is one).
-- **How** to test it.
-
-You can also copy this short template and fill it in:
-
-```md
-## What changed?
-- Added/changed/fixed ...
-
-## How I checked it
-- Docs-only change / ran ... / not run because ...
-```
+GitHub fills in a template with **What changed**, **Why**, **How I checked it** and **Screenshots**. Link the issue if there is one.
 
 For docs-only PRs, it is okay to write `Docs-only change; no app tests run.` If you previewed the docs locally, mention that too.
 

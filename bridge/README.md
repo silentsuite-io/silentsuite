@@ -6,6 +6,10 @@ Connects to `server.silentsuite.io` by default, or your configured self-hosted s
 
 The Bridge works with Free, Premium and self-hosted accounts. On Free, you can edit one calendar, one address book and one task list. You can also accept one encrypted share.
 
+## Install
+
+Follow the [DAV bridge guide](https://docs.silentsuite.io/user-guide/apps/dav-bridge), or take a file from the [latest release](https://github.com/silentsuite-io/silentsuite/releases/latest).
+
 ## Account Commands
 
 The local dashboard at `http://localhost:37358/` is the normal place to set up and manage bridge accounts. `--login` is still available as a fallback or advanced path; it adds a new account or re-authenticates an existing account without removing other configured accounts.

@@ -36,10 +36,11 @@ The repository is a pnpm monorepo managed by Turborepo:
 | `packages/` | Shared packages used across apps |
 | `server/` | Etebase sync server |
 | `self-host/` | Docker Compose configuration for self-hosting |
-| `deploy/` | Deployment scripts, init scripts, runbooks |
 | `apps/docs/` | Documentation |
 | `android/` | Android sync adapter (Kotlin) |
 | `bridge/` | CalDAV/CardDAV bridge daemon (Python) |
+| `desktop/`, `native/`, `ios/` | Desktop and iOS code |
+| `contracts/` | Shared API contracts |
 
 ## Tech Stack
 
@@ -58,6 +59,6 @@ The repository is a pnpm monorepo managed by Turborepo:
 ## Key Design Principles
 
 1. **Encryption is the architecture, not a feature.** There is no unencrypted sync mode. Everything is E2EE by default. External sharing adds a separate readable copy of what you choose to share.
-2. **Open source by default.** All code is open. The encryption can be audited.
+2. **Open source by default.** All client and sync server code is open. The encryption can be audited.
 3. **No lock-in.** Standard Etebase protocol, not proprietary formats. Export anytime, self-host if you want.
 4. **Hosted or self-hosted.** Use the hosted service, or self-host to control the infrastructure that stores your encrypted data.

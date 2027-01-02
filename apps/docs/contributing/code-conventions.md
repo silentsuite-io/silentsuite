@@ -25,13 +25,14 @@ Style guide and patterns we follow in the SilentSuite codebase.
 
 - Use kebab-case for file names: `user-profile.tsx`, `auth-service.ts`.
 - Use PascalCase for component files when they export a single React component: `UserProfile.tsx`.
-- Test files live next to the code they test: `user-profile.test.ts`.
+- Put test files next to the code they test or in a `__tests__` folder there: `user-profile.test.ts`.
 
 ## Commits
 
 - Write clear, descriptive commit messages.
 - Use present tense: "Add feature" not "Added feature."
 - Reference issue numbers where applicable: "Fix login timeout (#42)."
+- Leave out lines that AI tools add, such as `Co-authored-by` or "Generated with". A check on your pull request rejects them.
 
 ## Linting
 

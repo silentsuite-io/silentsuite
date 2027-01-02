@@ -14,7 +14,7 @@ Note titles, note text and notebook names are encrypted on your device, and the 
 | Last-edited times | Not the stored value | It is encrypted, but the server sees when each save arrives. |
 | Note text | No | It is encrypted content. |
 | Notebook names, colors and descriptions | No | They are in encrypted metadata. |
-| Which collections are notebooks | Yes, in practice | The type is an opaque value, a code the server cannot decode, but all your notebooks share it, and the apps ask for the types in a fixed order: the web app asks for notebooks fourth, after calendars, task lists and address books, and Android lists them last in each request, which asks for all four types. The web app always lists notebooks, and the Android app lists them even while Notes is turned off there. |
+| Which collections are notebooks | Yes, in practice | The type is an opaque value, a code the server cannot decode, but all your notebooks share it, and the apps ask for the types in a fixed order: the web app asks for notebooks fourth, after calendars, task lists and address books, and Android asks for them fourth, after address books, calendars and task lists. The web app always lists notebooks, and the Android app lists them even while Notes is turned off there. |
 | Note and notebook IDs | Yes | Random IDs made on your device, with none of your text. They appear in request addresses. |
 | How many notebooks you have, and how many notes each one holds | Yes | Each note is a separate item in its notebook. |
 | How often each note changed | Yes | Each save adds a version, and earlier versions are kept. |
