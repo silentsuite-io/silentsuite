@@ -114,7 +114,7 @@ export function FreePlanDetails({ preview = false }: { preview?: boolean }) {
             </div>
             {storage !== null && <div role="progressbar" aria-label={t('storage')} aria-valuenow={storage}
               className="mt-2 h-2 overflow-hidden rounded-full bg-[rgb(var(--background))] ring-1 ring-[rgb(var(--border))]">
-              <div className={`h-full rounded-full ${storage >= 80 ? 'bg-amber-500' : 'bg-[rgb(var(--primary-text))]'}`} style={{ width: storage + '%' }} />
+              <div className={`h-full rounded-full ${storage >= 80 ? 'bg-amber-500' : 'bg-[rgb(var(--primary-text))] text-[rgb(var(--background))]'}`} style={{ width: storage + '%' }} />
             </div>}
           </div>
           <div className="flex items-center justify-between gap-3">
