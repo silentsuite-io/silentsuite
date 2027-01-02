@@ -38,6 +38,9 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.Interceptor
+import okhttp3.RequestBody
+import okio.BufferedSink
 import java.net.URI
 
 open class ChangeEncryptionPasswordActivity : BaseActivity() {
@@ -130,7 +133,7 @@ open class ChangeEncryptionPasswordActivity : BaseActivity() {
                         // The native SDK cannot add the second factor that a password change needs, so
                         // accounts with 2FA change it on the web. The declined challenge expires unused.
                         val mfa = MfaLoginInterceptor(MfaCodeProvider { _, _, _ -> null })
-                        val http = httpClient.okHttpClient.newBuilder().addInterceptor(mfa).build()
+                        val http = httpClient.okHttpClient.newBuilder().addInterceptor(mfa).addInterceptor(sendChangeOnce).build()
                         val client = EtebaseClientCertificates.client(applicationContext, http, settings.uri?.toString())
                         fun signIn(password: String) = loginForPasswordChange(settings) { username ->
                             com.etebase.client.Account.login(client, username, password)
@@ -253,6 +256,23 @@ open class ChangeEncryptionPasswordActivity : BaseActivity() {
     companion object {
         internal fun <T> loginForPasswordChange(settings: AccountSettings, login: (String) -> T): T =
             login(settings.username())
+
+        /**
+         * OkHttp sends a request again when its connection drops. A second change is refused, because the
+         * first one may have replaced the password, so a one-shot body lets the drop through instead.
+         * Unlike retryOnConnectionFailure(false), this still tries the server's other addresses.
+         */
+        internal val sendChangeOnce = Interceptor { chain ->
+            val request = chain.request()
+            val body = request.body
+            if (body == null || !request.url.encodedPath.endsWith("/authentication/change_password/")) chain.proceed(request)
+            else chain.proceed(request.newBuilder().method(request.method, object : RequestBody() {
+                override fun contentType() = body.contentType()
+                override fun contentLength() = body.contentLength()
+                override fun writeTo(sink: BufferedSink) = body.writeTo(sink)
+                override fun isOneShot() = true
+            }).build())
+        }
 
         /** The server may have saved the new password before its answer was lost: signing in with it tells. */
         internal fun <T> changeOrConfirm(current: T, change: (T) -> Unit, signIn: () -> T): T = try {
