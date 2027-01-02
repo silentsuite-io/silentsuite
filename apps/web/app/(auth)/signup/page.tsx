@@ -2984,6 +2984,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
       const context = emailContinuationRef.current?.context
       const invited = context?.requestId === annualOfferRequestId && context.hasReferral === true
       saveEmailProofContext({ email: recoveredSignupEmail, requestId: annualOfferRequestId,
+        ...(context?.requestId === annualOfferRequestId && context.desktop && { desktop: true }),
         ...((invited || annualOffer?.referralDays === 30) && { hasReferral: true }),
         keepsRequestId: true,
         wantsProductUpdates, rememberDevice, returnTo, expiresAt: Date.now() + 15 * 60_000 })

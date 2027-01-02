@@ -1581,10 +1581,10 @@ describe('email-link seven-day no-card continuation', () => {
   }
 
   /** Mount through a verified email link, choose the password once and reach plan selection. */
-  async function reachPlanScreen(checkoutToken = signedCheckoutIntent, selectedDisclosure?: AnnualDisclosure, referred: boolean | 'affiliate' = false, upfront = false) {
+  async function reachPlanScreen(checkoutToken = signedCheckoutIntent, selectedDisclosure?: AnnualDisclosure, referred: boolean | 'affiliate' = false, upfront = false, desktop = false) {
     const benefit = referred === true ? { referralDays: 30 } : {}
     localStorage.setItem('silentsuite-signup-email-proof', JSON.stringify({
-      [requestId]: { ...(referred && { hasReferral: true }), email: 'expiry@example.test', requestId, wantsProductUpdates: false, rememberDevice: false, returnTo: null, expiresAt: Date.now() + 60_000 },
+      [requestId]: { ...(referred && { hasReferral: true }), ...(desktop && { desktop: true }), email: 'expiry@example.test', requestId, wantsProductUpdates: false, rememberDevice: false, returnTo: null, expiresAt: Date.now() + 60_000 },
     }))
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const requestedProvider = init?.body ? JSON.parse(String(init.body)).provider : undefined
@@ -1871,7 +1871,8 @@ describe('email-link seven-day no-card continuation', () => {
   })
 
   it.each([false, 'affiliate'] as const)('continues cancellation with renewed same-request proof (invitation %s)', async invitation => {
-    await reachPlanScreen(signedCheckoutIntent, undefined, invitation)
+    const desktop = !invitation
+    await reachPlanScreen(signedCheckoutIntent, undefined, invitation, false, desktop)
     await chooseFreeTrial()
     const originalFetch = vi.mocked(fetch).getMockImplementation()!
     const renewedProof = signedAuthorityFixture('email-ownership', {}, { jti: '885a9c19-3e5e-4462-b4c1-1c32fc7ac612' })
@@ -1908,6 +1909,7 @@ describe('email-link seven-day no-card continuation', () => {
     expect(Object.keys(saved)).toEqual([requestId])
     expect(saved[requestId].keepsRequestId).toBe(true)
     expect(saved[requestId].hasReferral).toBe(invitation ? true : undefined)
+    expect(saved[requestId].desktop).toBe(desktop ? true : undefined)
     expect(saved[requestId]).not.toHaveProperty('password')
     expect(saved[requestId]).not.toHaveProperty('checkoutIntentToken')
     // Model following a NEW link; no real email delivery or server release is
@@ -1923,6 +1925,7 @@ describe('email-link seven-day no-card continuation', () => {
       cleanup()
     }
     proofRenewed = true
+    authState.prepareSignupDraft.mockClear()
     window.history.replaceState({}, '', `/signup?token=renewed-link-fixture&request_id=${requestId}`)
     render(<SignupPage />)
     await screen.findByRole('heading', { name: 'Choose your password' })
@@ -1935,6 +1938,7 @@ describe('email-link seven-day no-card continuation', () => {
     await screen.findByRole('radio', { name: /7-day free trial/i })
     expect(cancellationPayloads).toHaveLength(2)
     expect(cancellationPayloads[1]).toEqual({ ...cancellationPayloads[0], emailOwnershipToken: renewedProof })
+    expect(authState.prepareSignupDraft).toHaveBeenCalledWith('expiry@example.test', false, expect.any(Boolean), desktop)
     expect(authState.createEtebaseAccount).not.toHaveBeenCalled()
     expect(authState.provisionAnnualNoCard).not.toHaveBeenCalled()
     expect(authState.startAnnualSignupPayment).not.toHaveBeenCalled()
