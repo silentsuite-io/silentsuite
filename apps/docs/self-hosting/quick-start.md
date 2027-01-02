@@ -200,10 +200,9 @@ enter the installation password the installer printed. It is saved as
 `ETEBASE_OWNER_PASSWORD` in `.env`, and every sign-up needs it. Then sign in on the
 mobile app with `https://sync.example.com` as the server address. Skip the steps below.
 
-**Otherwise**, sign up from the hosted web app or the mobile app and point it at
-your server:
+**Otherwise**, sign up in the hosted web app and point it at your server:
 
-1. Open [app.silentsuite.io](https://app.silentsuite.io) or the SilentSuite mobile app.
+1. Open [app.silentsuite.io](https://app.silentsuite.io) in a browser.
 2. On the signup page, expand **Advanced Settings**.
 3. Enter the one-time signup URL printed by the installer as the server URL, for example
    `https://sync.example.com/?bootstrap_token=YOUR_TOKEN`.
@@ -211,7 +210,7 @@ your server:
    account, not a server administrator.
 
 After the first account exists the bootstrap token is no longer needed; use the
-plain domain (`https://sync.example.com`) in your other apps.
+plain domain (`https://sync.example.com`) in your other apps. On Android, tap **Own server**.
 
 Your data is end-to-end encrypted by default. [External sharing](../user-guide/external-sharing.md) is optional. The server keeps a readable copy of each collection you share with an outside app. For scheduling, it keeps combined busy times and bookings instead.
 

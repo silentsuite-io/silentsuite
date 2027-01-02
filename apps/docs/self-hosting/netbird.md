@@ -89,7 +89,13 @@ Things to watch:
 
   With filtering in place, `curl` should time out or be refused. Any HTTP response, even a `301`, means the port is reachable without NetBird.
 - **Startup order.** Docker can only bind to the NetBird IP once NetBird has brought its interface up. If the server container fails to start after a reboot, check `docker compose ps`. Once `netbird status` shows the machine connected, start it again with `docker compose up -d server`.
-- **Remove `docker-gateway` from `TRUSTED_PROXY_IPS`** once the port is published on the NetBird IP, unless a proxy on this machine still needs it. Normally tunnel peers keep their own addresses, but on some Docker setups (rootless Docker, or Docker without its iptables rules) every published-port connection arrives from the gateway, and trusting it would then trust every peer. If you keep it, run the pre-trust log check in common step 3 from another peer first and confirm that peer's own address shows up.
+- **Remove `docker-gateway` from `TRUSTED_PROXY_IPS`** once the port is published on the NetBird IP, unless a proxy on this machine still needs it. Normally tunnel peers keep their own addresses, but on some Docker setups (rootless Docker, or Docker without its iptables rules) every published-port connection arrives from the gateway, and trusting it would then trust every peer. If you keep it, run this from another peer that isn't your proxy:
+
+  ```bash
+  curl -sS -D - -o /dev/null -H 'Host: sync.example.com' -H 'X-Forwarded-Proto: https' http://100.x.y.z:3735/
+  ```
+
+  A `301` is right. A `200` means the server trusts every peer: remove `docker-gateway`.
 - **Future upgrades.** Plan for a break in access over NetBird. Make a verified backup, save your port mapping separately and restore the original `docker-compose.yml` from the currently installed release. Run `docker compose up -d` and check the server locally. Follow the normal upgrade steps, then apply the NetBird mapping to the new file, run `docker compose up -d server` and test access from a peer. Keep your firewall rules in place throughout.
 
 ### 3. Tell SilentSuite which proxy to trust
@@ -110,11 +116,17 @@ Which address to trust depends on how the proxy connects:
 | Proxy installed on the SilentSuite host (B1) | Docker's gateway address, covered by `docker-gateway` (see below) |
 | Proxy container on SilentSuite's Docker network (B1) | The proxy container's IP on that network |
 
-If the HTTPS check in [Check your setup](#check-your-setup) already returns `200`, the proxy is trusted and there's nothing to change. Otherwise, confirm the address in the server log, and read it at the right moment. The server only swaps the logged address for a forwarded one when the connection comes from an address already in `TRUSTED_PROXY_IPS`. So while the new proxy isn't trusted yet, the log shows where the connection really came from:
+If the HTTPS check in [Check your setup](#check-your-setup) already returns `200`, the proxy is trusted and there's nothing to change. Otherwise:
 
-1. Finish your path's setup below, then open your sync URL once through the proxy.
-2. In the install directory, run `docker compose logs --tail 20 server`. Request lines look like `100.92.10.4:51234 - "GET / HTTP/1.1" 301`. The part before the colon is the connecting address.
-3. Check that the address fits the table above. A public internet address, or the address of the phone or laptop you tested from, is a visitor, not your proxy. Don't trust it.
+1. Finish your path's setup below.
+2. Find the proxy's address. For a proxy on another NetBird peer, run `netbird status` on that machine. For a proxy container, use the `docker inspect` command in [B1](#b1-private-proxy-on-the-silentsuite-machine-peers-only). The server doesn't log visitors, so its log can't show the address.
+3. If you can't look on the proxy itself, as with NetBird's managed proxy, watch who connects through the tunnel. On the SilentSuite machine, start this, then open your sync URL through the proxy:
+
+   ```bash
+   sudo tcpdump -ni any 'tcp dst port 3735 and net 100.64.0.0/10'
+   ```
+
+   The address before the `>` is the one that connects. If your NetBird network uses another range, put that in the command. Ignore the addresses of your own phone and laptop.
 4. Add the proxy's exact address to `.env`, keeping any entries you still need:
 
    ```bash
@@ -127,9 +139,9 @@ If the HTTPS check in [Check your setup](#check-your-setup) already returns `200
    docker compose up -d --force-recreate server
    ```
 
-Once the proxy is trusted, its log lines show the visitor's address instead, with or without a port number. So don't use later log lines to choose addresses to trust, and don't read too much into the port. Whether HTTPS is recognised shows up in the HTTPS check (`200` rather than `301`), not in the log.
+Run the HTTPS check again. `200` means the server accepts the proxy.
 
-Trust one exact address. Don't use `*`. Don't use the whole NetBird range either: every peer on your network has an address in it, and any of them could then fake the header. A proxy installed on the same machine that connects through `127.0.0.1:3735` shows up as Docker's network gateway (often `172.x.0.1`), not `127.0.0.1`. The installer trusts it with the `docker-gateway` entry in `TRUSTED_PROXY_IPS`, which the server turns into the gateway address when it starts. That is safe with the loopback-only port mapping, because only programs on this machine come in that way. An install made by an older installer has only `127.0.0.1`; add `,docker-gateway` to that line, or the exact gateway address from the log. If the proxy's address changes later, for example when a proxy container is recreated, the redirects come back; repeat the check.
+Trust one exact address. Don't use `*`. Don't use the whole NetBird range either: every peer on your network has an address in it, and any of them could then fake the header. A proxy installed on the same machine that connects through `127.0.0.1:3735` shows up as Docker's network gateway (often `172.x.0.1`), not `127.0.0.1`. The installer trusts it with the `docker-gateway` entry in `TRUSTED_PROXY_IPS`, which the server turns into the gateway address when it starts. That is safe with the loopback-only port mapping, because only programs on this machine come in that way. An install made by an older installer has only `127.0.0.1`; add `,docker-gateway` to that line, or the exact gateway address. If the proxy's address changes later, for example when a proxy container is recreated, the redirects come back; repeat these steps.
 
 Don't fix a redirect by turning HTTPS enforcement off. The apps expect `https://`, and the trusted address above is the safe fix.
 
@@ -150,7 +162,7 @@ NetBird's proxy holds the certificate, accepts HTTPS from clients and forwards r
    - **Pass Host Header:** on. Without it, NetBird sends the target's address as the host name, and the server either rejects the request or redirects the browser to that internal address.
    - **Rewrite Redirects:** optional. It doesn't replace common step 3.
    - **Authentication:** see below.
-4. Complete common step 3. When the target connects straight to the peer, NetBird documents that the server sees the proxy's NetBird IP. Read the exact address from the log before you trust it, as described there.
+4. Complete common step 3. When the target connects straight to the peer, NetBird documents that the server sees the proxy's NetBird IP. Find the exact address as described there.
 5. Run the [checks](#check-your-setup).
 
 **Authentication on the service.** Don't turn on NetBird's SSO, password or PIN protection for the sync service. These are browser login screens in front of every request. The SilentSuite apps talk to the server's API directly and can't get past them, so sync fails. SilentSuite's own sign-in still protects accounts. Leaving those login screens off doesn't make the service private: without the options below, anyone on the internet can reach it, the same as any public sync server. If you want to limit who can reach the server at the network level, you have two options:
@@ -188,7 +200,7 @@ For example, a small public VPS runs Caddy and is a NetBird peer, and SilentSuit
 - **DNS:** the domain's `A` record points at the VPS's public IP. The normal Let's Encrypt setup works there.
 - **SilentSuite port:** do common step 2 on the SilentSuite machine, then point the proxy at `http://<SilentSuite NetBird IP>:3735` instead of `localhost:3735`.
 - **Headers:** the proxy must pass the original `Host` and send `X-Forwarded-Proto: https`. The nginx example sets both explicitly. Caddy does both by default when the upstream is plain HTTP. For Traefik, check its host-header and forwarded-header settings.
-- **Trust:** `TRUSTED_PROXY_IPS` gets the VPS's NetBird IP (shown by `netbird status` on the VPS). Confirm it with the pre-trust log check in common step 3.
+- **Trust:** `TRUSTED_PROXY_IPS` gets the VPS's NetBird IP (shown by `netbird status` on the VPS).
 - **Access policies:** a NetBird access policy that allows only the VPS peer to reach port 3735 keeps the rest of your mesh out of the tunnel path. Traffic that bypasses NetBird is a separate question; see the binding note in common step 2.
 
 ## Check your setup
@@ -209,16 +221,14 @@ curl -sS -D - -o /dev/null -H 'Host: sync.example.com' http://100.x.y.z:3735/
 
 Here a `301` with `location: https://sync.example.com/` is the expected answer. It shows the server is reachable and that it redirects requests that aren't from a trusted proxy. A connection error or timeout means the problem is reachability (common step 2 or NetBird policies).
 
-If you're still working out which address to trust, use the log check in common step 3, before adding the proxy to `TRUSTED_PROXY_IPS`.
-
-**When sharing output with anyone,** replace your domain and IPs with placeholders. Never share `.env`, `etebase-server.ini`, passwords or tokens. The first-signup URL contains `?bootstrap_token=...`, and that token can appear in server logs, so remove it from anything you paste.
+**When sharing output with anyone,** replace your domain and IPs with placeholders. Never share `.env`, `etebase-server.ini`, passwords or tokens. The first-signup URL contains `?bootstrap_token=...`, and that token can appear in your proxy's logs, so remove it from anything you paste.
 
 ## Troubleshooting
 
 | What you see | Likely cause | Fix |
 |---|---|---|
 | Browser lands on an internal IP or `localhost` | NetBird's **Pass Host Header** is off, so the server builds its HTTPS redirect from the target address; or the domain uses registrar URL forwarding | Turn on Pass Host Header and complete common step 3; use an `A`/`CNAME` record instead of URL forwarding |
-| "Too many redirects", or `301` back to the same `https://` URL | SilentSuite doesn't trust the proxy's address, so it ignores `X-Forwarded-Proto` | Common step 3: add the proxy's exact address (from your topology, confirmed with the pre-trust log check) to `TRUSTED_PROXY_IPS`, recreate the server; on self-hosted NetBird set `NB_PROXY_FORWARDED_PROTO=https` |
+| "Too many redirects", or `301` back to the same `https://` URL | SilentSuite doesn't trust the proxy's address, so it ignores `X-Forwarded-Proto` | Common step 3: add the proxy's exact address (see the table there) to `TRUSTED_PROXY_IPS`, recreate the server; on self-hosted NetBird set `NB_PROXY_FORWARDED_PROTO=https` |
 | `400 Invalid host header` / "Invalid HTTP_HOST" | The name in the request isn't in `[allowed_hosts]`, often because Pass Host Header is off or a NetBird-provided domain wasn't added | Turn on Pass Host Header; add the public name (not an internal IP) to `[allowed_hosts]` and `docker compose restart server` |
 | `502`, timeout, or "connection refused" through NetBird | The server is still published on `127.0.0.1` only, the container didn't start after a reboot, the target port is wrong, a NetBird policy blocks the peer, or a proxy container forwards to `127.0.0.1` | Common step 2; `docker compose ps`; check target type/port; for a proxy container use `silentsuite-server:3735` (see B1); check NetBird policies and NetBird's [troubleshooting guide](https://docs.netbird.io/manage/reverse-proxy/troubleshooting) |
 | Website loads in a browser but the apps can't sign in or sync | NetBird SSO, password or PIN is enabled on the service, or the device isn't on the mesh with NetBird-Only Access | Turn off those login methods for the sync service; connect the device to NetBird |

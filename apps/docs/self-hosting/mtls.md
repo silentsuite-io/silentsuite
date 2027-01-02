@@ -36,7 +36,9 @@ openssl pkcs12 -export -inkey device-key.pem -in device-cert.pem \
 
 Give the reverse proxy the client CA certificate and a list of the device certificates you allow. Keep using a server certificate that clients trust for your hostname.
 
-For Caddy, add `tls` to your existing site block. Put each permitted `device-cert.pem` into `allowed-devices.pem`, one after another. Mount both files where Caddy can read them. Keep the sync server reachable only through the proxy.
+For Caddy, you need version 2.10.1 or later. Check with `caddy version`. Debian and Ubuntu often ship an older one; then use [Caddy's own packages](https://caddyserver.com/docs/install).
+
+Add `tls` to your existing site block. Put each permitted `device-cert.pem` into `allowed-devices.pem`, one after another. Mount both files where Caddy can read them. Keep the sync server reachable only through the proxy.
 
 ```text
 sync.example.com {
@@ -68,6 +70,8 @@ curl --cert device-chain.pem --key device-key.pem \
     https://sync.example.com/api/v1/authentication/is_etebase/
 ```
 
+The first command must end with an error such as `certificate required`. The second must answer without one.
+
 Caddy still gets and renews the server certificate automatically. Client authentication only applies to TLS connections to your site, so keep the ACME challenge reachable: port 80 for the HTTP challenge, or a DNS challenge with your DNS provider.
 
 Android connects over HTTP/1.1 when it uses a client certificate, because HTTP/2 does not allow the proxy to ask for a certificate after the request path is known. Caddy keeps HTTP/1.1 enabled by default. If you set the `protocols` option, keep `h1` in it.
@@ -86,7 +90,7 @@ Forgetting a certificate selection in SilentSuite or the Bridge does not revoke 
 ## Client certificates on Android {#android}
 
 1. Import the device identity, including its private key, as a PKCS#12 client certificate in Android's credential settings.
-2. In SilentSuite, open **Sign in**, expand **Advanced**, and enter the HTTPS server URL.
+2. In SilentSuite, tap **Own server**, enter the HTTPS server URL and tap **Continue**.
 3. Tap **Choose client certificate** and select the identity in Android's certificate picker. Then sign in normally.
 
 SilentSuite remembers the selected KeyChain identity for that HTTPS hostname and port and uses it for background sync. Every account on that hostname and port shares it. When the server uses a private CA, make sure SilentSuite trusts the server certificate.
@@ -95,11 +99,9 @@ To replace or remove the selection later, open **Settings › Advanced › Clien
 
 If background sync fails because the server needs a certificate or rejected the selected one, SilentSuite shows a notification. Tap it to open **Client certificate** and choose a valid identity. Unsynced changes stay on the device and sync after that.
 
-The optional in-app web calendar is available for hosted accounts. For web access to a self-hosted account, use the browser setup below.
-
 ## Client certificates for the desktop Bridge {#desktop-bridge}
 
-The Bridge uses one client identity for one server URL. Add it to `settings.json` in the Bridge data directory, either as a PKCS#12 file:
+The Bridge uses one client identity for one server URL. Add it to `settings.json` in the Bridge data directory. That is `~/.local/share/silentsuite-bridge` on Linux, `~/Library/Application Support/silentsuite-bridge` on macOS and `%LOCALAPPDATA%\silentsuite\silentsuite-bridge` on Windows. Use either a PKCS#12 file:
 
 ```json
 {
@@ -160,26 +162,7 @@ The Bridge's Etebase SDK connects through a private listener on loopback, and th
 
 Serve the web app and the sync API on the **same HTTPS origin**. The browser uses its installed client identity for both page loads and sync requests. The hosted app at `app.silentsuite.io` accesses self-hosted servers cross-origin, where browser rules for client certificates on preflight requests vary.
 
-Build and run the web app from the same release as your sync server. An empty server URL tells the self-hosted build to use the browser's current origin.
-
-```sh
-docker build -f Dockerfile.web \
-    --build-arg NEXT_PUBLIC_SELF_HOSTED=true \
-    --build-arg NEXT_PUBLIC_ETEBASE_SERVER_URL= \
-    -t silentsuite-web .
-docker run -d --name silentsuite-web -p 127.0.0.1:3000:3000 silentsuite-web
-```
-
-In the Caddy site above, replace the single `reverse_proxy` line with these handlers. Keep the same TLS client authentication settings.
-
-```text
-handle /api/v1/* {
-    reverse_proxy 127.0.0.1:3735
-}
-handle {
-    reverse_proxy 127.0.0.1:3000
-}
-```
+Let the installer run the web app on your server, or [add it later](./updating.md#adding-the-web-app). Then replace the single `reverse_proxy` line in the Caddy site above with the two `handle` blocks from [Host the web app too](./quick-start.md#host-the-web-app-too). Keep the same TLS client authentication settings.
 
 Install the client identity in the browser or operating system certificate store, then open `https://sync.example.com` and select that identity if prompted.
 

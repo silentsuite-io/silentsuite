@@ -33,9 +33,8 @@ SilentSuite self-hosting runs two containers on a single Docker network, plus an
 
 The Compose file references no mutable image tag. The repository Compose file pins PostgreSQL 16.16-alpine to
 `postgres@sha256:81e77a4833487b8132fe4b00bedd39dc3f74b8641e387f19312a48f7de218c2e`, and the server image comes from `SILENTSUITE_SERVER_IMAGE`, which the
-installer writes as the release's immutable index digest. New installs use 16.16 only
-once a published release bundle includes that Compose file; earlier bundles keep
-the reviewed 16.9-alpine digest. Moving a tag upstream
+installer writes as the release's immutable index digest. Installs older than v0.6.2-beta can
+still run 16.9. Moving a tag upstream
 cannot change what your instance runs.
 
 ## Network and Security
@@ -50,10 +49,10 @@ cannot change what your instance runs.
 
 No. The sync server is enough. Users can access SilentSuite through:
 
-- **[app.silentsuite.io](https://app.silentsuite.io)** -- the hosted web app (works with any SilentSuite server)
+- **[app.silentsuite.io](https://app.silentsuite.io)** -- the hosted web app (works with a server set up by the installer)
 - **SilentSuite mobile apps** -- available for Android. iOS is not supported yet; a native app is planned.
 
-Both support entering a custom server URL in Advanced Settings during signup or login. This keeps your server small (2 containers).
+Create the account in the browser and enter your server URL in **Advanced Settings**. On Android, tap **Own server** and sign in. This keeps your server small (2 containers).
 
 If you would rather not depend on app.silentsuite.io, answer yes when the installer asks about the web app. It then runs on your server at your own domain. See [Host the web app too](./quick-start.md#host-the-web-app-too).
 

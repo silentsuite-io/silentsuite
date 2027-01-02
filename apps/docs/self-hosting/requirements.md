@@ -18,7 +18,7 @@ Before you begin, make sure you have the following.
 
 ```bash
 docker --version         # Should show 24.x or higher
-docker compose version   # Should show v2.x
+docker compose version   # Should show v2.x or higher
 ```
 
 If Docker is not installed, follow the [official Docker Engine installation guide](https://docs.docker.com/engine/install/).
