@@ -2632,6 +2632,8 @@
     "discardTitle": "Scartare il contatto?",
     "discardMessage": "I dati inseriti andranno persi.",
     "discard": "Scarta",
+    "moveFailed": "Contatto non spostato. Riprova dopo la prossima sincronizzazione.",
+    "moveUnconfirmed": "Spostamento non confermato: il contatto potrebbe trovarsi in entrambe le rubriche. Controlla dopo la prossima sincronizzazione.",
     "deleteConfirmTitle": "Eliminare il contatto?",
     "deleteConfirmMessage": "«{name}» verrà eliminato definitivamente insieme a tutte le sue informazioni.",
     "deleteConfirmMessageApp": "«{name}» verrà eliminato da tutti i tuoi dispositivi. Puoi ripristinarlo in Impostazioni → Diagnostica.",

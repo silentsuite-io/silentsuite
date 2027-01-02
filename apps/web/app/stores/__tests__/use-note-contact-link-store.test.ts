@@ -33,6 +33,7 @@ const transport = vi.hoisted(() => ({
   read: vi.fn(),
   setLinked: vi.fn(),
   remapNote: vi.fn(),
+  remapContact: vi.fn(),
 }))
 
 vi.mock('@silentsuite/core', async (importOriginal) => ({
@@ -128,6 +129,10 @@ beforeEach(() => {
     remapNote: async (source: NoteContactPair['note'], destination: NoteContactPair['note']) => {
       guards.assertWritable()
       return transport.remapNote(source, destination)
+    },
+    remapContact: async (source: NoteContactPair['contact'], destination: NoteContactPair['contact']) => {
+      guards.assertWritable()
+      return transport.remapContact(source, destination)
     },
   }))
 })
@@ -300,6 +305,17 @@ describe('private Notes and Contacts link session', () => {
     await useNoteContactLinkStore.getState().refresh()
     expect(transport.remapNote.mock.calls).toEqual([[pair.note, destination], [pair.note, destination]])
     expect(useNoteContactLinkStore.getState().pairs).toEqual([{ ...pair, note: destination }])
+  })
+
+  it('follows a contact moved to another address book', async () => {
+    await start()
+    const destination = { collectionUid: 'destination', itemUid: 'moved-contact' }
+    transport.remapContact.mockResolvedValue([{ ...pair, contact: destination }])
+    noteContactLinkMoveCommitted({ epoch: getAccountEpoch(), domain: 'contacts', source: pair.contact, destination })
+    await useNoteContactLinkStore.getState().refresh()
+    expect(transport.remapContact.mock.calls).toEqual([[pair.contact, destination]])
+    expect(transport.remapNote).not.toHaveBeenCalled()
+    expect(useNoteContactLinkStore.getState().pairs).toEqual([{ ...pair, contact: destination }])
   })
 })
 

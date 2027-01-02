@@ -2632,6 +2632,8 @@
     "discardTitle": "Discard contact?",
     "discardMessage": "What you typed will be lost.",
     "discard": "Discard",
+    "moveFailed": "Contact not moved. Try again after the next sync.",
+    "moveUnconfirmed": "Move not confirmed: the contact may be in both address books. Check after the next sync.",
     "deleteConfirmTitle": "Delete contact?",
     "deleteConfirmMessage": "\"{name}\" will be permanently deleted along with all their information.",
     "deleteConfirmMessageApp": "\"{name}\" will be deleted on all your devices. You can restore it under Settings → Diagnostics.",

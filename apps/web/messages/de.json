@@ -2632,6 +2632,8 @@
     "discardTitle": "Kontakt verwerfen?",
     "discardMessage": "Deine Eingaben gehen verloren.",
     "discard": "Verwerfen",
+    "moveFailed": "Kontakt nicht verschoben. Versuche es nach der nächsten Synchronisierung erneut.",
+    "moveUnconfirmed": "Verschieben nicht bestätigt: Der Kontakt ist möglicherweise in beiden Adressbüchern. Prüfe das nach der nächsten Synchronisierung.",
     "deleteConfirmTitle": "Kontakt löschen?",
     "deleteConfirmMessage": "„{name}“ wird mit allen zugehörigen Angaben endgültig gelöscht.",
     "deleteConfirmMessageApp": "„{name}“ wird auf allen deinen Geräten gelöscht. Wiederherstellen kannst du den Kontakt unter Einstellungen → Diagnose.",

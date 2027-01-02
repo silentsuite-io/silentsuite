@@ -26,7 +26,7 @@ export function resetNoteContactLinks(): void {
 }
 
 export function tracksLinkMoves(domain = 'notes'): boolean {
-  return domain === 'notes' || !!current?.allDomains?.()
+  return domain === 'notes' || domain === 'contacts' || !!current?.allDomains?.()
 }
 
 export function noteContactLinkMoveCommitted(move: LinkMove): void {
