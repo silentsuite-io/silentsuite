@@ -93,7 +93,7 @@ fn main() -> glib::ExitCode {
     app.run_with_args(&arguments)
 }
 
-fn is_given(option: &str) -> bool {
+pub fn is_given(option: &str) -> bool {
     std::env::args().any(|argument| argument == option)
 }
 

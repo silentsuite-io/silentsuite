@@ -1,6 +1,7 @@
 //! The notes: on the left their list, on the right the one that is open, which is saved by itself.
 
 use std::cell::{Cell, OnceCell, RefCell};
+use std::future::Future;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -34,6 +35,14 @@ struct Open {
     is_outdated: bool,
     /// It waits for the server.
     is_waiting: bool,
+    /// The fields show all of it as it is. Otherwise a save would change what nobody touched.
+    is_whole: bool,
+}
+
+impl Open {
+    fn can_change(&self) -> bool {
+        self.stored.can_write && self.is_whole
+    }
 }
 
 pub struct NotesPage {
@@ -62,6 +71,8 @@ pub struct NotesPage {
     /// The fields are being filled by the app and not by the user.
     filling: Cell<bool>,
     saving: Cell<bool>,
+    /// How many answers are awaited that bring another note into the fields.
+    holds: Cell<u32>,
     timer: RefCell<Option<glib::SourceId>>,
     sign_in: OnceCell<Box<dyn Fn()>>,
 }
@@ -163,6 +174,7 @@ impl NotesPage {
             notebooks: RefCell::default(),
             filling: Cell::default(),
             saving: Cell::default(),
+            holds: Cell::default(),
             timer: RefCell::default(),
             sign_in: OnceCell::new(),
         });
@@ -394,13 +406,35 @@ impl NotesPage {
         if !self.save().await {
             return;
         }
-        match self.client.note_details(id).await {
+        match self.hold(self.client.note_details(id)).await {
             Ok(details) => self.set_open(details),
             Err(error) => {
                 let what = "This note cannot be opened";
                 question::say(&self.root, what, &message(&error)).await;
             }
         }
+    }
+
+    /// Nothing can be typed until the answer is there, because it replaces what the fields say.
+    async fn hold<T>(&self, answer: impl Future<Output = T>) -> T {
+        self.holds.set(self.holds.get() + 1);
+        self.allow_typing();
+        let answer = answer.await;
+        // The made-up account answers at once, a server does not.
+        if crate::is_given("--demo") && crate::is_given("--slow-notes") {
+            glib::timeout_future(Duration::from_secs(6)).await;
+        }
+        self.holds.set(self.holds.get() - 1);
+        self.allow_typing();
+        answer
+    }
+
+    fn allow_typing(&self) {
+        let can_change = self.open.borrow().as_ref().is_some_and(Open::can_change);
+        let can_type = can_change && self.holds.get() == 0;
+        self.title.set_editable(can_type);
+        self.body.set_editable(can_type);
+        self.body.set_cursor_visible(can_type);
     }
 
     fn text(&self) -> String {
@@ -431,16 +465,16 @@ impl NotesPage {
         let can_write = details.can_write;
         let saved = details.draft.clone();
         self.fill(&saved);
+        let is_whole = self.title.text() == saved.title && self.text() == saved.text;
         self.open.replace(Some(Open {
             stored: details,
             saved,
             is_outdated: false,
             is_waiting: false,
+            is_whole,
         }));
-        self.title.set_editable(can_write);
-        self.body.set_editable(can_write);
-        self.body.set_cursor_visible(can_write);
-        self.read_only.set_visible(!can_write);
+        self.allow_typing();
+        self.read_only.set_visible(!can_write || !is_whole);
         self.delete.set_visible(can_write);
         self.notice.set_visible(false);
         self.say_state("");
@@ -451,11 +485,11 @@ impl NotesPage {
 
     fn fill(&self, draft: &NoteDraft) {
         self.filling.set(true);
-        self.title.set_text(&draft.title);
+        self.title.set_text(&shown(&draft.title));
         let buffer = self.body.buffer();
         // Undo must not bring back the text of another note.
         buffer.begin_irreversible_action();
-        buffer.set_text(&draft.text);
+        buffer.set_text(&shown(&draft.text));
         buffer.end_irreversible_action();
         buffer.place_cursor(&buffer.start_iter());
         self.filling.set(false);
@@ -493,7 +527,7 @@ impl NotesPage {
     /// What the fields say, if that is not what is stored.
     fn unsaved(&self) -> Option<NoteDraft> {
         let open = self.open.borrow();
-        let open = open.as_ref().filter(|open| open.stored.can_write)?;
+        let open = open.as_ref().filter(|open| open.can_change())?;
         let typed = NoteDraft {
             notebook_id: open.saved.notebook_id.clone(),
             title: self.title.text().into(),
@@ -647,7 +681,11 @@ impl NotesPage {
                     let open = open.as_mut();
                     open.is_some_and(|open| std::mem::take(&mut open.is_waiting))
                 };
-                if was_waiting && !has_typed {
+                if has_typed {
+                    // It can be saved over this version again.
+                    self.notice.set_visible(false);
+                    self.typed();
+                } else if was_waiting {
                     self.say_state("Saved");
                 }
             }
@@ -678,7 +716,7 @@ impl NotesPage {
             title: String::new(),
             text: String::new(),
         };
-        let answer = self.client.create_note(draft, None).await;
+        let answer = self.hold(self.client.create_note(draft, None)).await;
         let why = match answer {
             Ok(answer) => match (answer.result, answer.current) {
                 (_, Some(note)) => {
@@ -687,6 +725,7 @@ impl NotesPage {
                     return self.title.select_region(0, -1);
                 }
                 (SaveResult::Refused { reason, .. }, None) => refusal(reason).to_owned(),
+                (SaveResult::Conflict, None) => "Try again.".to_owned(),
                 // It is there, and comes into the list.
                 _ => return,
             },
@@ -702,7 +741,9 @@ impl NotesPage {
         }
         self.say_state("Saving a copy…");
         let id = self.open_id();
-        let answer = self.client.create_note(as_copy(draft), None).await;
+        let answer = self
+            .hold(self.client.create_note(as_copy(draft), None))
+            .await;
         self.saving.set(false);
         if self.open_id() != id {
             return;
@@ -715,6 +756,9 @@ impl NotesPage {
                     self.body.grab_focus();
                 }
                 (SaveResult::Refused { reason, .. }, None) => self.say_problem(refusal(reason)),
+                (SaveResult::Conflict, None) => {
+                    self.say_problem("The copy was not saved. Your text is still here.");
+                }
                 // It is stored, so a second one must not be made.
                 _ => self.close(),
             },
@@ -730,7 +774,7 @@ impl NotesPage {
         if self.saving.get() || self.open_id().as_ref() != Some(&id) {
             return;
         }
-        match self.client.note_details(id).await {
+        match self.hold(self.client.note_details(id)).await {
             Ok(note) => self.set_open(note),
             Err(_) => self.close(),
         }
@@ -774,7 +818,14 @@ impl NotesPage {
         };
         question::say(&self.root, "The note was not deleted", &why).await;
         self.refresh().await;
+        // What was typed before is saved after all.
+        self.typed();
     }
+}
+
+/// GTK takes no text with a NUL character in it.
+fn shown(text: &str) -> String {
+    text.replace('\0', "\u{fffd}")
 }
 
 /// The name that the web app gives a copy. It is never there twice.
@@ -791,12 +842,12 @@ fn as_copy(mut draft: NoteDraft) -> NoteDraft {
 
 fn row(note: &NoteEntry, book: Option<&ItemList>) -> gtk::ListBoxRow {
     let title = if note.title.trim().is_empty() {
-        "Untitled"
+        "Untitled".to_owned()
     } else {
-        &note.title
+        shown(&note.title)
     };
     let head = gtk::Box::builder().spacing(8).build();
-    let name = title_label(title);
+    let name = title_label(&title);
     name.set_hexpand(true);
     name.add_css_class("note-name");
     head.append(&name);
@@ -816,7 +867,7 @@ fn row(note: &NoteEntry, book: Option<&ItemList>) -> gtk::ListBoxRow {
         under.append(&name);
         under.append(&gtk::Label::new(Some("·")));
     }
-    let excerpt = one_line(&note.excerpt);
+    let excerpt = one_line(&shown(&note.excerpt));
     under.append(&title_label(&excerpt));
 
     let words = gtk::Box::builder()
@@ -836,7 +887,7 @@ fn row(note: &NoteEntry, book: Option<&ItemList>) -> gtk::ListBoxRow {
         .name(format!("{} note", note.id))
         .css_classes(["note-row"])
         .build();
-    let mut spoken = vec![title.to_owned(), edited];
+    let mut spoken = vec![title, edited];
     spoken.extend(book.map(|book| book.name.clone()));
     if note.waiting {
         spoken.push("Not synced yet".to_owned());
