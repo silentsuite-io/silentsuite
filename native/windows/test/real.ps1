@@ -1841,6 +1841,27 @@ Check 'moved note survives restart and returns with the same Markdown' {
     Assert ((Get-Stored '## Packed oats' 'notes').content -ceq '## Packed oats') 'unlink left Markdown untouched'
 }
 
+Check 'a note with a NUL character keeps all its text' {
+    Open-Section 'Notes'
+    $uid = node -e "process.stdout.write('One\0two')" | node $otherClient notes add
+    Invoke-Element (Wait-Id 'SyncButton')
+    Wait-Line 'fixture' | Out-Null
+    Open-Line 'fixture' 'NoteBody'
+    Invoke-Element (Wait-Name 'Edit note' $types::Button)
+    $box = Wait-Id 'BodyBox'
+    $isReadOnly = (Get-Pattern $box ([Windows.Automation.ValuePattern]::Pattern)).Current.IsReadOnly
+    Write-Host "The box has $((Get-Text 'BodyBox').Length) characters, read-only: $isReadOnly"
+    $box.SetFocus()
+    Send '^{END}'
+    Send 'more'
+    Save-Screenshot 'real-note-nul'
+    Send '{ESC}'
+    Wait-Closed
+    Wait-Synced
+    $stored = node $otherClient notes show | ConvertFrom-Json | ForEach-Object { $_ } | Where-Object uid -eq $uid
+    Assert ($stored.content.StartsWith("One`0two", [StringComparison]::Ordinal)) 'nothing after the NUL character was lost'
+}
+
 Check 'move an event to a second owned calendar on the isolated server' {
     Invoke-Element (Wait-Name 'Add calendar' $types::Button)
     Set-Text 'ListName' 'Move destination'

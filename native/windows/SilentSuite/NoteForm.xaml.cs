@@ -13,6 +13,7 @@ public sealed partial class NoteForm : EditorForm
     private NoteDraft safe;
     private readonly TextField title;
     private readonly TextField body;
+    private readonly bool isCut;
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(1500) };
     internal event Action? SaveDue;
     internal bool NeedsCopy { get; private set; }
@@ -31,7 +32,8 @@ public sealed partial class NoteForm : EditorForm
         body = new TextField(BodyBox, draft.Text);
         Notebook.Fill("Notebook", books, draft.NotebookId, IsNew || conflict, allowFallback: !conflict);
         Notebook.Compact();
-        TitleBox.IsReadOnly = BodyBox.IsReadOnly = !CanWrite;
+        isCut = title.IsCut || body.IsCut;
+        TitleBox.IsReadOnly = BodyBox.IsReadOnly = isCut || !CanWrite;
         TitleBox.TextChanged += (_, _) => Changed();
         BodyBox.TextChanged += (_, _) => Changed();
         timer.Tick += (_, _) =>
@@ -119,7 +121,7 @@ public sealed partial class NoteForm : EditorForm
     internal string DisplayTitle => string.IsNullOrWhiteSpace(title.Value) ? "Untitled" : title.Value;
     internal override string Kind => "note";
     internal override bool IsNew => opened is null;
-    internal override bool CanWrite => NeedsCopy || (opened?.CanWrite ?? books.Any(b => b.CanWrite));
+    internal override bool CanWrite => NeedsCopy || (!isCut && (opened?.CanWrite ?? books.Any(b => b.CanWrite)));
     internal override string? Revision => opened?.Revision;
     internal override Control FirstField => TitleBox;
     internal override string? Mistake => Notebook.Id is null ? "Choose a notebook." : null;
@@ -247,6 +249,6 @@ public sealed partial class NoteForm : EditorForm
     internal override async Task<StoredItem> ReadStored()
     {
         var stored = await core.NoteDetails(opened!.NoteId);
-        return new StoredItem(stored.Revision, stored.CanWrite, () => new NoteForm(core, books, stored, stored.Draft));
+        return new StoredItem(stored.Revision, stored.CanWrite && !isCut, () => new NoteForm(core, books, stored, stored.Draft));
     }
 }

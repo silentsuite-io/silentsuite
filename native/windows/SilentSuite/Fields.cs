@@ -23,6 +23,9 @@ internal sealed class TextField
         shown = box.Text;
     }
 
+    // A box may end the text at a NUL character. What is typed then would replace all of it.
+    public bool IsCut => original.Count(c => c == '\0') != shown.Count(c => c == '\0');
+
     public string Value => box.Text == shown
         ? original
         : box.Text.Replace("\r\n", "\n").Replace('\r', '\n');
