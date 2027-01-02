@@ -41,21 +41,22 @@ export function PremiumBenefits({ benefits = BENEFITS }: {
 function PremiumPrice({ showBonus = false }: { showBonus?: boolean }) {
   const t = useTranslations('Premium')
   const panel = useTranslations('PaymentPanel')
+  const invitation = useTranslations('InvitationCode')
   const locale = useLocale()
-  const [quote, setQuote] = useState<{ price: string; partner?: string } | null>(null)
+  const [quote, setQuote] = useState<{ price: string; partner?: string; friend?: boolean } | null>(null)
   useEffect(() => {
     let live = true
     fetchAuthenticatedAccountOffer({
       fetcher: (input, init) => fetch(input, { ...init, credentials: 'include' }),
       billingApiUrl: BILLING_API_URL,
-    }).then(({ offer: { offer, partnerBonus } }) => {
-      if (live) setQuote({ price: wholeEuros(offer.monthlyEquivalentMinor, offer.currency, locale), partner: partnerBonus?.partner })
+    }).then(({ offer: { offer, partnerBonus, friendMonths } }) => {
+      if (live) setQuote({ price: wholeEuros(offer.monthlyEquivalentMinor, offer.currency, locale), partner: partnerBonus?.partner, friend: !!friendMonths })
     }, () => { /* No price here; the checkout shows it. */ })
     return () => { live = false }
   }, [locale])
   return <>
     <p className="mt-1 min-h-5 text-sm text-[rgb(var(--primary-text))]">{quote && t('price', { price: quote.price })}</p>
-    {showBonus && quote?.partner && <p className="mt-3 break-words rounded-lg bg-emerald-500/15 p-3 text-sm font-semibold text-[rgb(var(--primary-text))]">{panel('partner', { partner: quote.partner })}</p>}
+    {showBonus && (quote?.partner || quote?.friend) && <p className="mt-3 break-words rounded-lg bg-emerald-500/15 p-3 text-sm font-semibold text-[rgb(var(--primary-text))]">{quote.partner ? panel('partner', { partner: quote.partner }) : invitation('bonus')}</p>}
   </>
 }
 

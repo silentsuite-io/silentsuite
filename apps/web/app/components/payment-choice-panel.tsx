@@ -264,6 +264,7 @@ export default function PaymentChoicePanel({
   benefits,
 }: PaymentChoicePanelProps) {
   const t = useTranslations('PaymentPanel')
+  const invitation = useTranslations('InvitationCode')
   const locale = useLocale()
   const errorText = useAccountErrorText()
   const {
@@ -1032,6 +1033,7 @@ export default function PaymentChoicePanel({
       )}
 
       {annualOffer?.referralDays === 30 && <p className="text-sm">{referralBenefitCopy(annualOffer)}</p>}
+      {annualOffer?.friendMonths && <p className="text-sm font-semibold text-[rgb(var(--primary-text))]">{invitation('bonus')}</p>}
 
       {!annualOffer && errorBox}
 

@@ -230,7 +230,7 @@ function emailLinkContinuation(context: EmailProofContext, token: string) {
     consume,
     proof => fetchAnonymousAnnualOffer({
       fetcher: fetch, billingApiUrl: BILLING_API_URL, email: context.email, requestId: context.requestId,
-      emailOwnershipToken: proof.referralDays !== undefined || proof.partnerBonus ? proof.emailOwnershipToken : undefined,
+      emailOwnershipToken: proof.referralDays !== undefined || proof.partnerBonus || proof.friendMonths ? proof.emailOwnershipToken : undefined,
     }),
   )
   let discovery: ReturnType<typeof discoverFreeSignup> | undefined
@@ -1704,6 +1704,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
   const r = useTranslations('SignupRecovery')
   const errorText = useAccountErrorText()
   const p = useTranslations('SignupPayment')
+  const invitation = useTranslations('InvitationCode')
   const { referral: referralText } = useAnnualPaymentText()
   const format = useFormatter()
   const locale = useLocale()
@@ -1999,7 +2000,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
       if (cancelled) return
       prepareSignupDraft(context.email, context.wantsProductUpdates, context.rememberDevice, context.desktop === true)
       offerQuoteRef.current = null
-      setQuoteNeedsProof(ownership.referralDays !== undefined || !!ownership.partnerBonus)
+      setQuoteNeedsProof(ownership.referralDays !== undefined || !!ownership.partnerBonus || !!ownership.friendMonths)
       // Quotes may omit referral days both after a decline and for a valid member invitation.
       setReferralDeclined(context.hasReferral === true && (offer?.referralDays ?? ownership.referralDays) === 0)
       setEmailOwnershipToken(ownership.emailOwnershipToken)
@@ -3087,7 +3088,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
     } else setPaymentNeedsVerification(true)
   }
   const referralTerms = referralText(planView === 'payment' || planView === 'crypto' ? paymentReferral
-    : planView === 'confirm' ? pendingAnnualClaim?.activation : annualOffer)
+    : planView === 'confirm' ? pendingAnnualClaim?.activation : annualOffer) ?? (annualOffer?.friendMonths ? invitation('bonus') : null)
 
   if (paymentRecoveryRequested || (!paymentReceiptReceived && (initialPaymentRecovery || navigation.recovery === 'payment'))) return <PendingPaymentPage onReleased={handleRecoveredPaymentRelease} />
   if (paymentNeedsVerification) return <div className="space-y-4">
@@ -3316,6 +3317,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
             error={provisionError}
             price={annualOffer?.premiumUpfront && expiredQuote !== annualOffer.offer.offerToken ? {
               partner: annualOffer.partnerBonus?.partner,
+              friend: !!annualOffer.friendMonths,
               monthly: wholeEuros(annualOffer.offer.monthlyEquivalentMinor, annualOffer.offer.currency, locale),
               annual: wholeEuros(annualOffer.offer.annualAmountMinor, annualOffer.offer.currency, locale),
             } : null}

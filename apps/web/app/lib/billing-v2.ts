@@ -38,7 +38,8 @@ export interface ReferralBenefit {
   referralEntitlementEndsAt?: string
 }
 
-interface PartnerOffer { partnerBonus?: { months: 3; partner: string } }
+/** What a partner's link or a friend's code adds to the first paid year. */
+interface PartnerOffer { partnerBonus?: { months: 3; partner: string }; friendMonths?: 3 }
 
 export interface AnnualOfferResponse extends ReferralBenefit, PartnerOffer { contractVersion: 2; requestId: string; offer: AnnualOffer; premiumUpfront?: true }
 
@@ -175,8 +176,9 @@ export function readReferralBenefit(value: Record<string, unknown>, allowEndDate
   return benefit
 }
 
-// Only ownership proofs and quotes carry the partner display name.
+// Only ownership proofs and quotes carry the partner display name or a friend's months, never both.
 function hasOfferResponseKeys(value: Record<string, unknown>, keys: string[]) {
+  if (value.friendMonths !== undefined) return value.friendMonths === 3 && hasReferralResponseKeys(value, [...keys, 'friendMonths'])
   const bonus = value.partnerBonus
   if (bonus === undefined) return hasReferralResponseKeys(value, keys)
   return isObject(bonus) && hasExactKeys(bonus, ['months', 'partner']) && bonus.months === 3
@@ -392,12 +394,12 @@ export async function fetchAnonymousAnnualOffer(params: {
   const { fetcher } = params
   const { emailOwnershipToken } = params
   if (emailOwnershipToken !== undefined && !isSignedAuthorityToken(emailOwnershipToken, 'email-ownership')) throw new Error('Invalid email ownership proof')
-  const body = await jsonOrThrow(await fetcher(api(params.billingApiUrl, '/auth/offers/v2?partnerBonus=1'), {
+  const body = await jsonOrThrow(await fetcher(api(params.billingApiUrl, '/auth/offers/v2?friendMonths=1&partnerBonus=1'), {
     ...jsonInit('POST', { contractVersion: 2, email: params.email, requestId: params.requestId, ...(emailOwnershipToken ? { emailOwnershipToken } : {}) }),
     redirect: 'error',
   }))
   assertAnnualOfferResponse(body)
-  if (body.partnerBonus && !emailOwnershipToken) throw new Error('Billing returned a partner offer without email ownership proof')
+  if ((body.partnerBonus || body.friendMonths) && !emailOwnershipToken) throw new Error('Billing returned a partner offer without email ownership proof')
   if (body.referralDays === 30 && !emailOwnershipToken) throw new Error('Billing returned referral terms without email ownership proof')
   if (body.requestId !== params.requestId) throw new Error('Billing returned an offer for another request')
   return body
@@ -460,7 +462,7 @@ export async function retireSignupEmailOwnership(params: { fetcher: BillingV2Fet
 
 export async function consumeSignupEmailOwnership(params: { fetcher: BillingV2Fetch; billingApiUrl: string; email: string; token: string }): Promise<EmailOwnership> {
   const { fetcher } = params
-  const body = await jsonOrThrow(await fetcher(api(params.billingApiUrl, '/auth/signup-email-verifications/v2/consume?partnerBonus=1'), jsonInit('POST', { contractVersion: 2, email: params.email, token: params.token })))
+  const body = await jsonOrThrow(await fetcher(api(params.billingApiUrl, '/auth/signup-email-verifications/v2/consume?friendMonths=1&partnerBonus=1'), jsonInit('POST', { contractVersion: 2, email: params.email, token: params.token })))
   if (!isObject(body) || !hasOfferResponseKeys(body, ['contractVersion', 'emailOwnershipToken', 'expiresAt']) || body.contractVersion !== 2 || !isSignedAuthorityToken(body.emailOwnershipToken, 'email-ownership') || !isUtcTimestamp(body.expiresAt)) throw new Error('Billing did not return valid email proof')
   return body as unknown as EmailOwnership
 }
@@ -473,7 +475,7 @@ export async function consumeSignupEmailOwnership(params: { fetcher: BillingV2Fe
  */
 export async function fetchAuthenticatedAccountOffer(params: { fetcher: BillingV2Fetch; billingApiUrl: string }): Promise<AccountAnnualOffer> {
   const { fetcher } = params
-  const body = await jsonOrThrow(await fetcher(api(params.billingApiUrl, '/subscription/offers/v2?preview=1&partnerBonus=1'), jsonInit('GET')))
+  const body = await jsonOrThrow(await fetcher(api(params.billingApiUrl, '/subscription/offers/v2?preview=1&friendMonths=1&partnerBonus=1'), jsonInit('GET')))
   if (!isObject(body)) throw new Error('Billing did not return a valid annual offer')
   const { accountTermsProfile, accountDisclosures, ...base } = body
   assertAnnualOfferResponse(base)
