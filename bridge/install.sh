@@ -98,19 +98,20 @@ get_download_url() {
 
     # Trailing `"` anchors the match to the binary itself, not its `.sha256` sidecar.
     if command -v curl >/dev/null 2>&1; then
-        DOWNLOAD_URL=$(curl -fsSL "$RELEASE_URL" 2>/dev/null | \
-            grep "browser_download_url.*${ASSET_NAME}\"" | \
-            head -1 | \
-            cut -d '"' -f 4)
+        RELEASES=$(curl -fsSL "$RELEASE_URL" 2>/dev/null) || RELEASES=""
     elif command -v wget >/dev/null 2>&1; then
-        DOWNLOAD_URL=$(wget -qO- "$RELEASE_URL" 2>/dev/null | \
-            grep "browser_download_url.*${ASSET_NAME}\"" | \
-            head -1 | \
-            cut -d '"' -f 4)
+        RELEASES=$(wget -qO- "$RELEASE_URL" 2>/dev/null) || RELEASES=""
     else
         error "Neither curl nor wget found. Please install one of them."
     fi
+    if [ -z "$RELEASES" ]; then
+        error "Could not read the release list. You may be offline or over GitHub's request limit: try again in an hour, or download from https://github.com/${REPO}/releases"
+    fi
 
+    DOWNLOAD_URL=$(printf '%s\n' "$RELEASES" | \
+        grep "browser_download_url.*${ASSET_NAME}\"" | \
+        head -1 | \
+        cut -d '"' -f 4)
     if [ -z "$DOWNLOAD_URL" ]; then
         error "No release found for ${ASSET_NAME}. Check https://github.com/${REPO}/releases"
     fi
@@ -321,6 +322,9 @@ main() {
     printf "\n  ${GREEN}Bridge installed.${NC}\n"
     if [ "$LOGGED_IN" = false ]; then
         printf "  Sign in:   run ${BLUE}%s --login${NC}\n" "$BINARY_NAME"
+    else
+        printf "  The DAV password is shown only once, when you sign in.\n"
+        printf "  New one:   run ${BLUE}%s --reset-dav-password EMAIL${NC}\n" "$BINARY_NAME"
     fi
     printf "  Full docs: ${BLUE}https://docs.silentsuite.io/bridge${NC}\n\n"
 }
