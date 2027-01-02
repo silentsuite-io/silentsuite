@@ -6,12 +6,13 @@ use silentsuite_core::EditScope;
 
 use crate::look::at_once;
 
-/// Nothing if the user cancels. The repeat rule and the time zone can only be changed for the whole
-/// series, and then `can_be_one` is false.
+/// Nothing if the user cancels. The repeat rule and the time zone cannot be changed for one event, and
+/// then `can_be_one` is false. `can_split` is false where the series cannot be cut at this event.
 pub async fn ask(
     parent: &impl IsA<gtk::Widget>,
     is_delete: bool,
     can_be_one: bool,
+    can_split: bool,
 ) -> Option<EditScope> {
     let (title, verb) = if is_delete {
         ("Delete recurring event", "delete")
@@ -49,14 +50,13 @@ pub async fn ask(
             ],
             can_be_one.then_some(EditScope::ThisOccurrence),
         ),
-        // The core cannot do this one yet.
         (
             "This and all future events",
             [
                 "Modify this and all future occurrences",
                 "Remove this and all future occurrences",
             ],
-            None,
+            can_split.then_some(EditScope::ThisAndFuture),
         ),
         (
             "All events",

@@ -969,7 +969,8 @@ impl MainWindow {
         *old_start = moved(*old_start, *shown_start, start);
         *old_end = moved(*old_end, *shown_end, end);
         let scope = if details.repeats {
-            let Some(scope) = series_question::ask(&self.window, false, true).await else {
+            // Undo could not put a cut series together again.
+            let Some(scope) = series_question::ask(&self.window, false, true, false).await else {
                 return Ok(None);
             };
             scope

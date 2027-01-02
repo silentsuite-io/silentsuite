@@ -1884,6 +1884,60 @@ class RealTests(AppTestCase):
         self.wait(lambda: self.field('Email or Username'), 'still signed in', 30)
 
     @unittest.skipUnless('SS_FIXTURE_SERVER' in os.environ, 'run.mjs starts the server')
+    def test_this_and_all_future_events(self):
+        password = self.new_account('linux-future@example.test')
+        # From the first day that the month shows, so that all ten are on screen.
+        first = datetime.datetime.now(datetime.timezone.utc).replace(day=1)
+        first -= datetime.timedelta(days=first.weekday())
+        series = self.event('Practice', 15).replace('UID:Practice', 'UID:Practice\r\nRRULE:FREQ=DAILY;COUNT=10')
+        today = datetime.datetime.now(datetime.timezone.utc)
+        self.other_client('add', text=series.replace(f'{today:%Y%m%d}T', f'{first:%Y%m%d}T'))
+        self.launch(has_lists=True)
+        self.sign_in(password)
+        self.see('Practice,', timeout=30)
+        self.assertEqual(self.count('Practice'), 10)
+
+        def open_one(title, number):
+            self.focus(lambda: self.controls(f'{title},')[number:number + 1], f'{title} {number}')
+            key('space')
+            self.wait(lambda: self.field('Title'), 'the editor does not open')
+
+        # The first one is the whole series.
+        open_one('Practice', 0)
+        self.press('Delete')
+        self.wait(lambda: self.controls('This event'), 'no question')
+        self.assertFalse(self.is_on(self.controls('This and all future events')[0]))
+        self.press('Cancel')
+        key('Escape')
+        self.editor_closes()
+
+        open_one('Practice', 4)
+        self.type('Concert', 'Title')
+        self.press('Save')
+        self.wait(lambda: self.controls('This event'), 'no question')
+        self.screenshot('this-and-future')
+        self.press('This and all future events')
+        self.see('Concert,', timeout=30)
+        self.editor_closes()
+        self.wait(lambda: (self.count('Practice'), self.count('Concert')) == (4, 6), 'the series is not cut')
+        self.screenshot('this-and-future-saved')
+
+        open_one('Concert', 2)
+        self.press('Delete')
+        self.press('This and all future events')
+        self.wait(lambda: self.count('Concert') == 2, 'the later events do not go away')
+        self.assertEqual(self.count('Practice'), 4)
+
+        def stored():
+            contents = [event['content'] for event in json.loads(self.other_client('show'))]
+            return sorted(title for title in ['Practice', 'Concert'] for content in contents
+                          if f'SUMMARY:{title}\r\n' in content)
+        self.wait(lambda: stored() == ['Concert', 'Practice'], 'the server has something else', 30)
+        self.start_again()
+        self.see('Concert,', timeout=30)
+        self.assertEqual((self.count('Practice'), self.count('Concert')), (4, 2))
+
+    @unittest.skipUnless('SS_FIXTURE_SERVER' in os.environ, 'run.mjs starts the server')
     def test_server_with_tasks_and_contacts(self):
         """The other client reads what the app has changed. What the app does not know stays."""
         password = self.new_account('linux-items@example.test')

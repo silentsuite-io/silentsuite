@@ -614,13 +614,20 @@ impl Editor {
         }
         let mut scope = EditScope::AllOccurrences;
         if details.repeats {
-            // The core changes the repeat rule and the time zone only for the whole series.
+            // One event has no repeat rule and no time zone of its own.
             let can_be_one =
                 details.draft.repeat == draft.repeat && zone(&details.draft) == zone(&draft);
             let dialog = &self.frame.dialog;
-            let Some(chosen) = series_question::ask(dialog, false, can_be_one).await else {
-                return;
-            };
+            let can_split = self.can_split(&details);
+            let chosen = series_question::ask(dialog, false, can_be_one, can_split).await;
+            let Some(chosen) = chosen else { return };
+            if chosen == EditScope::ThisAndFuture && draft.repeat == RepeatRule::Never {
+                let text = "This event stays. All later dates are deleted.";
+                let title = "Stop repeating?";
+                if !question::may_delete(dialog, title, Some(text), "Stop repeating").await {
+                    return;
+                }
+            }
             scope = chosen;
         }
         let id = details.occurrence_id;
@@ -634,13 +641,33 @@ impl Editor {
             .await;
     }
 
+    /// What was kept after a failed save never cuts the series a second time.
+    fn can_split(&self, details: &EventDetails) -> bool {
+        details.can_write && details.future_changes.is_some() && self.frame.kept().is_none()
+    }
+
     async fn delete_event(self: Rc<Self>) {
         let Some(details) = self.details.borrow().clone() else {
             return;
         };
         let dialog = &self.frame.dialog;
         let scope = if details.repeats {
-            series_question::ask(dialog, true, true).await
+            let can_split = self.can_split(&details);
+            let scope = series_question::ask(dialog, true, true, can_split).await;
+            let changed = details.future_changes.unwrap_or(0);
+            if scope == Some(EditScope::ThisAndFuture) && changed > 0 {
+                let text = if changed == 1 {
+                    "1 individually changed event will also be deleted.".to_owned()
+                } else {
+                    format!("{changed} individually changed events will also be deleted.")
+                };
+                let title = "Delete this and all future events?";
+                let button = "Delete future events";
+                if !question::may_delete(dialog, title, Some(&text), button).await {
+                    return;
+                }
+            }
+            scope
         } else {
             let text = format!("Delete “{}”? This cannot be undone.", details.draft.title);
             let button = "Delete event";
