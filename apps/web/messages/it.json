@@ -811,6 +811,8 @@
     "freeCheckRetry": "Verifica di nuovo"
   },
   "AuthLayout": {
+    "slowKey": "Il browser sta ancora calcolando la tua chiave. Tieni aperta questa pagina.",
+    "fasterInApp": "Nella nostra app Android l'accesso è più veloce.",
     "consent": "Continuando, accetti i <terms>Termini e condizioni</terms> e l’<privacy>Informativa sulla privacy</privacy>.",
     "tagline": "Produttività crittografata end-to-end",
     "encrypted": "Crittografia end-to-end",

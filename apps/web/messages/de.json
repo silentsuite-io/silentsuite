@@ -811,6 +811,8 @@
     "freeCheckRetry": "Erneut prüfen"
   },
   "AuthLayout": {
+    "slowKey": "Dein Browser berechnet noch deinen Schlüssel. Lass diese Seite bitte offen.",
+    "fasterInApp": "In unserer Android-App geht das Anmelden schneller.",
     "consent": "Wenn du fortfährst, stimmst du unseren <terms>AGB</terms> und unserer <privacy>Datenschutzerklärung</privacy> zu.",
     "tagline": "Ende-zu-Ende-verschlüsselte Produktivität",
     "encrypted": "Ende-zu-Ende-verschlüsselt",

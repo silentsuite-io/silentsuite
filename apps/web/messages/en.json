@@ -811,6 +811,8 @@
     "freeCheckRetry": "Retry Free availability"
   },
   "AuthLayout": {
+    "slowKey": "Your browser is still calculating your key. Please keep this page open.",
+    "fasterInApp": "Signing in is faster in our Android app.",
     "consent": "By continuing, you agree to our <terms>Terms and Conditions</terms> and <privacy>Privacy Policy</privacy>.",
     "tagline": "End-to-End Encrypted Productivity",
     "encrypted": "End-to-end encrypted",
