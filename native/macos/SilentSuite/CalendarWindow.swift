@@ -813,7 +813,7 @@ private struct MonthYearPicker: View {
             }
             .menuStyle(.button)
             .menuIndicator(.hidden)
-            .buttonStyle(Bare())
+            .buttonStyle(BareMenu())
             .accessibilityLabel(Text(state.language.text("Year")))
             .accessibilityValue(String(year))
             .accessibilityIdentifier("calendar-year")

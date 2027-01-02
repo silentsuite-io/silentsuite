@@ -323,6 +323,11 @@ struct Bare: FocusButtonStyle {
     func face(_ configuration: ButtonStyleConfiguration) -> some View { configuration.label.opacity(isEnabled ? 1 : 0.5) }
 }
 
+/// `Bare` for a `Menu` of macOS, which draws its own button when it gets a `FocusButtonStyle`.
+struct BareMenu: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { configuration.label }
+}
+
 /// One of a few. It opens a menu of the window, not one of macOS.
 struct Select<Value: Hashable>: View {
     let name: LocalizedStringResource
