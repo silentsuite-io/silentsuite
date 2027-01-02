@@ -284,7 +284,7 @@ function Assert-ViewSwitcher {
 }
 
 function Take-CalendarNames {
-    Click-On 'Add calendar'
+    Click-On 'New calendar'
     Wait-Id 'ListName' | Out-Null
     Set-Text 'ListName' 'Sport'
     Invoke-Element (Wait-Name 'Select color #10b981' $types::Button)
@@ -294,7 +294,7 @@ function Take-CalendarNames {
     Wait-For 'calendar input and actions leave room for the scrollbar' {
         $field = Find-Id 'ListName'
         $bounds = $field.Current.BoundingRectangle
-        $plus = (Find-Name 'Add calendar' $types::Button).Current.BoundingRectangle
+        $plus = (Find-Name 'New calendar' $types::Button).Current.BoundingRectangle
         $menu = (Find-Name 'Open Work actions' $types::Button).Current.BoundingRectangle
         $field.Current.HasKeyboardFocus -and [Math]::Abs($bounds.Width - 197) -le 2 -and
             [Math]::Abs($bounds.Left - $corner.Left - 16) -le 2 -and
@@ -1096,6 +1096,10 @@ foreach ($theme in 'light', 'dark') {
         Start-Sleep -Milliseconds 500
         Point-At 'Sync now' -Hover
         Take 'shell-sync' -KeepsPointer
+        foreach ($hint in ('theme', 'Toggle theme'), ('new-calendar', 'New calendar'), ('hide', 'Hide Personal'), ('actions', 'Open Personal actions'), ('month', 'Previous month')) {
+            Point-At $hint[1] $types::Button -Hover
+            Take "hint-$($hint[0])" -KeepsPointer
+        }
         Point-At 'Contacts' $types::RadioButton -Hover
         Take 'shell-hover-navigation' -KeepsPointer
         foreach ($menu in ('calendar-menu-default', 'Personal'), ('calendar-menu', 'Work'), ('calendar-menu-shared', 'Team holidays')) {

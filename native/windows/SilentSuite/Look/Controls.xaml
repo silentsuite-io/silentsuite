@@ -527,10 +527,12 @@
     <Setter Property="Background" Value="{ThemeResource foreground}" />
     <Setter Property="CornerRadius" Value="{StaticResource radius-md}" />
     <Setter Property="FontFamily" Value="{StaticResource Inter}" />
-    <Setter Property="FontSize" Value="12" />
+    <Setter Property="FontSize" Value="11" />
+    <Setter Property="FontWeight" Value="Medium" />
     <Setter Property="Foreground" Value="{ThemeResource background}" />
-    <Setter Property="MaxWidth" Value="320" />
+    <Setter Property="MaxWidth" Value="288" />
     <Setter Property="Padding" Value="8,4" />
+    <Setter Property="Placement" Value="Bottom" />
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="ToolTip">
@@ -542,37 +544,8 @@
               Background="{TemplateBinding Background}"
               Content="{TemplateBinding Content}"
               CornerRadius="{TemplateBinding CornerRadius}"
+              LineHeight="16"
               TextWrapping="Wrap" />
-        </ControlTemplate>
-      </Setter.Value>
-    </Setter>
-  </Style>
-  <!-- With a line around it and a small arrow on top. -->
-  <Style x:Key="SyncHint" TargetType="ToolTip">
-    <Setter Property="FontFamily" Value="{StaticResource Inter}" />
-    <Setter Property="FontSize" Value="12" />
-    <Setter Property="Foreground" Value="{ThemeResource foreground}" />
-    <Setter Property="Padding" Value="0" />
-    <Setter Property="Template">
-      <Setter.Value>
-        <ControlTemplate TargetType="ToolTip">
-          <StackPanel x:Name="LayoutRoot">
-            <Path
-                Width="8"
-                Height="4"
-                HorizontalAlignment="Center"
-                Data="M0 4 4 0 8 4z"
-                Fill="{ThemeResource border}" />
-            <ContentPresenter
-                Height="30"
-                Padding="10,0"
-                VerticalContentAlignment="Center"
-                Background="{ThemeResource background}"
-                BorderBrush="{ThemeResource border}"
-                BorderThickness="1"
-                Content="{TemplateBinding Content}"
-                CornerRadius="{StaticResource radius-md}" />
-          </StackPanel>
         </ControlTemplate>
       </Setter.Value>
     </Setter>

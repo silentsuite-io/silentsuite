@@ -72,7 +72,7 @@ public sealed partial class EventForm
                 Style = (Style)Application.Current.Resources["TinyButton"],
                 Tag = "x", Width = 32, Height = 32, FontSize = 16,
             };
-            AutomationProperties.SetName(remove, $"Remove reminder {number}");
+            Hint.Name(remove, $"Remove reminder {number}");
             AutomationProperties.SetAutomationId(remove, $"RemoveReminder{number}");
             remove.Click += (_, _) =>
             {

@@ -26,7 +26,7 @@ public sealed partial class DayField : UserControl
         original = date;
         DayLabel.Text = header;
         AutomationProperties.SetName(Picker, header);
-        AutomationProperties.SetName(ClearButton, $"Remove {header.ToLowerInvariant()}");
+        Hint.Name(ClearButton, $"Remove {header.ToLowerInvariant()}");
         Picker.Date = date switch
         {
             TaskDate.Day day => MomentField.ToPicker(day.On.ToDate()),

@@ -86,6 +86,7 @@
         <DropDownButton
             x:Name="ThemeButton"
             AutomationProperties.Name="Toggle theme"
+            ToolTipService.ToolTip="Toggle theme"
             Style="{StaticResource IconButton}"
             Tag="sun-moon">
           <DropDownButton.Flyout>
@@ -97,6 +98,7 @@
             Height="28"
             VerticalAlignment="Center"
             AutomationProperties.Name="User menu"
+            ToolTipService.ToolTip="User menu"
             CornerRadius="{StaticResource radius-md}"
             FocusVisualMargin="-4"
             UseSystemFocusVisuals="True">

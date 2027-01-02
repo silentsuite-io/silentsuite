@@ -82,12 +82,14 @@
       <Button
           x:Name="PreviousMonth"
           AutomationProperties.Name="Previous month"
+          ToolTipService.ToolTip="Previous month"
           Click="OnPrevious"
           Style="{StaticResource TinyButton}"
           Tag="chevron-left" />
       <Button
           x:Name="NextMonth"
           AutomationProperties.Name="Next month"
+          ToolTipService.ToolTip="Next month"
           Click="OnNext"
           Style="{StaticResource TinyButton}"
           Tag="chevron-right" />

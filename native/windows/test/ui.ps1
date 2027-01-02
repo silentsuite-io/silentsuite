@@ -48,12 +48,27 @@ function Set-Theme([bool] $Light) {
 }
 
 Set-Theme $true
+Check 'a button with only a symbol says what it does' {
+    foreach ($name in 'New calendar', 'Hide Work', 'Open Work actions', 'Toggle theme', 'User menu', 'Previous month') {
+        (Wait-Name $name).SetFocus()
+        Send '{TAB}+{TAB}'
+        Wait-Name $name $types::ToolTip | Out-Null
+    }
+    (Wait-Name 'Sync now' $types::Button).SetFocus()
+    Send '{TAB}+{TAB}'
+    Wait-For 'the last sync' {
+        Search ([Windows.Automation.PropertyCondition]::new($auto::ControlTypeProperty, $types::ToolTip)) |
+            Where-Object { $_.Current.Name -match '^Sync now\s+\S' }
+    } | Out-Null
+    Send '{ESC}'
+}
+
 Check 'calendar actions, default and confirmed deletion' {
-    Invoke-Element (Wait-Name 'Add calendar' $types::Button)
+    Invoke-Element (Wait-Name 'New calendar' $types::Button)
     Set-Text 'ListName' 'New calendar'
     Send '{ESC}'
     Assert (-not (Find-Name 'Hide New calendar')) 'cancel does not create a calendar'
-    Invoke-Element (Wait-Name 'Add calendar' $types::Button)
+    Invoke-Element (Wait-Name 'New calendar' $types::Button)
     Assert (-not (Wait-Name 'Create' $types::Button).Current.IsEnabled) 'a name is required'
     Set-Text 'ListName' 'Travel'
     Invoke-Element (Wait-Name 'Select color #3b82f6' $types::Button)
@@ -115,7 +130,7 @@ Check 'calendar pills select the destination and a zone change alone needs confi
 }
 
 Check 'the named picker offers a fourth calendar for a stored event' {
-    Invoke-Element (Wait-Name 'Add calendar' $types::Button)
+    Invoke-Element (Wait-Name 'New calendar' $types::Button)
     Set-Text 'ListName' 'Move list'
     Invoke-Element (Wait-Name 'Create' $types::Button)
     Wait-Name 'Open Move list actions' $types::Button | Out-Null
@@ -176,7 +191,7 @@ Check 'calendar choices stay with the signed-in account' {
     Wait-Name 'Show Familie' $types::Button | Out-Null
     Switch-Account 'other'
     Wait-Name 'Hide Familie' $types::Button | Out-Null
-    Assert (-not (Wait-Name 'Add calendar' $types::Button).Current.IsEnabled) 'no hosted list writes'
+    Assert (-not (Wait-Name 'New calendar' $types::Button).Current.IsEnabled) 'no hosted list writes'
     Open-Section 'Tasks'
     Open-Line 'Tax return' 'TitleBox'
     Wait-Name 'Moving tasks is unavailable for this account.' | Out-Null
@@ -1953,7 +1968,7 @@ Check 'a wide preview survives narrowing until its notebook is hidden' {
 Check 'deleting the selected notebook restores the visible list' {
     Open-Section 'Notes'
     Wait-Line 'Planning' | Out-Null
-    Invoke-Element (Wait-Name 'Add notebook' $types::Button)
+    Invoke-Element (Wait-Name 'New notebook' $types::Button)
     Set-Text 'ListName' 'Spare'
     Invoke-Element (Wait-Name 'Create' $types::Button)
     Invoke-Element (Wait-Name 'Show notes from: Spare' $types::Button)
@@ -1975,7 +1990,7 @@ Check 'a resized reader and draft survive a notebook refresh outside the selecti
     Wait-For 'restored window' { (Get-Frame).Current.WindowVisualState -eq 'Normal' } | Out-Null
     [Native]::Resize($handle, 880, 660) | Out-Null
     Wait-For 'only the reader remains' { (Find-Id 'NoteBody') -and -not (Find-Id 'SearchBox') } | Out-Null
-    Invoke-Element (Wait-Name 'Add notebook' $types::Button)
+    Invoke-Element (Wait-Name 'New notebook' $types::Button)
     Set-Text 'ListName' 'Spare'
     Invoke-Element (Wait-Name 'Create' $types::Button)
     Wait-Name 'Open Spare actions' $types::Button | Out-Null
@@ -2280,7 +2295,7 @@ Check 'the first autosave keeps a later search and sidebar rows survive a deferr
     Wait-NoLine 'Saved during search'
     Set-Text 'SearchBox' ''
     Wait-Line 'Saved during search' | Out-Null
-    Invoke-Element (Wait-Name 'Add notebook' $types::Button)
+    Invoke-Element (Wait-Name 'New notebook' $types::Button)
     Wait-Id 'ListName' | Out-Null
     Set-Text 'BodyBox' 'New excerpt'
     Wait-For 'note list refreshed with the notebook form open' {
@@ -3470,7 +3485,7 @@ Check 'export from Settings shows counts and cancelling the save picker writes n
 Check 'an empty notebook disables export until another notebook is chosen' {
     Open-Section 'Notes'
     Wait-Line 'Planning' | Out-Null
-    Invoke-Element (Wait-Name 'Add notebook' $types::Button)
+    Invoke-Element (Wait-Name 'New notebook' $types::Button)
     Set-Text 'ListName' 'Empty Book'
     Invoke-Element (Wait-Name 'Create' $types::Button)
     Wait-Name 'Open Empty Book actions' $types::Button | Out-Null

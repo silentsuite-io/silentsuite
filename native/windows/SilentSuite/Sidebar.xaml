@@ -70,8 +70,7 @@
                       Height="18"
                       HorizontalAlignment="Right"
                       Click="OnAddList"
-                      Style="{StaticResource TinyButton}"
-                      Tag="plus" />
+                      Style="{StaticResource TinyButton}" />
                 </Grid>
                 <Grid x:Name="AllBooks" Visibility="Collapsed" Margin="0,0,0,2">
                   <Border x:Name="BooksSelected" CornerRadius="4" Background="{ThemeResource primary-10}"

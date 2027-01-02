@@ -467,6 +467,7 @@ internal sealed partial record TaskLine(
     // Completion can be toggled repeatedly offline. The core coalesces these changes.
     public bool CanToggle => CanWrite && !Expanded;
     public bool CanDelete => CanToggle && !Waiting;
+    public string DoneName => IsDone ? "Mark incomplete" : "Mark complete";
     public string EditName => CanWrite ? $"Edit task: {Title}" : $"View task: {Title}";
     public string DeleteName => $"Delete task: {Title}";
     public Windows.UI.Text.TextDecorations Decoration => IsDone

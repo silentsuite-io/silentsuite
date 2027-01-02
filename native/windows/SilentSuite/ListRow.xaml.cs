@@ -40,14 +40,12 @@ public sealed partial class ListRow : UserControl
             ActionsWidth.Width = new GridLength(isDefault ? 64 : 48);
             NewInBook.Margin = new Thickness(isDefault ? 16 : 0, 0, 0, 0);
             NewInBook.Visibility = Visibility.Visible;
-            var label = $"New note in {list.Name}";
-            AutomationProperties.SetName(NewInBook, label);
-            ToolTipService.SetToolTip(NewInBook, label);
+            Hint.Name(NewInBook, $"New note in {list.Name}");
             NewInBook.Click += (_, _) => createNote(list);
         }
         Star.Symbol = isDefault ? "star" : "";
         if (list.Provider is not null) MenuButton.Visibility = Visibility.Collapsed;
-        AutomationProperties.SetName(MenuButton, $"Open {list.Name} actions");
+        Hint.Name(MenuButton, $"Open {list.Name} actions");
         if (isDefault) AutomationProperties.SetFullDescription(ShowButton, $"Default {place.List}");
         AutomationProperties.SetHelpText(ShowButton, list.Hint);
         if (list.IsLocked) ToolTipService.SetToolTip(Line, list.Hint);
@@ -105,7 +103,7 @@ public sealed partial class ListRow : UserControl
         Square.Background = list.IsShown ? list.Brush : null;
         NameText.Visibility = list.IsShown ? Visibility.Visible : Visibility.Collapsed;
         PaleName.Visibility = list.IsShown ? Visibility.Collapsed : Visibility.Visible;
-        AutomationProperties.SetName(ShowButton, $"{(list.IsShown ? "Hide" : "Show")} {list.Name}");
+        Hint.Name(ShowButton, $"{(list.IsShown ? "Hide" : "Show")} {list.Name}");
     }
 
     private void OnToggled(object sender, RoutedEventArgs e)

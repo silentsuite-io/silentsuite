@@ -88,13 +88,13 @@
           <KeyboardAccelerator Key="T" Modifiers="Control" />
         </Button.KeyboardAccelerators>
       </Button>
-      <Button x:Name="PreviousButton" Grid.Column="1" AutomationProperties.Name="Previous"
+      <Button x:Name="PreviousButton" Grid.Column="1" AutomationProperties.Name="Previous" ToolTipService.ToolTip="Previous"
           Click="OnPrevious" Width="40" Height="40" CornerRadius="12" FontSize="20" Foreground="{ThemeResource muted}" Style="{StaticResource IconButton}" Tag="chevron-left">
         <Button.KeyboardAccelerators>
           <KeyboardAccelerator Key="PageUp" Modifiers="Control" />
         </Button.KeyboardAccelerators>
       </Button>
-      <Button x:Name="NextButton" Grid.Column="2" AutomationProperties.Name="Next"
+      <Button x:Name="NextButton" Grid.Column="2" AutomationProperties.Name="Next" ToolTipService.ToolTip="Next"
           Click="OnNext" Width="40" Height="40" CornerRadius="12" FontSize="20" Foreground="{ThemeResource muted}" Style="{StaticResource IconButton}" Tag="chevron-right">
         <Button.KeyboardAccelerators>
           <KeyboardAccelerator Key="PageDown" Modifiers="Control" />

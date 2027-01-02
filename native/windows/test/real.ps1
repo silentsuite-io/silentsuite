@@ -1037,7 +1037,7 @@ Check 'first notebook setup waits for explicit retry after a failed server listi
         } 70 | Out-Null
         Open-Section 'Notes'
         $add = Wait-For 'manual creation while disconnected' {
-            $button = Find-Name 'Add notebook' $types::Button
+            $button = Find-Name 'New notebook' $types::Button
             if ($button.Current.IsEnabled) { $button }
         }
         Invoke-Element $add
@@ -1626,7 +1626,7 @@ Check 'the other client sees an empty task list after a new review' {
 $taskMoves = @{}
 Check 'move standalone tasks on the isolated server and keep a parent and child together' {
     Open-Section 'Tasks'
-    Invoke-Element (Wait-Name 'Add task list' $types::Button)
+    Invoke-Element (Wait-Name 'New task list' $types::Button)
     Set-Text 'ListName' 'Errands'
     Invoke-Element (Wait-Name 'Create' $types::Button)
     Wait-For 'second task list created' { Find-Name 'Open Errands actions' $types::Button } 70 | Out-Null
@@ -1689,7 +1689,7 @@ Check 'after restart moving tasks back preserves the iCalendar identity and unto
 }
 
 Check 'delete only a newly created empty calendar from Import' {
-    Invoke-Element (Wait-Name 'Add calendar' $types::Button)
+    Invoke-Element (Wait-Name 'New calendar' $types::Button)
     Set-Text 'ListName' 'Disposable calendar'
     Invoke-Element (Wait-Name 'Create' $types::Button)
     Wait-For 'additional calendar on the server' { Find-Name 'Open Disposable calendar actions' $types::Button } 70 | Out-Null
@@ -1717,7 +1717,7 @@ Check 'delete only a newly created empty calendar from Import' {
 Check 'a stale note stays in its original notebook on the isolated server' {
     Open-Section 'Notes'
     Wait-Line 'Shopping' | Out-Null
-    Invoke-Element (Wait-Name 'Add notebook' $types::Button)
+    Invoke-Element (Wait-Name 'New notebook' $types::Button)
     Set-Text 'ListName' 'Archive notes'
     Invoke-Element (Wait-Name 'Create' $types::Button)
     Wait-For 'notebook created' { Find-Name 'Open Archive notes actions' $types::Button } 70 | Out-Null
@@ -1903,7 +1903,7 @@ Check 'moved note survives restart and returns with the same Markdown' {
 }
 
 Check 'move an event to a second owned calendar on the isolated server' {
-    Invoke-Element (Wait-Name 'Add calendar' $types::Button)
+    Invoke-Element (Wait-Name 'New calendar' $types::Button)
     Set-Text 'ListName' 'Move destination'
     Invoke-Element (Wait-Name 'Create' $types::Button)
     Wait-For 'destination created' { Find-Name 'Open Move destination actions' $types::Button } 70 | Out-Null

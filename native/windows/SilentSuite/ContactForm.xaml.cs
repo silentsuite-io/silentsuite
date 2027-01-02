@@ -202,7 +202,7 @@ public sealed partial class ContactForm : EditorForm
             VerticalAlignment = VerticalAlignment.Bottom,
             Style = (Style)Application.Current.Resources["QuietButton"],
         };
-        AutomationProperties.SetName(remove, $"Remove {what}");
+        Hint.Name(remove, $"Remove {what}");
         remove.Click += (_, _) =>
         {
             rows.RemoveAll(row => row.Line == line);

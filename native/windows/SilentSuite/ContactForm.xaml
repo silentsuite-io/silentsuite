@@ -141,6 +141,7 @@
               x:Name="ClearBornButton"
               VerticalAlignment="Bottom"
               AutomationProperties.Name="Remove birthday"
+              ToolTipService.ToolTip="Remove birthday"
               Click="OnClearBorn"
               Style="{StaticResource QuietButton}">
             <FontIcon FontSize="12" Glyph="&#xE711;" />

@@ -7,11 +7,13 @@
     <file alias="scalable/actions/lucide-bar-chart-3-symbolic.svg">lucide-bar-chart-3-symbolic.svg</file>
     <file alias="scalable/actions/lucide-bell-symbolic.svg">lucide-bell-symbolic.svg</file>
     <file alias="scalable/actions/lucide-bitcoin-symbolic.svg">lucide-bitcoin-symbolic.svg</file>
+    <file alias="scalable/actions/lucide-book-plus-symbolic.svg">lucide-book-plus-symbolic.svg</file>
     <file alias="scalable/actions/lucide-book-user-symbolic.svg">lucide-book-user-symbolic.svg</file>
     <file alias="scalable/actions/lucide-building-2-symbolic.svg">lucide-building-2-symbolic.svg</file>
     <file alias="scalable/actions/lucide-cake-symbolic.svg">lucide-cake-symbolic.svg</file>
     <file alias="scalable/actions/lucide-calendar-symbolic.svg">lucide-calendar-symbolic.svg</file>
     <file alias="scalable/actions/lucide-calendar-days-symbolic.svg">lucide-calendar-days-symbolic.svg</file>
+    <file alias="scalable/actions/lucide-calendar-plus-symbolic.svg">lucide-calendar-plus-symbolic.svg</file>
     <file alias="scalable/actions/lucide-camera-symbolic.svg">lucide-camera-symbolic.svg</file>
     <file alias="scalable/actions/lucide-check-symbolic.svg">lucide-check-symbolic.svg</file>
     <file alias="scalable/actions/lucide-chevron-down-symbolic.svg">lucide-chevron-down-symbolic.svg</file>
@@ -37,6 +39,7 @@
     <file alias="scalable/actions/lucide-file-symbolic.svg">lucide-file-symbolic.svg</file>
     <file alias="scalable/actions/lucide-flag-symbolic.svg">lucide-flag-symbolic.svg</file>
     <file alias="scalable/actions/lucide-folder-symbolic.svg">lucide-folder-symbolic.svg</file>
+    <file alias="scalable/actions/lucide-folder-plus-symbolic.svg">lucide-folder-plus-symbolic.svg</file>
     <file alias="scalable/actions/lucide-gift-symbolic.svg">lucide-gift-symbolic.svg</file>
     <file alias="scalable/actions/lucide-globe-symbolic.svg">lucide-globe-symbolic.svg</file>
     <file alias="scalable/actions/lucide-info-symbolic.svg">lucide-info-symbolic.svg</file>

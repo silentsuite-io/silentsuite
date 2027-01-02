@@ -41,7 +41,7 @@ public sealed partial class Sidebar : UserControl
         Bottom.Children.Insert(0, admin);
         Bottom.Children.Insert(Bottom.Children.IndexOf(TrialLink) + 1, ButtonFor(Place.Settings));
         TrialLink.Click += (_, _) => TrialRequested?.Invoke();
-        Hint.Add(TrialLink, PlacementMode.Right, 8, null,
+        Hint.Add(TrialLink, PlacementMode.Right, 8,
             () => isCollapsed && TrialLink.Visibility == Visibility.Visible ? TrialWords.Text : null);
         SetCollapsed(false);
     }
@@ -81,7 +81,7 @@ public sealed partial class Sidebar : UserControl
         };
         AutomationProperties.SetAutomationId(button, $"{place.Title}Item");
         button.Checked += (_, _) => PlaceChosen?.Invoke(place);
-        Hint.Add(button, PlacementMode.Right, 8, null, () => isCollapsed ? translate(place.Title) : null);
+        Hint.Add(button, PlacementMode.Right, 8, () => isCollapsed ? translate(place.Title) : null);
         buttons.Add(place, button);
         return button;
     }
@@ -109,7 +109,8 @@ public sealed partial class Sidebar : UserControl
         ListPanel.Visibility = place.Lists == "" ? Visibility.Collapsed : Visibility.Visible;
         ListTitle.Text = place.Lists.ToUpperInvariant();
         AutomationProperties.SetName(ListTitle, place.Lists);
-        AutomationProperties.SetName(AddList, $"Add {place.List}");
+        Hint.Name(AddList, $"New {place.List}");
+        AddList.Tag = place.Add;
         nameEditor = null;
         ListPanel.Margin = new Thickness(12, 8, 12, 8);
         Rows.Children.Clear();
@@ -225,7 +226,7 @@ public sealed partial class Sidebar : UserControl
                 choice.Click += (_, _) => SelectColor(hex);
                 choices.Add(choice);
             }
-            AutomationProperties.SetName(custom, "Custom color");
+            Hint.Name(custom, "Custom color");
             custom.Click += async (_, _) =>
             {
                 var picker = new ColorPicker { Color = Collection.BrushFor(color).Color, IsAlphaEnabled = false };

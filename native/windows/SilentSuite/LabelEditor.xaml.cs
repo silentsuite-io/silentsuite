@@ -201,7 +201,7 @@ public sealed partial class LabelEditor : UserControl
                     Tag = symbol, Width = 18, Height = 18, FontSize = 12, Foreground = chip.Ink,
                 };
                 var palette = ActionButton("palette");
-                AutomationProperties.SetName(palette, $"Change label color: {text}");
+                Hint.Name(palette, $"Change label color: {text}");
                 void Describe() => AutomationProperties.SetHelpText(palette,
                     $"Background {Hex(chip.Fill.Color)}, text {Hex(chip.Ink.Color)}");
                 palette.Loaded += (_, _) =>
@@ -214,7 +214,7 @@ public sealed partial class LabelEditor : UserControl
                 contents.Children.Add(palette);
                 var index = Chips.Children.Count;
                 var remove = ActionButton("x");
-                AutomationProperties.SetName(remove, $"Remove label: {text}");
+                Hint.Name(remove, $"Remove label: {text}");
                 remove.Click += (_, _) =>
                 {
                     labels.RemoveAt(index);

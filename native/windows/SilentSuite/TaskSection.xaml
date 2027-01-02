@@ -69,7 +69,7 @@
         <CalendarDatePicker x:Name="QuickDate" Visibility="Collapsed" PlaceholderText="Choose date"
             AutomationProperties.Name="Due date" Width="156" Height="38" DateChanged="OnDateChanged" />
         <Button x:Name="RemoveDue" Style="{StaticResource TaskAction}" IsTabStop="True"
-            Visibility="Collapsed" AutomationProperties.Name="Remove due date" Tag="x" Click="OnRemoveDue" />
+            Visibility="Collapsed" AutomationProperties.Name="Remove due date" ToolTipService.ToolTip="Remove due date" Tag="x" Click="OnRemoveDue" />
       </StackPanel>
       <Button x:Name="AddButton" Grid.Column="2" Content="Add" IsEnabled="False"
           Style="{StaticResource MainButton}" Click="OnAdd" />
@@ -134,7 +134,7 @@
               <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <CheckBox MinWidth="0" MinHeight="20" CornerRadius="10" VerticalAlignment="Center"
-                AutomationProperties.Name="{x:Bind Title}" Click="OnDone" IsChecked="{x:Bind IsDone}"
+                AutomationProperties.Name="{x:Bind Title}" ToolTipService.ToolTip="{x:Bind DoneName}" Click="OnDone" IsChecked="{x:Bind IsDone}"
                 IsEnabled="{x:Bind CanToggle}" Tag="{x:Bind}" />
             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
               <TextBlock Text="{x:Bind Title}" FontSize="15" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
